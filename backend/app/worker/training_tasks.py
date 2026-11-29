@@ -189,13 +189,14 @@ async def _run_pipeline(track: str) -> dict:
         return job
 
     provider_job_id = job["provider_job_id"]
+    job_provider = job["provider"]
     candidate_model = job["model_name"]
 
     # Step 3: Poll until complete (max 90 minutes, checking every 60s)
     if job["status"] == "running":
         for _ in range(90):
             await asyncio.sleep(60)
-            status = await FineTuningPipeline.poll_status(provider_job_id)
+            status = await FineTuningPipeline.poll_status(provider_job_id, job_provider)
             if status["status"] == "succeeded":
                 candidate_model = status.get("fine_tuned_model") or candidate_model
                 break
@@ -204,19 +205,28 @@ async def _run_pipeline(track: str) -> dict:
         else:
             raise TimeoutError(f"Fine-tuning job {provider_job_id} timed out after 90 minutes")
 
-    # Step 4: Evaluate candidate
+    # Step 4: Evaluate candidate only while its original provider remains
+    # authorized. This also catches a policy change after a successful poll.
+    await FineTuningPipeline.authorize_job_continuation(job_provider)
     eval_result = await ModelEvaluator.evaluate(
         track=track,
         candidate_model=candidate_model,
         holdout_path=holdout_path,
     )
 
+    # Evaluation can take long enough for policy to change again. Never persist
+    # or promote the hosted candidate without one final fresh authorization.
+    await FineTuningPipeline.authorize_job_continuation(job_provider)
+
     # Step 5: Persist ModelVersion record
     async with AsyncSessionLocal() as db:
         version = ModelVersion(
             track=track,
             model_name=candidate_model,
-            provider=settings.LLM_PROVIDER,
+            # FineTuningPipeline stamps the provider selected by the fresh
+            # effective configuration used for submission. Do not relabel the
+            # job with this worker's environment-only default.
+            provider=job_provider,
             status="active" if eval_result.get("approved") else "failed",
             eval_accuracy=eval_result.get("candidate_accuracy"),
             baseline_accuracy=eval_result.get("baseline_accuracy"),
@@ -241,10 +251,13 @@ async def _run_pipeline(track: str) -> dict:
                 prev_version.status = "retired"
                 prev_version.retired_at = datetime.now(timezone.utc)
 
+        if eval_result.get("approved"):
+            await FineTuningPipeline.authorize_job_continuation(job_provider)
         await db.commit()
 
     # Step 7: Hot-swap active model in Redis if approved
     if eval_result.get("approved"):
+        await FineTuningPipeline.authorize_job_continuation(job_provider)
         await ModelRegistry.promote(
             track=track,
             model_name=candidate_model,

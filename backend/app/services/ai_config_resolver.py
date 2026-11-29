@@ -230,10 +230,13 @@ async def get_effective_ai_config(
     *,
     db: Any = None,
     fresh: bool = False,
+    fail_closed: bool = False,
 ) -> dict[str, Any]:
     """Return the merged effective AI configuration.
 
-    Checks Redis cache first, falls back to DB + secrets + env.
+    Checks Redis cache first, falls back to DB + secrets + env. Callers that
+    guard external data egress can set ``fail_closed`` so an unavailable
+    database cannot silently erase a stored restrictive policy.
     """
     # 1. Try Redis cache. Authority snapshots use the caller's locked database
     # transaction so they cannot observe the post-commit/pre-invalidation gap.
@@ -249,7 +252,7 @@ async def get_effective_ai_config(
             pass  # Redis unavailable — fall through to DB
 
     # 2. Load from DB + secrets + env
-    config = await _load_from_db_and_env(db=db)
+    config = await _load_from_db_and_env(db=db, fail_closed=fail_closed)
 
     # 3. Cache in Redis
     if not fresh:
@@ -281,7 +284,11 @@ async def invalidate_ai_config_cache() -> None:
         pass
 
 
-async def _load_from_db_and_env(*, db: Any = None) -> dict[str, Any]:
+async def _load_from_db_and_env(
+    *,
+    db: Any = None,
+    fail_closed: bool = False,
+) -> dict[str, Any]:
     """Load AI config from database overrides + secret_refs + environment defaults."""
     from app.db.postgres import AsyncSessionLocal
     from app.models.postgres import AppSetting
@@ -381,6 +388,8 @@ async def _load_from_db_and_env(*, db: Any = None) -> dict[str, Any]:
 
     except Exception as exc:
         logger.warning("ai_config_db_load_failed", error=str(exc))
+        if fail_closed:
+            raise RuntimeError("Effective AI configuration authority is unavailable") from exc
         # Fall through with env defaults
 
     # The env ceiling is applied LAST so no override path can slip past it.

@@ -21,6 +21,7 @@ import json
 import logging
 import random
 from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy import select, and_, update as sa_update
 
@@ -30,6 +31,7 @@ from app.db.mongo import Collections, get_mongo_db
 from app.db.postgres import AsyncSessionLocal
 from app.models.postgres import AIAnalysis, AIFeedback, Defect, FeedbackRating, TestCase
 from app.services.privacy_service import sanitize_for_persistence
+from app.services.redaction_service import REDACTED, SENSITIVE_KEYS
 
 logger = logging.getLogger("training.exporter")
 
@@ -211,25 +213,11 @@ class TrainingDataExporter:
             if not analysis.get("failure_category") or analysis.get("failure_category") == "UNKNOWN":
                 continue
 
-            # PII boundary: the reasoning track exports the raw user prompt +
-            # ReAct intermediate steps + analysis payload straight from Mongo
-            # into the MinIO fine-tune corpus. Those traces carry test names,
-            # stack traces, env URLs, emails, and secrets, so every free-text
-            # field is run through the [REDACTED] persistence boundary before
-            # it lands in the corpus. Redaction is idempotent — re-scrubbing
-            # already-clean text is a no-op.
-            examples.append({
-                "messages": [
-                    {"role": "system", "content": _REASONING_SYSTEM_PROMPT},
-                    {"role": "user", "content": sanitize_for_persistence(doc.get("prompt", ""))},
-                    # Reconstruct the tool-calling chain as assistant turns
-                    *self._format_reasoning_chain(doc.get("intermediate_steps", [])),
-                    {
-                        "role": "assistant",
-                        "content": sanitize_for_persistence(json.dumps(analysis, indent=2)),
-                    },
-                ]
-            })
+            examples.append(self._make_reasoning_example(
+                prompt=doc.get("prompt", ""),
+                steps=doc.get("intermediate_steps", []),
+                analysis=analysis,
+            ))
 
         if not examples:
             logger.info("Reasoning export: no new verified traces")
@@ -312,8 +300,75 @@ class TrainingDataExporter:
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
-    @staticmethod
+    @classmethod
+    def _sanitize_training_value(
+        cls,
+        value: Any,
+        *,
+        field_name: Any = None,
+    ) -> Any:
+        """Redact structured values while retaining container and label shape."""
+        if (
+            isinstance(field_name, str)
+            and field_name.lower().replace("-", "_") in SENSITIVE_KEYS
+            and value is not None
+        ):
+            return REDACTED
+        if isinstance(value, str):
+            return sanitize_for_persistence(value)
+        if isinstance(value, dict):
+            return {
+                key: cls._sanitize_training_value(item, field_name=key)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [cls._sanitize_training_value(item) for item in value]
+        if isinstance(value, tuple):
+            return tuple(cls._sanitize_training_value(item) for item in value)
+        return value
+
+    @classmethod
+    def _sanitize_training_message(cls, message: dict) -> dict:
+        """Redact message content without applying text regexes to JSON syntax."""
+        role = message.get("role")
+        safe_message: dict = {}
+        for key, value in message.items():
+            if key == "content" and isinstance(value, str):
+                if role == "assistant":
+                    try:
+                        structured = json.loads(value)
+                    except (TypeError, json.JSONDecodeError):
+                        safe_message[key] = sanitize_for_persistence(value)
+                    else:
+                        safe_message[key] = json.dumps(
+                            cls._sanitize_training_value(structured),
+                            ensure_ascii=False,
+                        )
+                else:
+                    safe_message[key] = sanitize_for_persistence(value)
+            else:
+                safe_message[key] = cls._sanitize_training_value(value, field_name=key)
+        return safe_message
+
+    @classmethod
+    def _sanitize_training_example(cls, example: dict) -> dict:
+        """Apply the common redaction boundary to one structured example."""
+        safe_example: dict = {}
+        for key, value in example.items():
+            if key == "messages" and isinstance(value, list):
+                safe_example[key] = [
+                    cls._sanitize_training_message(message)
+                    if isinstance(message, dict)
+                    else cls._sanitize_training_value(message)
+                    for message in value
+                ]
+            else:
+                safe_example[key] = cls._sanitize_training_value(value, field_name=key)
+        return safe_example
+
+    @classmethod
     def _make_classifier_example(
+        cls,
         test_name: str,
         error_message: str,
         category: str,
@@ -337,14 +392,42 @@ class TrainingDataExporter:
                 },
                 {
                     "role": "assistant",
-                    "content": json.dumps({
-                        "category": category,
-                        "confidence": confidence,
-                        "reasoning": root_cause[:500],
-                    }),
+                    "content": json.dumps(
+                        cls._sanitize_training_value(
+                            {
+                                "category": category,
+                                "confidence": confidence,
+                                "reasoning": root_cause[:500],
+                            }
+                        )
+                    ),
                 },
             ],
             "_meta": {"source": source},
+        }
+
+    @classmethod
+    def _make_reasoning_example(
+        cls,
+        *,
+        prompt: str,
+        steps: list,
+        analysis: dict,
+    ) -> dict:
+        """Assemble a reasoning example with structured analysis redacted first."""
+        return {
+            "messages": [
+                {"role": "system", "content": _REASONING_SYSTEM_PROMPT},
+                {"role": "user", "content": sanitize_for_persistence(prompt)},
+                *cls._format_reasoning_chain(steps),
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        cls._sanitize_training_value(analysis),
+                        indent=2,
+                    ),
+                },
+            ]
         }
 
     @staticmethod
@@ -367,13 +450,14 @@ class TrainingDataExporter:
 
     async def _write_jsonl(self, track: str, examples: list[dict]) -> int:
         """
-        Shuffle, split train/holdout, upload to MinIO.
+        Redact, shuffle, split train/holdout, and upload to MinIO.
         Returns number of training examples written.
         """
-        random.shuffle(examples)
-        holdout_n = max(1, int(len(examples) * settings.FINETUNE_EVAL_HOLDOUT))
-        holdout = examples[:holdout_n]
-        train = examples[holdout_n:]
+        safe_examples = [self._sanitize_training_example(example) for example in examples]
+        random.shuffle(safe_examples)
+        holdout_n = max(1, int(len(safe_examples) * settings.FINETUNE_EVAL_HOLDOUT))
+        holdout = safe_examples[:holdout_n]
+        train = safe_examples[holdout_n:]
 
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         train_path = f"{track}/{today}.jsonl"

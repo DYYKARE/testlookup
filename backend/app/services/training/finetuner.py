@@ -16,7 +16,7 @@ Workflow:
 import asyncio
 import logging
 from datetime import timezone
-from typing import Optional
+from typing import Any, Mapping, Optional
 
 from app.core.config import settings
 
@@ -25,6 +25,62 @@ logger = logging.getLogger("training.finetuner")
 
 class FineTuningPipeline:
     """Submits fine-tuning jobs to the configured LLM provider."""
+
+    @staticmethod
+    async def _effective_config() -> dict[str, Any]:
+        """Read policy and credentials without the resolver's 60-second cache."""
+        from app.services.ai_config_resolver import get_effective_ai_config
+
+        return await get_effective_ai_config(fresh=True, fail_closed=True)
+
+    @staticmethod
+    def _provider(config: Mapping[str, Any]) -> str:
+        """Return the normalized effective provider; an absent value cannot egress."""
+        return str(config.get("provider") or "").strip().lower()
+
+    @classmethod
+    def _require_openai_egress(cls, config: Mapping[str, Any]) -> str:
+        """Return the effective key only when policy explicitly permits OpenAI."""
+        if config.get("finetune_enabled") is not True:
+            raise RuntimeError(
+                "Effective fine-tuning consent is disabled — cannot call OpenAI fine-tuning API"
+            )
+        if config.get("offline_mode") is not False:
+            raise RuntimeError(
+                "Effective AI offline mode is enabled — cannot call OpenAI fine-tuning API"
+            )
+        if cls._provider(config) != "openai":
+            raise RuntimeError(
+                "Effective AI provider no longer authorizes OpenAI fine-tuning API"
+            )
+        api_key = config.get("openai_api_key")
+        if not api_key:
+            raise RuntimeError("Effective OpenAI API key is not configured")
+        return str(api_key)
+
+    @classmethod
+    async def _fresh_openai_authorization(cls) -> str:
+        """Return a fresh effective key when OpenAI work remains authorized."""
+        config = await cls._effective_config()
+        return cls._require_openai_egress(config)
+
+    @classmethod
+    async def _fresh_openai_client(cls):
+        """Authorize one imminent OpenAI request from fresh effective policy."""
+        api_key = await cls._fresh_openai_authorization()
+
+        from openai import AsyncOpenAI
+
+        return AsyncOpenAI(api_key=api_key)
+
+    @classmethod
+    async def authorize_job_continuation(cls, provider: str) -> None:
+        """Reauthorize evaluation or promotion for the job's original provider."""
+        job_provider = cls._provider({"provider": provider})
+        if job_provider == "openai":
+            await cls._fresh_openai_authorization()
+        elif job_provider != "ollama":
+            raise RuntimeError(f"Unsupported fine-tuning job provider: {job_provider or 'missing'}")
 
     @classmethod
     async def submit(
@@ -37,8 +93,14 @@ class FineTuningPipeline:
         Submit a fine-tuning job for `track` using the JSONL at `training_path` (MinIO key).
         Returns: {provider_job_id, model_name, status}
         """
-        _model = base_model or settings.LLM_MODEL
-        provider = settings.LLM_PROVIDER
+        config = await cls._effective_config()
+        if config.get("finetune_enabled") is not True:
+            return {"status": "skipped", "reason": "finetune_disabled"}
+
+        _model = base_model or config.get("model")
+        if not _model:
+            raise RuntimeError("Effective AI model is not configured")
+        provider = cls._provider(config)
 
         logger.info(
             "Submitting fine-tune job: track=%s provider=%s base_model=%s path=%s",
@@ -46,51 +108,66 @@ class FineTuningPipeline:
         )
 
         if provider == "openai":
-            return await cls._submit_openai(track, training_path, _model)
+            result = await cls._submit_openai(track, training_path, str(_model), config)
         elif provider == "ollama":
-            return await cls._submit_ollama(track, training_path, _model)
+            result = await cls._submit_ollama(track, training_path, str(_model))
         else:
-            return cls._log_manual_instructions(track, training_path, _model, provider)
+            result = cls._log_manual_instructions(track, training_path, str(_model), provider)
+        return {**result, "provider": provider}
 
     @classmethod
-    async def poll_status(cls, provider_job_id: str) -> dict:
+    async def poll_status(cls, provider_job_id: str, provider: str) -> dict:
         """
-        Poll the fine-tuning job for completion.
+        Poll the fine-tuning job through the provider that originally submitted it.
         Returns: {status: "running"|"succeeded"|"failed", fine_tuned_model: str|None}
         """
-        provider = settings.LLM_PROVIDER
-        if provider == "openai":
+        job_provider = cls._provider({"provider": provider})
+        if job_provider == "openai":
             return await cls._poll_openai(provider_job_id)
-        # Ollama jobs complete synchronously in _submit_ollama
-        return {"status": "succeeded", "fine_tuned_model": provider_job_id}
+        # Ollama jobs complete synchronously in _submit_ollama and make no
+        # hosted request, including while effective offline mode is enabled.
+        if job_provider == "ollama":
+            return {"status": "succeeded", "fine_tuned_model": provider_job_id}
+        return {
+            "status": "failed",
+            "fine_tuned_model": None,
+            "reason": "unsupported_job_provider",
+        }
 
     # ── OpenAI ────────────────────────────────────────────────────────────────
 
     @classmethod
-    async def _submit_openai(cls, track: str, training_path: str, base_model: str) -> dict:
-        if settings.AI_OFFLINE_MODE:
-            raise RuntimeError("AI_OFFLINE_MODE=true — cannot call OpenAI fine-tuning API")
-        if not settings.OPENAI_API_KEY:
-            raise RuntimeError("OPENAI_API_KEY not set")
+    async def _submit_openai(
+        cls,
+        track: str,
+        training_path: str,
+        base_model: str,
+        config: Mapping[str, Any],
+    ) -> dict:
+        # Keep an early policy guard before even reading the training artifact.
+        # Every hosted request below gets a separate fresh check as well.
+        cls._require_openai_egress(config)
 
         try:
-            from openai import AsyncOpenAI
-            client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-
-            # Download JSONL from MinIO and upload to OpenAI Files API
+            # Download JSONL from MinIO, then re-authorize immediately before
+            # sending those bytes across the hosted-provider boundary.
             from app.db.storage import get_storage_provider
             storage = get_storage_provider()
             content = await storage.get_object_content(
                 training_path, bucket=settings.FINETUNE_EXPORT_BUCKET
             )
 
-            file_obj = await client.files.create(
+            upload_client = await cls._fresh_openai_client()
+            file_obj = await upload_client.files.create(
                 file=(f"{track}-training.jsonl", content, "application/jsonl"),
                 purpose="fine-tune",
             )
             logger.info("Uploaded training file to OpenAI: file_id=%s", file_obj.id)
 
-            job = await client.fine_tuning.jobs.create(
+            # A policy or provider change while the upload was in flight must
+            # prevent creation of a hosted fine-tuning job.
+            job_client = await cls._fresh_openai_client()
+            job = await job_client.fine_tuning.jobs.create(
                 training_file=file_obj.id,
                 model=base_model,
                 suffix=f"{settings.FINETUNE_OPENAI_SUFFIX}-{track}",
@@ -108,19 +185,24 @@ class FineTuningPipeline:
 
     @classmethod
     async def _poll_openai(cls, job_id: str) -> dict:
-        if not settings.OPENAI_API_KEY:
-            return {"status": "failed", "fine_tuned_model": None}
+        # The fresh check binds this request to current consent, offline mode,
+        # provider selection, and credentials while retaining OpenAI as owner.
+        client = await cls._fresh_openai_client()
         try:
-            from openai import AsyncOpenAI
-            client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
             job = await client.fine_tuning.jobs.retrieve(job_id)
-            return {
-                "status": job.status,  # "running"|"succeeded"|"failed"|"cancelled"
-                "fine_tuned_model": job.fine_tuned_model,
-            }
         except Exception as exc:
             logger.error("OpenAI poll failed job_id=%s: %s", job_id, exc)
-            return {"status": "failed", "fine_tuned_model": None}
+            return {
+                "status": "failed",
+                "fine_tuned_model": None,
+            }
+        # Do not return a hosted success as actionable if policy changed while
+        # the status request was in flight. Policy failures remain explicit.
+        await cls._fresh_openai_authorization()
+        return {
+            "status": job.status,  # "running"|"succeeded"|"failed"|"cancelled"
+            "fine_tuned_model": job.fine_tuned_model,
+        }
 
     # ── Ollama (local) ────────────────────────────────────────────────────────
 
