@@ -59,10 +59,22 @@ def test_pinned_collector_validates_checked_in_configuration():
     assert result.returncode == 0, result.stderr
 
 
-def _port():
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
+def _ports(count):
+    """``count`` distinct free ports: every socket stays bound until all are chosen.
+
+    Closing each socket before choosing the next could hand the same port out
+    twice. A port can still be taken by another process before the collector
+    binds it, so ``start`` retries on "address already in use" with fresh ports.
+    """
+    with ExitStack() as stack:
+        listeners = [stack.enter_context(socket.socket()) for _ in range(count)]
+        for listener in listeners:
+            listener.bind(("127.0.0.1", 0))
+        return [listener.getsockname()[1] for listener in listeners]
+
+
+BIND_CONFLICT = "address already in use"
+START_ATTEMPTS = 3
 
 
 def _eventually(check, timeout=15):
@@ -106,17 +118,12 @@ def _collector(tmp_path, *, retry_lifetime="30s", destinations=None):
     thread = threading.Thread(target=sink.serve_forever, daemon=True)
     thread.start()
     config = yaml.safe_load(CONFIG.read_text())
-    otlp_port, health_port, metrics_port, mcp_metrics_port = _port(), _port(), _port(), _port()
-    config["receivers"]["otlp"]["protocols"]["http"]["endpoint"] = f"127.0.0.1:{otlp_port}"
-    config["extensions"]["health_check"]["endpoint"] = f"127.0.0.1:{health_port}"
     storage = config["extensions"]["file_storage"]
     storage["directory"] = str(tmp_path / "spool")
     storage["compaction"]["directory"] = str(tmp_path / "compaction")
     metrics = config["service"]["telemetry"]["metrics"]["readers"][0]["pull"]["exporter"]["prometheus"]
-    metrics.update(host="127.0.0.1", port=metrics_port)
     for name, exporter in config["exporters"].items():
         if name == "prometheus/mcp_tools":
-            exporter["endpoint"] = f"127.0.0.1:{mcp_metrics_port}"
             continue
         exporter["endpoint"] = (destinations or {}).get(name, f"http://127.0.0.1:{sink.server_port}")
         exporter["timeout"] = "200ms"
@@ -124,7 +131,18 @@ def _collector(tmp_path, *, retry_lifetime="30s", destinations=None):
         exporter["sending_queue"].update(queue_size=4096, num_consumers=1)
         exporter["sending_queue"]["batch"].update(min_size=1, max_size=1024, flush_timeout="50ms")
     output = tmp_path / "config.yml"
-    output.write_text(yaml.safe_dump(config))
+    ports = {}
+
+    def configure_ports():
+        """Choose fresh listening ports and write them into the collector config."""
+        ports.update(zip(("otlp", "health", "metrics", "mcp_metrics"), _ports(4)))
+        config["receivers"]["otlp"]["protocols"]["http"]["endpoint"] = f"127.0.0.1:{ports['otlp']}"
+        config["extensions"]["health_check"]["endpoint"] = f"127.0.0.1:{ports['health']}"
+        metrics.update(host="127.0.0.1", port=ports["metrics"])
+        config["exporters"]["prometheus/mcp_tools"]["endpoint"] = f"127.0.0.1:{ports['mcp_metrics']}"
+        output.write_text(yaml.safe_dump(config))
+
+    configure_ports()
     opener = build_opener(ProxyHandler({}))
     process = None
     handle = None
@@ -133,19 +151,35 @@ def _collector(tmp_path, *, retry_lifetime="30s", destinations=None):
         with opener.open(f"http://127.0.0.1:{port}" + path, timeout=1) as response:
             return response.read().decode()
 
+    class _PortTaken(Exception):
+        pass
+
     def start():
         nonlocal process, handle
-        handle = (tmp_path / "collector.log").open("ab")
-        process = subprocess.Popen([BINARY, "--config", str(output)], stdout=handle, stderr=subprocess.STDOUT)
+        for attempt in range(START_ATTEMPTS):
+            log = tmp_path / "collector.log"
+            mark = log.stat().st_size if log.exists() else 0
+            handle = log.open("ab")
+            process = subprocess.Popen([BINARY, "--config", str(output)], stdout=handle, stderr=subprocess.STDOUT)
 
-        def ready():
-            if process.poll() is not None:
-                raise AssertionError((tmp_path / "collector.log").read_text(errors="replace")[-5000:])
+            def ready(process=process, log=log, mark=mark, attempt=attempt):
+                if process.poll() is not None:
+                    tail = log.read_bytes()[mark:].decode(errors="replace")
+                    if BIND_CONFLICT in tail and attempt + 1 < START_ATTEMPTS:
+                        raise _PortTaken
+                    raise AssertionError(tail[-5000:])
+                try:
+                    return get(ports["health"], "/")
+                except OSError:
+                    return False
             try:
-                return get(health_port, "/")
-            except OSError:
-                return False
-        _eventually(ready)
+                _eventually(ready)
+                return
+            except _PortTaken:
+                # Another process took a chosen port between choosing and binding
+                # (main CI, 2026-11-29); the spool directory is kept across attempts.
+                handle.close()
+                configure_ports()
 
     def kill():
         nonlocal process, handle
@@ -158,7 +192,7 @@ def _collector(tmp_path, *, retry_lifetime="30s", destinations=None):
             handle = None
 
     def post(signal, payload):
-        request = Request(f"http://127.0.0.1:{otlp_port}/v1/{signal}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+        request = Request(f"http://127.0.0.1:{ports['otlp']}/v1/{signal}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
         try:
             with opener.open(request, timeout=2) as response:
                 return response.status
@@ -167,7 +201,7 @@ def _collector(tmp_path, *, retry_lifetime="30s", destinations=None):
 
     try:
         start()
-        yield state, lock, post, lambda surface="collector": get(mcp_metrics_port if surface == "mcp" else metrics_port, "/metrics"), kill, start
+        yield state, lock, post, lambda surface="collector": get(ports["mcp_metrics"] if surface == "mcp" else ports["metrics"], "/metrics"), kill, start
     finally:
         kill()
         sink.shutdown()
