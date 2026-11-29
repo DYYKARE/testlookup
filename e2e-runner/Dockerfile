@@ -62,4 +62,9 @@ COPY client/*.py ./client/
 COPY scripts/release/release_manifest.py ./scripts/release/
 COPY frontend/playwright.release.config.ts ./frontend/
 COPY frontend/tests/release ./frontend/tests/release/
+# Source modules the release specs import (security-controls.spec.ts). Missing,
+# Playwright stops loading the suite and every browser journey reads BLOCKED
+# (0.1.1 campaign run 46304826448). test_release_image_copies_spec_imports.py
+# fails when a spec imports a file this image does not copy.
+COPY frontend/src/test/security-response-policy.ts ./frontend/src/test/
 ENTRYPOINT ["python", "e2e-runner/run.py"]
