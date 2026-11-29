@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import uuid
 
-from ephemeral import ROOT, prepare
+from ephemeral import ROOT, prepare, pull_infrastructure
 
 
 class PodmanUpgradeError(RuntimeError):
@@ -96,6 +96,7 @@ class PodmanUpgrade:
             raise ValueError("Unexpected temporary workspace")
         try:
             self.settings = prepare(self.directory, prior, self.project, engine)
+            pull_infrastructure(self.directory, engine)
         except (OSError, subprocess.SubprocessError) as exc:
             self._temp.cleanup()
             raise PodmanUpgradeError(

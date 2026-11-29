@@ -20,17 +20,67 @@ sys.path.insert(0, str(ROOT / "scripts" / "release"))
 from release_manifest import validate_manifest  # noqa: E402 - shared repository validator
 
 
+#: The disposable stack's data stores, pinned by digest.
+INFRASTRUCTURE = {
+    "postgres": "public.ecr.aws/docker/library/postgres@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139",
+    "mongo": "public.ecr.aws/docker/library/mongo@sha256:8bb4442761a63a8dda452744082cdac9644b429807eb977b42324a63cef59ca4",
+    "redis": "docker.io/valkey/valkey@sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a",
+    "minio": "ghcr.io/versity/versitygw@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499",
+}
+
+#: Registry prefix -> the same repository on Google's Docker Hub mirror. A pull by
+#: digest is the same bytes wherever it comes from, so only digest references fall
+#: back. ECR Public refused both 0.1.1 campaign attempts with "toomanyrequests: Data
+#: limit exceeded" (anonymous pulls from shared runner IPs, run 46293775305).
+MIRRORS = {
+    "public.ecr.aws/docker/library/": "mirror.gcr.io/library/",
+    "docker.io/": "mirror.gcr.io/",
+}
+
+
+def mirror_of(reference):
+    """The digest-pinned mirror reference for ``reference``, or None."""
+    if "@sha256:" not in reference:
+        return None
+    for prefix, mirror in MIRRORS.items():
+        if reference.startswith(prefix):
+            return mirror + reference[len(prefix):]
+    return None
+
+
+def pull_infrastructure(directory, engine, run=subprocess.run):
+    """Pull each data-store image before Compose starts, falling back to its mirror.
+
+    Rewrites ``compose.json`` to the reference that pulled, so Compose finds the
+    image locally (``pull_policy`` missing) instead of asking the refusing registry
+    again. A reference whose pulls all fail is left as it was; Compose then reports
+    the pull error as before. Returns ``{original: used}`` for the pulls that worked.
+    """
+    path = Path(directory) / "compose.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    used = {}
+    for name in INFRASTRUCTURE:
+        service = config["services"].get(name)
+        if service is None:
+            continue
+        reference = service["image"]
+        if reference not in used:
+            for candidate in filter(None, (reference, mirror_of(reference))):
+                if run([engine, "pull", candidate], check=False, stdout=subprocess.DEVNULL).returncode == 0:
+                    used[reference] = candidate
+                    break
+                print(f"Image pull refused: {candidate}", file=sys.stderr)
+        service["image"] = used.get(reference, reference)
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return used
+
+
 def prepare(directory, manifest, project, engine="podman", *, host_runner=False, with_fixtures=True):
     config = yaml.safe_load(
         (ROOT / "docker-compose.release.yml").read_text(encoding="utf-8")
     )
     images = manifest["images"]
-    infrastructure = {
-        "postgres": "public.ecr.aws/docker/library/postgres@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139",
-        "mongo": "public.ecr.aws/docker/library/mongo@sha256:8bb4442761a63a8dda452744082cdac9644b429807eb977b42324a63cef59ca4",
-        "redis": "docker.io/valkey/valkey@sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a",
-        "minio": "ghcr.io/versity/versitygw@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499",
-    }
+    infrastructure = INFRASTRUCTURE
     config["name"] = project
     services = config["services"]
     for name in ("ollama", "chromadb", "seed-init", "beat"):
@@ -125,6 +175,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix=project) as name:
         directory = Path(name)
         settings = prepare(directory, manifest, project, args.engine, host_runner=not args.runner_image)
+        pull_infrastructure(directory, args.engine)
         compose = [
             args.engine,
             "compose",
