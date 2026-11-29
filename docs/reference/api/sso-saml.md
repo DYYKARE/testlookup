@@ -1087,7 +1087,7 @@ List Scim Groups
 
 
 
-Source: [backend/app/routers/scim_groups_admin.py:49](../../../backend/app/routers/scim_groups_admin.py#L49).
+Source: [backend/app/routers/scim_groups_admin.py:77](../../../backend/app/routers/scim_groups_admin.py#L77).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -1160,7 +1160,7 @@ Put Scim Group Mappings
 
 
 
-Source: [backend/app/routers/scim_groups_admin.py:57](../../../backend/app/routers/scim_groups_admin.py#L57).
+Source: [backend/app/routers/scim_groups_admin.py:85](../../../backend/app/routers/scim_groups_admin.py#L85).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
