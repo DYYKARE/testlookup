@@ -8,6 +8,11 @@ frontend/**
 frontend/tests/**
 !frontend/tests/release
 !frontend/tests/release/**
+!frontend/src
+frontend/src/**
+!frontend/src/test
+frontend/src/test/**
+!frontend/src/test/security-response-policy.ts
 !scripts
 scripts/**
 !scripts/release
