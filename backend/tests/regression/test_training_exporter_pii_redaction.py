@@ -1,21 +1,21 @@
 """Regression: the reasoning-track fine-tune export leaked PII (audit S3).
 
-``TrainingDataExporter._export_reasoning`` copied the raw Mongo ReAct trace
-(``prompt`` + ``intermediate_steps`` + ``analysis``) straight into the MinIO
-fine-tune corpus with no redaction. Those traces carry test names, stack
-traces, env URLs, emails, and secrets — so anyone with access to the training
-bucket (or any model trained on it) saw raw customer PII.
+Training exports can carry test names, error messages, root-cause summaries,
+and raw Mongo ReAct traces. Those fields may contain environment URLs, emails,
+and secrets, so anyone with access to the training bucket (or any model trained
+on it) must receive only the redacted form.
 
-Fix: every free-text field on a reasoning example now passes through
-``privacy_service.sanitize_for_persistence`` (the ``[REDACTED]`` boundary)
-before it lands in the corpus. These tests pin:
+Fix: free text and structured assistant values pass through the redaction
+boundary before they land in the corpus. These tests pin:
 
 1. ``_format_reasoning_chain`` redacts each ReAct step;
-2. the assembled reasoning example redacts the prompt + analysis payload.
+2. classifier and reasoning assistant JSON is redacted before serialization;
+3. the common JSONL boundary redacts every track without corrupting JSON.
 """
 from __future__ import annotations
 
 import json
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -55,29 +55,118 @@ def test_format_reasoning_chain_redacts_each_step():
         assert _REDACTED in turn["content"]
 
 
-def test_reasoning_example_redacts_prompt_and_analysis():
-    """Drive the assembly path the way _export_reasoning does and assert the
-    email is gone from every emitted message."""
-    prompt = f"Investigate failure reported by {_EMAIL}"
-    analysis = {"failure_category": "PRODUCT_BUG", "root_cause_summary": f"see {_EMAIL}"}
+def test_classifier_assistant_json_redacts_values_before_serializing():
+    example = TrainingDataExporter._make_classifier_example(
+        test_name=f"checkout for {_EMAIL}",
+        error_message=f"api_key=\"{_EMAIL}\"",
+        category="PRODUCT_BUG",
+        root_cause=f"api_key=\"{_EMAIL}\"",
+        confidence=95,
+        source="manual_correct",
+    )
 
-    example = {
-        "messages": [
-            {"role": "system", "content": "sys"},
-            {"role": "user", "content": sanitize_for_persistence(prompt)},
-            *TrainingDataExporter._format_reasoning_chain([f"step touching {_EMAIL}"]),
-            {
-                "role": "assistant",
-                "content": sanitize_for_persistence(json.dumps(analysis, indent=2)),
-            },
-        ]
-    }
+    assistant = example["messages"][-1]
+    payload = json.loads(assistant["content"])
+    assert payload["category"] == "PRODUCT_BUG"
+    assert payload["confidence"] == 95
+    assert _EMAIL not in payload["reasoning"]
+    assert _REDACTED in payload["reasoning"]
 
-    serialized = json.dumps(example)
-    assert _EMAIL not in serialized
-    # structure preserved: system + user + 1 step + assistant
+
+def test_reasoning_assistant_json_redacts_values_before_serializing():
+    example = TrainingDataExporter._make_reasoning_example(
+        prompt=f"Investigate failure reported by {_EMAIL}",
+        steps=[f"step touching {_EMAIL}"],
+        analysis={
+            "failure_category": "PRODUCT_BUG",
+            "root_cause_summary": f"api_key=\"{_EMAIL}\"",
+            "details": {"email": _EMAIL},
+        },
+    )
+
+    payload = json.loads(example["messages"][-1]["content"])
+    assert payload["failure_category"] == "PRODUCT_BUG"
+    assert _EMAIL not in json.dumps(payload)
+    assert _REDACTED in json.dumps(payload)
     assert [m["role"] for m in example["messages"]] == [
         "system", "user", "assistant", "assistant",
     ]
-    # the structured label survives redaction (only PII is scrubbed)
-    assert "PRODUCT_BUG" in example["messages"][-1]["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("track", "example", "preserved", "json_label"),
+    [
+        (
+            "classifier",
+            {
+                "messages": [
+                    {"role": "user", "content": f"Test: checkout for {_EMAIL}"},
+                    {
+                        "role": "assistant",
+                        "content": json.dumps({
+                            "category": "PRODUCT_BUG",
+                            "reasoning": f"api_key=\"{_EMAIL}\"",
+                        }),
+                    },
+                ],
+                "_meta": {"source": "manual_correct"},
+            },
+            "PRODUCT_BUG",
+            "category",
+        ),
+        (
+            "reasoning",
+            {
+                "messages": [
+                    {"role": "user", "content": f"Investigate {_EMAIL}"},
+                    {
+                        "role": "assistant",
+                        "content": json.dumps({
+                            "failure_category": "FLAKY",
+                            "root_cause_summary": f"token={_EMAIL}",
+                        }),
+                    },
+                ],
+            },
+            "FLAKY",
+            "failure_category",
+        ),
+        (
+            "embedding",
+            {
+                "anchor": f"checkout for {_EMAIL}: failed",
+                "positive": f"payment for {_EMAIL}: failed",
+                "negative": f"search for {_EMAIL}: timeout",
+                "label": "INFRASTRUCTURE",
+            },
+            "INFRASTRUCTURE",
+            None,
+        ),
+    ],
+)
+async def test_common_jsonl_boundary_redacts_both_artifacts_without_losing_structure(
+    track, example, preserved, json_label
+):
+    exporter = TrainingDataExporter()
+    upload = AsyncMock()
+
+    with patch.object(exporter, "_upload_jsonl", upload), \
+         patch("app.services.training.exporter.settings.FINETUNE_EVAL_HOLDOUT", 0.5):
+        await exporter._write_jsonl(track, [example, example])
+
+    artifacts = [call.args[1] for call in upload.await_args_list]
+    assert len(artifacts) == 2
+    for records in artifacts:
+        assert len(records) == 1
+        record = records[0]
+        serialized = json.dumps(record)
+        assert _EMAIL not in serialized
+        assert _REDACTED in serialized
+        assert preserved in serialized
+        if json_label is not None:
+            assert [message["role"] for message in record["messages"]] == [
+                "user", "assistant",
+            ]
+            payload = json.loads(record["messages"][-1]["content"])
+            assert payload[json_label] == preserved

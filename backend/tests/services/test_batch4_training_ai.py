@@ -88,18 +88,26 @@ async def test_exporter_write_jsonl_splits_holdout():
 @pytest.mark.asyncio
 async def test_finetuner_manual_provider():
     from app.services.training.finetuner import FineTuningPipeline
-    with patch("app.services.training.finetuner.settings") as s:
-        s.LLM_MODEL = "base"
-        s.LLM_PROVIDER = "custom"
+    effective = {
+        "finetune_enabled": True,
+        "offline_mode": False,
+        "provider": "custom",
+        "model": "base",
+    }
+    with patch.object(FineTuningPipeline, "_effective_config", AsyncMock(return_value=effective)), \
+         patch("app.services.training.finetuner.settings") as s:
         s.FINETUNE_EXPORT_BUCKET = "bucket"
         out = await FineTuningPipeline.submit("classifier", "classifier/today.jsonl")
     assert out["status"] == "manual_required"
+    assert out["provider"] == "custom"
 
 
 @pytest.mark.asyncio
 async def test_finetuner_poll_non_openai_is_succeeded():
     from app.services.training.finetuner import FineTuningPipeline
-    with patch("app.services.training.finetuner.settings") as s:
-        s.LLM_PROVIDER = "ollama"
-        out = await FineTuningPipeline.poll_status("my-model")
+    effective = AsyncMock()
+    with patch.object(FineTuningPipeline, "_effective_config", effective):
+        out = await FineTuningPipeline.poll_status("my-model", "ollama")
+        await FineTuningPipeline.authorize_job_continuation("ollama")
     assert out["status"] == "succeeded"
+    effective.assert_not_awaited()
