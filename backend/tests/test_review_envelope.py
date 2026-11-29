@@ -270,7 +270,7 @@ async def test_the_mode_summary_follows_its_fallback_flag(monkeypatch, fallback_
 async def test_a_mode_fallback_quoting_model_text_is_ai_content_and_the_flag_stays_private(monkeypatch):
     from app.routers import run_intelligence
 
-    monkeypatch.setattr(run_intelligence, "get_mongo_db", lambda: object())
+    monkeypatch.setattr(run_intelligence, "get_mongo_db", object)
     monkeypatch.setattr(
         run_intelligence, "get_run_mode_summary",
         AsyncMock(return_value={"summary": "x", "fallback_used": True, "fallback_quotes_model_text": True}),
