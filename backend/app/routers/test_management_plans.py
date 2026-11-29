@@ -248,12 +248,28 @@ async def ai_create_plan(
     cases = await _approved_cases(db, payload.project_id)
     if not cases:
         raise HTTPException(status_code=400, detail=NO_APPROVED_CASES)
+    # D-58 follow-up (owner decision 2026-11-28): the same refusal as the async
+    # route, before any model call.
+    no_model = await _no_model_reason(db)
+    if no_model is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=no_model)
 
     optimization = await ai_optimize_plan(
         [{"title": case.title, "priority": case.priority, "test_type": case.test_type, "estimated_duration_minutes": case.estimated_duration_minutes or 5} for case in cases],
         payload.constraints or "",
         project_id=payload.project_id,
     )
+    # A failed or unreadable model answer comes back as {"error": ...}. It used
+    # to save a plan with no order and answer 201; now nothing is saved.
+    if not isinstance(optimization, dict) or optimization.get("error"):
+        from app.worker.tasks import AI_PLAN_NO_ANSWER
+
+        logger.warning(
+            "ai_plan_not_built",
+            project_id=str(payload.project_id),
+            error=str(optimization.get("error")) if isinstance(optimization, dict) else "not an object",
+        )
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=AI_PLAN_NO_ANSWER)
 
     plan = TestPlan(
         project_id=payload.project_id,

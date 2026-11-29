@@ -464,6 +464,21 @@ describe('AIConfigPage — live model status', () => {
     })
     expect(mockToastSuccess).toHaveBeenCalledWith('AI configuration saved')
   })
+
+  // D-58 (owner decision 2026-11-28): Rules mode does not stop the writing buttons; the page says so.
+  it('says the engine choice leaves the model-writing buttons on, and names offline mode', async () => {
+    await renderPage()
+    const line = await waitFor(() => {
+      const el = document.querySelector('[data-analysis-mode-scope]')
+      expect(el).not.toBeNull()
+      return el as HTMLElement
+    })
+    expect(line.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Machine Learning and Rules-Based change how failures are analysed and turn off Ask AI. '
+      + 'Buttons that write with a model, such as AI Create Plan and AI Generate Test Cases, still use '
+      + 'the configured model. To keep those on a local model, turn on offline mode.',
+    )
+  })
 })
 
 /** The settings page template (UX redesign P5, plan item 4). */

@@ -545,6 +545,13 @@ export default function AIConfigPage() {
                 </label>
               ))}
             </div>
+            {/* D-58 (owner decision 2026-11-28): the engine choice does not stop the writing
+                buttons; say so, and name the switch that keeps them on a local model. */}
+            <p data-analysis-mode-scope="" className="text-xs text-[var(--color-text-muted)]">
+              Machine Learning and Rules-Based change how failures are analysed and turn off Ask AI.
+              Buttons that write with a model, such as AI Create Plan and AI Generate Test Cases, still use
+              the configured model. To keep those on a local model, turn on offline mode.
+            </p>
             <ConfigSourceHint configKey="analysis_mode" source={config.analysis_mode_source} />
             {/* AIC-05: samples against the floor, the model in service, Train now.
                 Replaces a banner that hard-coded "/ 200" and implied a model

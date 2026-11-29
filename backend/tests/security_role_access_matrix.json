@@ -212,7 +212,7 @@
  "POST /api/v1/projects/import": ["ADMIN"],
  "POST /api/v1/projects/{project_id}/attribution-rules": ["QA_LEAD", "ADMIN"],
  "POST /api/v1/projects/{project_id}/classification-hints": ["QA_LEAD", "ADMIN"],
- "POST /api/v1/projects/{project_id}/default-qa-lead/reset-password": ["QA_LEAD", "ADMIN"],
+ "POST /api/v1/projects/{project_id}/default-qa-lead/reset-password": ["ADMIN"],
  "POST /api/v1/projects/{project_id}/defects/jira": ["QA_ENGINEER", "QA_LEAD", "ADMIN"],
  "POST /api/v1/projects/{project_id}/deletion/execute": ["ADMIN"],
  "POST /api/v1/projects/{project_id}/deletion/jobs/{job_id}/acknowledge": ["ADMIN"],
