@@ -8,7 +8,7 @@ All data and logs live in a temporary directory and contain synthetic data.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
@@ -31,12 +31,17 @@ _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _TRACE_ID = "1" * 32
 _SPAN_ID = "2" * 16
 _SERVICE = "testlookup-jaeger-persistence-probe"
+_STARTUP_LOG_BYTES = 4096
 
 
-def _port() -> int:
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
+def _ports(count: int) -> list[int]:
+    with ExitStack() as reservations:
+        listeners = []
+        for _ in range(count):
+            listener = reservations.enter_context(socket.socket())
+            listener.bind(("127.0.0.1", 0))
+            listeners.append(listener)
+        return [listener.getsockname()[1] for listener in listeners]
 
 
 def local_config(source: dict, directory: Path, *, ttl: str | None = None) -> dict:
@@ -48,12 +53,13 @@ def local_config(source: dict, directory: Path, *, ttl: str | None = None) -> di
     }
     if ttl is not None:
         storage["ttl"]["spans"] = ttl
-    config["extensions"]["jaeger_query"]["http"]["endpoint"] = f"127.0.0.1:{_port()}"
-    config["extensions"]["jaeger_query"]["grpc"]["endpoint"] = f"127.0.0.1:{_port()}"
-    config["extensions"]["healthcheckv2"]["http"]["endpoint"] = f"127.0.0.1:{_port()}"
-    config["receivers"]["otlp"]["protocols"]["http"]["endpoint"] = f"127.0.0.1:{_port()}"
+    query, grpc, health, ingest, metrics = _ports(5)
+    config["extensions"]["jaeger_query"]["http"]["endpoint"] = f"127.0.0.1:{query}"
+    config["extensions"]["jaeger_query"]["grpc"]["endpoint"] = f"127.0.0.1:{grpc}"
+    config["extensions"]["healthcheckv2"]["http"]["endpoint"] = f"127.0.0.1:{health}"
+    config["receivers"]["otlp"]["protocols"]["http"]["endpoint"] = f"127.0.0.1:{ingest}"
     prometheus = config["service"]["telemetry"]["metrics"]["readers"][0]["pull"]["exporter"]["prometheus"]
-    prometheus.update(host="127.0.0.1", port=_port())
+    prometheus.update(host="127.0.0.1", port=metrics)
     return config
 
 
@@ -123,7 +129,9 @@ def _wait_for(check, *, seconds: float, description: str) -> None:
 def _start(binary: Path, config: dict, root: Path):
     config_path = root / "jaeger-test.yml"
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
-    log = (root / "jaeger.log").open("ab")
+    log_path = root / "jaeger.log"
+    log = log_path.open("ab")
+    log_start = log.tell()
     process = subprocess.Popen(
         [str(binary), f"--config={config_path}"], cwd=root,
         stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -131,16 +139,24 @@ def _start(binary: Path, config: dict, root: Path):
     )
 
     def ready():
-        if process.poll() is not None:
-            raise RuntimeError("synthetic Jaeger process exited before readiness")
+        exit_code = process.poll()
+        if exit_code is not None:
+            raise RuntimeError(f"synthetic Jaeger process exited before readiness (exit code {exit_code})")
         status, _ = _request(_url(config, "health", "/status"))
         return status == 200
 
     try:
         _wait_for(ready, seconds=20, description="Jaeger readiness")
-    except BaseException:
+    except BaseException as exc:
         _stop(process)
         log.close()
+        if isinstance(exc, RuntimeError):
+            with log_path.open("rb") as output:
+                output.seek(0, os.SEEK_END)
+                output.seek(max(log_start, output.tell() - _STARTUP_LOG_BYTES))
+                tail = output.read(_STARTUP_LOG_BYTES).decode("utf-8", errors="replace").strip()
+            if tail:
+                raise RuntimeError(f"{exc}\nJaeger startup log:\n{tail}") from exc
         raise
     return process, log
 
