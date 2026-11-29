@@ -10,7 +10,7 @@ Scim List Groups
 
 SCIM 2.0: list groups (W20 ADM-09); ``filter=displayName eq "<name>"`` only.
 
-Source: [backend/app/routers/scim.py:950](../../../backend/app/routers/scim.py#L950).
+Source: [backend/app/routers/scim.py:954](../../../backend/app/routers/scim.py#L954).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -120,7 +120,7 @@ Scim Create Group
 
 SCIM 2.0: create a group; its members' project memberships follow the group's mappings.
 
-Source: [backend/app/routers/scim.py:989](../../../backend/app/routers/scim.py#L989).
+Source: [backend/app/routers/scim.py:994](../../../backend/app/routers/scim.py#L994).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -192,7 +192,7 @@ Scim Delete Group
 
 SCIM 2.0: delete a group; memberships it alone granted are removed.
 
-Source: [backend/app/routers/scim.py:1093](../../../backend/app/routers/scim.py#L1093).
+Source: [backend/app/routers/scim.py:1103](../../../backend/app/routers/scim.py#L1103).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -254,7 +254,7 @@ Scim Get Group
 
 SCIM 2.0: one group with its members.
 
-Source: [backend/app/routers/scim.py:977](../../../backend/app/routers/scim.py#L977).
+Source: [backend/app/routers/scim.py:982](../../../backend/app/routers/scim.py#L982).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -329,7 +329,7 @@ Scim Patch Group
 
 SCIM 2.0 PatchOp on ``members`` (add / remove / replace, and ``members[value eq "<id>"]``) and ``displayName``.
 
-Source: [backend/app/routers/scim.py:1043](../../../backend/app/routers/scim.py#L1043).
+Source: [backend/app/routers/scim.py:1053](../../../backend/app/routers/scim.py#L1053).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -413,7 +413,7 @@ Scim Replace Group
 
 SCIM 2.0: replace a group's name and members.
 
-Source: [backend/app/routers/scim.py:1018](../../../backend/app/routers/scim.py#L1018).
+Source: [backend/app/routers/scim.py:1028](../../../backend/app/routers/scim.py#L1028).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 

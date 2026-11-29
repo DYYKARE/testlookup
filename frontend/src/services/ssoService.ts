@@ -300,6 +300,7 @@ export interface SCIMGroupSummary {
   id: string;
   display_name: string;
   external_id: string | null;
+  authority_display_name: string;
   member_count: number;
   mappings: SCIMGroupMappingRow[];
 }

@@ -27,6 +27,7 @@ pytest.importorskip("pyotp")
 
 import jwt  # noqa: E402
 import pyotp  # noqa: E402
+from freezegun import freeze_time  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import select, types as sqltypes  # noqa: E402
 from sqlalchemy.dialects.sqlite import base as _sqlite_types  # noqa: E402
@@ -260,9 +261,11 @@ async def enroll(db, user: User) -> str:
     and callers can still authenticate with ``TOTP.now()``.
     """
     secret, _uri = await mfa_service.start_enrollment(db, user)
-    codes = await mfa_service.confirm_enrollment(
-        db, user, code_for_step(secret, current_step() - 1)
-    )
+    # Keep code generation and verification in one TOTP window across the DB read.
+    with freeze_time(real_asyncio=True, ignore=["_pytest.timing"]):
+        codes = await mfa_service.confirm_enrollment(
+            db, user, code_for_step(secret, current_step() - 1)
+        )
     assert codes is not None
     await db.commit()
     return secret

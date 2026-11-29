@@ -208,6 +208,39 @@ async def test_sign_in_maps_the_group_and_hands_off_once(world):
     assert not any("state unknown" in e for e in await _failures(world, config.id))
 
 
+async def test_deleting_directory_retires_only_its_bound_scim_tokens(world):
+    from app.models.postgres import SCIMToken
+    from app.routers import sso
+    from app.services.scim_service import create_scim_token, validate_scim_token
+
+    config = await _create_active_oidc(world)
+    token_ids: list[uuid.UUID] = []
+    try:
+        async with world.factory() as db:
+            bound, bound_raw = await create_scim_token(
+                db, "Bound directory token", world.admin.id, sso_config_id=config.id,
+            )
+            unbound, unbound_raw = await create_scim_token(
+                db, "Deliberate instance token", world.admin.id, sso_config_id=None,
+            )
+            token_ids.extend((bound.id, unbound.id))
+            await db.commit()
+
+        async with world.factory() as db:
+            await sso.delete_sso_config(config.id, _req(), current_user=world.admin, db=db)
+
+        async with world.factory() as db:
+            assert await db.get(SCIMToken, bound.id) is None
+            assert await validate_scim_token(db, bound_raw) is None
+            surviving = await db.get(SCIMToken, unbound.id)
+            assert surviving is not None and surviving.sso_config_id is None
+            assert await validate_scim_token(db, unbound_raw) is surviving
+    finally:
+        async with world.factory() as db:
+            await db.execute(delete(SCIMToken).where(SCIMToken.id.in_(token_ids)))
+            await db.commit()
+
+
 async def test_tokens_the_idp_should_not_have_sent_are_refused(world):
     config = await _create_active_oidc(world)
     for override, reason in (({"aud": "someone-else"}, "rejected"), ({"alg": "none"}, "not allowed"),

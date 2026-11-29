@@ -49,6 +49,7 @@ function GroupCard({ group, projects, roles, onSaved }: {
     <div className="card p-3 space-y-2" data-testid="scim-group" aria-label={`SCIM group ${group.display_name}`}>
       <div className="flex items-baseline gap-2">
         <h4 className="text-sm font-medium text-[var(--color-text)]">{group.display_name}</h4>
+        <span className="text-xs text-[var(--color-text-muted)]">{group.authority_display_name}</span>
         <span className="text-xs text-[var(--color-text-muted)]">{group.member_count} {group.member_count === 1 ? 'member' : 'members'}</span>
       </div>
       {rows.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">Grants nothing yet.</p>}

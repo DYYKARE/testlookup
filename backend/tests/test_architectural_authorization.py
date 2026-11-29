@@ -1493,9 +1493,9 @@ GLOBAL_PATH_PARAMS: dict[str, str] = {
         "project: get_eval_run checks get_accessible_project_ids and answers 404 otherwise; "
         "a run with no project is instance-level"
     ),
-    # W20 ADM-09: /scim/v2/Groups/{group_id}. A SCIM group the IdP pushes is instance-wide (scim_groups has no
-    # project owner); the routes authenticate with the SCIM bearer token (verify_scim_bearer), not a user session.
-    "group_id": "an instance-wide SCIM group (scim_groups), reachable only with the SCIM bearer token",
+    # W20 ADM-09: /scim/v2/Groups/{group_id}. A SCIM group has no project owner, but 0268 gives it a non-null
+    # provisioning authority; every route combines the id with the authenticated token's directory authority.
+    "group_id": "a directory-owned SCIM group, scoped by the authenticated SCIM token's authority",
     # W25a HYG-04: GET /admin/maintenance/suite-membership-parity/{parity_run_id}. Not ``run_id``: that
     # name is a test run in SCOPED_IDS.
     "parity_run_id": (

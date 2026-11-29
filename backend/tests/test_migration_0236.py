@@ -38,6 +38,9 @@ def test_the_orm_matches():
     from app.models.postgres import ProjectMember, SCIMGroup, SCIMGroupMapping, SCIMGroupMember
 
     assert ProjectMember.__table__.c.source.nullable
-    assert SCIMGroup.__table__.c.display_name.unique
+    assert not SCIMGroup.__table__.c.display_name.unique
+    assert tuple(c.name for c in next(
+        c for c in SCIMGroup.__table__.constraints if c.name == "uq_scim_group_authority_display_name"
+    ).columns) == ("authority_key", "display_name")
     assert {c.name for c in SCIMGroupMember.__table__.primary_key} == {"group_id", "user_id"}
     assert any(getattr(c, "name", "") == "uq_scim_group_mapping" for c in SCIMGroupMapping.__table__.constraints)

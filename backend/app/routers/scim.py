@@ -878,10 +878,14 @@ def _group_resource(group, members: list, base_url: str) -> dict:
     }
 
 
-async def _load_group(db: AsyncSession, group_id: uuid.UUID):
+async def _load_group(db: AsyncSession, group_id: uuid.UUID, sso_config_id: uuid.UUID | None):
     from app.models.postgres import SCIMGroup
+    from app.services.scim_group_service import group_authority_key
 
-    group = (await db.execute(select(SCIMGroup).where(SCIMGroup.id == group_id))).scalar_one_or_none()
+    group = (await db.execute(select(SCIMGroup).where(
+        SCIMGroup.id == group_id,
+        SCIMGroup.authority_key == group_authority_key(sso_config_id),
+    ))).scalar_one_or_none()
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
     return group
@@ -960,8 +964,9 @@ async def scim_list_groups(
     from sqlalchemy import func as sa_func
 
     from app.models.postgres import SCIMGroup
+    from app.services.scim_group_service import group_authority_key
 
-    query = select(SCIMGroup)
+    query = select(SCIMGroup).where(SCIMGroup.authority_key == group_authority_key(scim_token.sso_config_id))
     if filter:
         m = _GROUP_FILTER.match(filter)
         if not m:
@@ -982,7 +987,7 @@ async def scim_get_group(
     db: AsyncSession = Depends(get_db),
 ):
     """SCIM 2.0: one group with its members."""
-    group = await _load_group(db, group_id)
+    group = await _load_group(db, group_id, scim_token.sso_config_id)
     return _group_resource(group, await _group_members(db, group.id, scim_token.sso_config_id), _base(request))
 
 
@@ -1002,7 +1007,12 @@ async def scim_create_group(
         raise HTTPException(status_code=400, detail={"detail": "displayName is required", "scimType": "invalidValue"})
     ids = await _member_ids(db, body.get("members"), scim_token.sso_config_id)
     external = str(body.get("externalId"))[:255] if body.get("externalId") else None
-    group = SCIMGroup(display_name=name, external_id=external, version=0)
+    group = SCIMGroup(
+        authority_key=sgs.group_authority_key(scim_token.sso_config_id),
+        display_name=name,
+        external_id=external,
+        version=0,
+    )
     db.add(group)
     try:
         await db.flush()
@@ -1025,7 +1035,7 @@ async def scim_replace_group(
     """SCIM 2.0: replace a group's name and members."""
     from app.services import scim_group_service as sgs
 
-    group = await _load_group(db, group_id)
+    group = await _load_group(db, group_id, scim_token.sso_config_id)
     body = await request.json()
     name = str(body.get("displayName") or "").strip()
     if not name:
@@ -1050,7 +1060,7 @@ async def scim_patch_group(
     """SCIM 2.0 PatchOp on ``members`` (add / remove / replace, and ``members[value eq "<id>"]``) and ``displayName``."""
     from app.services import scim_group_service as sgs
 
-    group = await _load_group(db, group_id)
+    group = await _load_group(db, group_id, scim_token.sso_config_id)
     body = await request.json()
     ops = body.get("Operations") if isinstance(body, dict) else None
     if not isinstance(ops, list) or not ops:
@@ -1099,7 +1109,7 @@ async def scim_delete_group(
     """SCIM 2.0: delete a group; memberships it alone granted are removed."""
     from app.services import scim_group_service as sgs
 
-    group = await _load_group(db, group_id)
+    group = await _load_group(db, group_id, scim_token.sso_config_id)
     changed = await sgs.delete_group(db, group)
     await db.commit()
     await sgs.invalidate(changed)

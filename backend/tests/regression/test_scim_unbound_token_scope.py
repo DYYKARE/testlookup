@@ -9,8 +9,8 @@ The rules pinned here (the real SCIM router over an in-memory SQLite world; no t
   account's role through a group change: 409 with the SCIM error envelope, and the account stays as it was.
 * A userName or e-mail change needs a token bound to the directory the account is linked to. Every account can
   ask for a password-reset mail, so the address is the key to the account; an unbound token gets 403.
-* A group's member list is read and written inside the same scope: a token neither adds nor removes a user it
-  cannot see.
+* A group's row and member list are read and written inside the same scope: a token cannot list or mutate another
+  directory's group, and neither adds nor removes a user it cannot see.
 * The legitimate paths still work: an unbound token updates and deactivates a user it created, and one of two
   administrators can be deactivated.
 """
@@ -34,14 +34,17 @@ from app.models.postgres import (
     FederatedIdentity,
     IdentityEvent,
     IdentityEventType,
+    Project,
+    ProjectMember,
     SCIMGroup,
+    SCIMGroupMapping,
     SCIMGroupMember,
     SSOConfiguration,
     User,
     UserRole,
 )
 from app.routers import scim as scim_routes
-from app.services import scim_delete_setting
+from app.services import scim_delete_setting, scim_group_service as sgs
 from tests.test_subject_erasure_service import _user
 from tests.test_subject_erasure_service import maker as _sqlite_maker
 from tests.test_subject_erasure_service import world as _sqlite_world
@@ -342,10 +345,20 @@ async def test_a_bound_token_changes_the_identity_of_an_account_linked_to_its_di
 
 # ── groups: a token neither adds, removes nor lists a user it cannot see ─────
 
-async def _group(maker: Any, name: str, members: list[uuid.UUID]) -> uuid.UUID:
+async def _group(
+    maker: Any,
+    name: str,
+    members: list[uuid.UUID],
+    sso_config_id: uuid.UUID | None = None,
+) -> uuid.UUID:
     group_id = uuid.uuid4()
     async with maker.session() as db:
-        db.add(SCIMGroup(id=group_id, display_name=name, version=1))
+        db.add(SCIMGroup(
+            id=group_id,
+            authority_key=sgs.group_authority_key(sso_config_id),
+            display_name=name,
+            version=1,
+        ))
         await db.flush()
         for member in members:
             db.add(SCIMGroupMember(group_id=group_id, user_id=member))
@@ -357,6 +370,68 @@ async def _members(maker: Any, group_id: uuid.UUID) -> set[uuid.UUID]:
     async with maker.session() as db:
         return set((await db.execute(
             select(SCIMGroupMember.user_id).where(SCIMGroupMember.group_id == group_id))).scalars().all())
+
+
+async def test_bound_token_cannot_reach_another_directorys_mapped_group(maker: Any, world: Any) -> None:
+    directory_a, directory_b = uuid.uuid4(), uuid.uuid4()
+    token_b = SimpleNamespace(sso_config_id=directory_b, id=uuid.uuid4())
+    project_id = uuid.uuid4()
+    name = "zqxw-shared-name"
+    async with maker.session() as db:
+        db.add_all([
+            SSOConfiguration(
+                id=directory_a, display_name="Directory A", is_active=False, provider_type="OIDC",
+                oidc_issuer="https://a.example.org", oidc_client_id="directory-a",
+            ),
+            SSOConfiguration(
+                id=directory_b, display_name="Directory B", is_active=False, provider_type="OIDC",
+                oidc_issuer="https://b.example.org", oidc_client_id="directory-b",
+            ),
+            Project(id=project_id, name="Directory A project", slug=f"zqxw-a-{project_id.hex}", is_active=True),
+        ])
+        await db.commit()
+    await _link(maker, world.subject.id, directory_b)
+    group_a = await _group(maker, name, [], directory_a)
+    async with maker.session() as db:
+        db.add(SCIMGroupMapping(
+            group_id=group_a, project_id=project_id, project_role=UserRole.QA_LEAD.value,
+        ))
+        await db.commit()
+
+    listed = await _call(maker, token_b, "GET", GROUPS)
+    assert listed.status_code == 200 and listed.json()["totalResults"] == 0
+    url = f"{GROUPS}/{group_a}"
+    member = {"value": str(world.subject.id)}
+    attempts = [
+        await _call(maker, token_b, "GET", url),
+        await _call(maker, token_b, "PUT", url, json={"displayName": name, "members": [member]}),
+        await _call(maker, token_b, "PATCH", url, json={
+            "Operations": [{"op": "add", "path": "members", "value": [member]}],
+        }),
+        await _call(maker, token_b, "DELETE", url),
+    ]
+    assert all(response.status_code == 404 for response in attempts)
+    async with maker.session() as db:
+        assert await db.get(SCIMGroup, group_a) is not None
+        assert (await db.execute(select(ProjectMember).where(
+            ProjectMember.project_id == project_id,
+            ProjectMember.user_id == world.subject.id,
+        ))).scalar_one_or_none() is None
+
+    # Scoped uniqueness still lets directory B provision its own same-named group and receive its intended grant.
+    created = await _call(maker, token_b, "POST", GROUPS, json={"displayName": name, "members": [member]})
+    assert created.status_code == 201, created.text
+    group_b = uuid.UUID(created.json()["id"])
+    async with maker.session() as db:
+        row = await db.get(SCIMGroup, group_b)
+        assert row is not None and row.authority_key == sgs.group_authority_key(directory_b)
+        await sgs.set_mappings(db, group_b, [(project_id, UserRole.TESTER.value)])
+        await db.commit()
+        membership = (await db.execute(select(ProjectMember).where(
+            ProjectMember.project_id == project_id,
+            ProjectMember.user_id == world.subject.id,
+        ))).scalar_one()
+        assert membership.role == UserRole.TESTER.value and membership.source == f"scim:{name}"
 
 
 async def test_a_group_cannot_take_a_member_the_token_does_not_manage(maker: Any, world: Any) -> None:

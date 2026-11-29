@@ -14,7 +14,10 @@ vi.mock('@/services/projectsService', () => ({
 import SCIMGroupsSection from './SCIMGroupsSection'
 
 const ROLES = ['VIEWER', 'TESTER', 'QA_ENGINEER', 'QA_LEAD']
-const GROUP = { id: 'g1', display_name: 'payments-qa', external_id: null, member_count: 3, mappings: [] }
+const GROUP = {
+  id: 'g1', display_name: 'payments-qa', external_id: null,
+  authority_display_name: 'Corp Okta', member_count: 3, mappings: [],
+}
 
 describe('SCIMGroupsSection (W20 ADM-09)', () => {
   beforeEach(() => {
@@ -28,6 +31,7 @@ describe('SCIMGroupsSection (W20 ADM-09)', () => {
     render(<SCIMGroupsSection />)
     const card = await screen.findByTestId('scim-group')
     expect(card).toHaveTextContent('payments-qa')
+    expect(card).toHaveTextContent('Corp Okta')
     expect(card).toHaveTextContent('3 members')
     fireEvent.click(within(card).getByRole('button', { name: /grant a project/i }))
     await waitFor(() => expect(within(card).getAllByRole('option', { name: 'Payment Service' }).length).toBeGreaterThan(0))
