@@ -83,7 +83,41 @@ def normalize_summary_doc(run_id: str, doc: dict[str, Any]) -> AgentRunSummaryRe
     )
 
 
+#: The note ``services.agent._fallback_analysis`` stores as the root cause when the
+#: explanation step failed (unparseable model output, a timeout). The product wrote
+#: it, not a model, and it explains nothing: ``summary_agent._usable_root_cause`` and
+#: the run report already leave it out.
+FAILED_EXPLANATION_PREFIX = "AI analysis could not complete."
+
+
+def is_usable_root_cause(text: Any) -> bool:
+    """A stored root cause worth quoting: not blank and not the failed-explanation note."""
+    cleaned = str(text or "").strip()
+    return bool(cleaned) and not cleaned.startswith(FAILED_EXPLANATION_PREFIX)
+
+
+def is_model_written(analysis: Any) -> bool:
+    """True when a model wrote this analysis; the rules engine records provider ``none``."""
+    provider = (getattr(analysis, "llm_provider", None) or "").strip().lower()
+    return provider not in ("", "none")
+
+
 async def build_fallback_summary(db: AsyncSession, run_id: str) -> AgentRunSummaryResponse | None:
+    built = await build_fallback_summary_with_origin(db, run_id)
+    return built[0] if built else None
+
+
+async def build_fallback_summary_with_origin(
+    db: AsyncSession, run_id: str,
+) -> tuple[AgentRunSummaryResponse, bool] | None:
+    """The deterministic summary and whether its report quotes model-written text.
+
+    The summary's sentences are built from the run's counts, but its "Top AI
+    Findings" quote the stored analyses' root causes. When a model wrote any of
+    those, the report is AI content and must carry the review envelope as such:
+    labelling it "not AI-generated" let unreviewed model text pass the
+    distribution gate as settled (found live on the homelab, 2026-11-28).
+    """
     run = (
         await db.execute(select(TestRun).where(TestRun.id == run_id))
     ).scalar_one_or_none()
@@ -103,11 +137,11 @@ async def build_fallback_summary(db: AsyncSession, run_id: str) -> AgentRunSumma
         await db.execute(select(ReleaseDecision).where(ReleaseDecision.test_run_id == run.id))
     ).scalar_one_or_none()
 
-    top_findings = [
-        a.root_cause_summary.strip()
-        for a in analyses
-        if a.root_cause_summary and a.root_cause_summary.strip()
-    ][:5]
+    # The failed-explanation note is neither a finding nor model text (homelab, 2026-11-28:
+    # "AI analysis could not complete ... invalid_json" was listed as a top AI finding).
+    quoted = [a for a in analyses if is_usable_root_cause(a.root_cause_summary)][:5]
+    top_findings = [(a.root_cause_summary or "").strip() for a in quoted]
+    quotes_model_text = any(is_model_written(a) for a in quoted)
 
     category_counts: dict[str, int] = {}
     for analysis in analyses:
@@ -127,8 +161,11 @@ async def build_fallback_summary(db: AsyncSession, run_id: str) -> AgentRunSumma
         f"at a {run.pass_rate:.1f}% pass rate" if run.pass_rate is not None
         else "with no pass rate (no test passed or failed)"
     )
+    # A BROKEN test is failing too: "2 failing tests at a 66.7% pass rate" on a
+    # 9-test run with one BROKEN result did not add up (homelab, 2026-11-28).
+    failing = (run.failed_tests or 0) + (run.broken_tests or 0)
     executive_summary = (
-        f"Build {run.build_number} completed with {run.failed_tests or 0} failing tests "
+        f"Build {run.build_number} completed with {failing} failing tests "
         f"{rate_text}. "
         f"Top AI-classified failure category: {top_category.replace('_', ' ')}. "
         f"Release recommendation: {recommendation.replace('_', ' ')}"
@@ -181,4 +218,4 @@ async def build_fallback_summary(db: AsyncSession, run_id: str) -> AgentRunSumma
         is_regression=False,
         analysis_count=len(analyses),
         generated_at=run.updated_at or run.created_at,
-    )
+    ), quotes_model_text

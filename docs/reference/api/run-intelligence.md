@@ -20,7 +20,7 @@ Response includes:
 - classified_new_failures (new failures enriched with their cluster classification)
 - suites_impacted_delta, current_suite_count, baseline_suite_count
 
-Source: [backend/app/routers/run_intelligence.py:351](../../../backend/app/routers/run_intelligence.py#L351).
+Source: [backend/app/routers/run_intelligence.py:354](../../../backend/app/routers/run_intelligence.py#L354).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_run_access.<locals>._check`.
 
@@ -222,7 +222,7 @@ Export a customer-facing intelligence report as a structured JSON payload.
 Combines: run summary, structured AI analysis, baseline diff, release decision,
 criticality dimensions, role actions, and provenance — in a single downloadable document.
 
-Source: [backend/app/routers/run_intelligence.py:427](../../../backend/app/routers/run_intelligence.py#L427).
+Source: [backend/app/routers/run_intelligence.py:430](../../../backend/app/routers/run_intelligence.py#L430).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_run_access.<locals>._check`.
 
@@ -472,7 +472,7 @@ Force-refresh the intelligence snapshot for a run.
 Invalidates the cached snapshot and recomputes from live data.
 Returns the fresh intelligence payload.
 
-Source: [backend/app/routers/run_intelligence.py:384](../../../backend/app/routers/run_intelligence.py#L384).
+Source: [backend/app/routers/run_intelligence.py:387](../../../backend/app/routers/run_intelligence.py#L387).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_run_access.<locals>._check`.
 
@@ -671,7 +671,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 Handler return expressions (source excerpts, not an inferred wire schema):
 
 ```python
-await _with_review(db, response, run_id, result, ai_generated=not bool(result.get('fallback_used')))
+await _with_review(db, response, run_id, result, ai_generated=not bool(result.get('fallback_used')) or quotes_model_text)
 ```
 
 Contract limit: at least one response has an unstructured schema. Read the linked handler/serializer for emitted fields; the empty schema is not a promise of an empty JSON object.

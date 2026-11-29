@@ -9,6 +9,8 @@ import untrusted  # type: ignore[import]
 
 #: ``get_deep_findings``: characters of a finding's root cause shown (the web UI has the rest).
 DEEP_ROOT_CAUSE_LIMIT = 300
+#: The backend's failed-explanation note (``services.agent._fallback_analysis``).
+FAILED_EXPLANATION_PREFIX = "AI analysis could not complete."
 
 
 def register(mcp) -> None:  # noqa: ANN001
@@ -103,7 +105,16 @@ def register(mcp) -> None:  # noqa: ANN001
             if origin and origin != "unknown":
                 facts.append(f"**Origin:** {origin}")
             lines.append(" | ".join(facts))
-            if str(f.get("root_cause") or "").strip():
+            if str(f.get("root_cause") or "").strip().startswith(FAILED_EXPLANATION_PREFIX):
+                # The explanation step failed and the pipeline stored its own note as the
+                # cause, keeping the classifier's category and confidence. Printed as the
+                # cause beside "Confidence: 95%", it read as a confident explanation
+                # (homelab scratch run, 2026-11-28).
+                lines.append(
+                    "**Root Cause:** not available: the explanation step failed. The category and "
+                    "confidence above are the classifier's, not an explanation."
+                )
+            elif str(f.get("root_cause") or "").strip():
                 # AI text written from test output: it can repeat what a report said.
                 lines.append(f"**Root Cause:** {untrusted.inline(f['root_cause'], limit=DEEP_ROOT_CAUSE_LIMIT)}")
             else:
