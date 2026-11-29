@@ -492,6 +492,10 @@ async def stage_lockout(
     deleted = await db.execute(delete(sessions).where(sessions.c.user_id == user.id))
     keys = _table("api_keys")
     await db.execute(update(keys).where(keys.c.user_id == user.id).values(is_active=False))
+    # Enterprise roles E01-S02: the AI agents this person sponsors stop with them (and their keys).
+    from app.services.agent_principal_service import deactivate_agents_of_sponsor
+
+    await deactivate_agents_of_sponsor(db, user, actor=actor, reason="sponsor erased")
     await log_access_change(
         db, ACTION_REQUESTED, actor, target_user_id=user.id,
         before_value={"is_active": was_active}, after_value={"job_id": str(job.id), **extra},

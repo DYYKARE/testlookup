@@ -24,6 +24,13 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/api/v1/admin/maintenance/suite-membership-parity` | Trigger Suite Membership Parity | [Admin Maintenance](api/admin-maintenance.md) |
 | GET | `/api/v1/admin/maintenance/suite-membership-parity/{parity_run_id}` | Read Suite Membership Parity Run | [Admin Maintenance](api/admin-maintenance.md) |
 | GET | `/api/v1/admin/storage/deleted-projects` | Get Deleted Project Storage | [Admin Storage](api/admin-storage.md) |
+| GET | `/api/v1/agent-principals` | List Agent Principals | [AI Agent Principals](api/ai-agent-principals.md) |
+| POST | `/api/v1/agent-principals` | Register Agent Principal | [AI Agent Principals](api/ai-agent-principals.md) |
+| POST | `/api/v1/agent-principals/revoke-all` | Revoke All Agent Principals | [AI Agent Principals](api/ai-agent-principals.md) |
+| GET | `/api/v1/agent-principals/{agent_id}` | Get Agent Principal | [AI Agent Principals](api/ai-agent-principals.md) |
+| PATCH | `/api/v1/agent-principals/{agent_id}` | Update Agent Principal | [AI Agent Principals](api/ai-agent-principals.md) |
+| POST | `/api/v1/agent-principals/{agent_id}/keys` | Create Agent Key | [AI Agent Principals](api/ai-agent-principals.md) |
+| POST | `/api/v1/agent-principals/{agent_id}/revoke` | Revoke Agent Principal | [AI Agent Principals](api/ai-agent-principals.md) |
 | GET | `/api/v1/agents/active-runs` | Get Active Live Runs | [Agents](api/agent-operations.md) |
 | GET | `/api/v1/agents/active-runs/{run_id}` | Get Live Run State | [Agents](api/agent-operations.md) |
 | GET | `/api/v1/agents/catalog` | List Agent Catalog | [Agents](api/agent-operations.md) |
@@ -765,4 +772,4 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/webhooks/minio` | Minio Webhook | [Webhooks](api/webhooks.md) |
 | POST | `/ws/events/{run_id}` | Ingest Live Event | [Live Reporting](api/live-reporting.md) |
 
-Total: **756 HTTP operations**, **640 paths**, **93 domain pages**.
+Total: **763 HTTP operations**, **645 paths**, **94 domain pages**.

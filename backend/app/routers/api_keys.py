@@ -12,6 +12,7 @@ from sqlalchemy import bindparam, select, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.agent_principals import is_agent
 from app.core.deps import (
     API_KEY_SCOPES,
     _api_key_bound_project,
@@ -57,6 +58,13 @@ def _build_api_key_response(api_key: ApiKey) -> ApiKeyResponse:
     )
 
 
+AGENT_CANNOT_MINT_DETAIL = "An AI agent cannot create API keys; its sponsor or an administrator does"
+AGENT_KEYS_ELSEWHERE_DETAIL = (
+    "Keys for an AI agent are created with POST /api/v1/agent-principals/{id}/keys "
+    "(always bound to one project, scoped and expiring)"
+)
+
+
 @router.post("", response_model=ApiKeyCreatedResponse, status_code=201)
 @takes_scoped_key_writes  # mints a subset of the caller's scopes and expiry (below)
 async def create_api_key(
@@ -93,6 +101,10 @@ async def create_api_key(
     project reset, retention and deletion jobs, member removal, release/phase
     deletion, compliance packs, release-gate policies).
     """
+    # ── an AI agent never mints a key (E01-S03, SoD-1 ``apikey.create.own``) ──
+    if is_agent(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=AGENT_CANNOT_MINT_DETAIL)
+
     # ── a project-bound caller stays inside its project (re-audit N20) ───
     # Only an ADMIN can bind a key to a project, so a bound key is usually an
     # ADMIN's CI credential. Omitting ``project_id`` used to mint its owner an
@@ -195,6 +207,9 @@ async def create_api_key(
         target_user = target_result.scalar_one_or_none()
         if not target_user:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target user not found")
+        if is_agent(target_user):
+            # Agent keys are always project-bound, scoped and expiring; only that route mints them.
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=AGENT_KEYS_ELSEWHERE_DETAIL)
         owner_id = payload.target_user_id
 
     # ── project validation ────────────────────────────────────────────────

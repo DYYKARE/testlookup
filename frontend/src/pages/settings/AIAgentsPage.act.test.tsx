@@ -6,6 +6,7 @@
  * copy promises no autonomy. Hermetic — hooks and service mocked.
  */
 import { act as actNow, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const governance = vi.hoisted(() => ({
@@ -47,7 +48,7 @@ function renderWith(p: ReturnType<typeof policy>) {
   governance.useAgentPolicies.mockReturnValue({
     policies: [p], investigatorPolicy: p, isLoading: false, error: undefined, mutate: vi.fn(),
   })
-  return render(<AIAgentsPage />)
+  return render(<MemoryRouter><AIAgentsPage /></MemoryRouter>)
 }
 
 const save = () => screen.getByRole('button', { name: /save policy/i })

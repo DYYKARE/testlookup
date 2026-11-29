@@ -76,6 +76,7 @@ REVIEWED_CLAMPS: dict[str, str] = {
 # Declared maxima at the pin. Lowering a bound or adding a bounded param: update the entry. Raising one: argue
 # for it in review (a list that pages 500 rows on a 15 s poll is a different product from one that pages 5,000).
 MAXIMA: dict[str, int] = {
+    "GET /api/v1/agent-principals limit": 500,  # enterprise roles E01: agents, newest first
     "GET /api/v1/admin/dlq limit": 500,
     "GET /api/v1/admin/maintenance/dlq limit": 500,
     "GET /api/v1/admin/storage/deleted-projects limit": 200,

@@ -12,6 +12,9 @@ checks its own guard.
 * A project the caller cannot read is a 403 (``resolve_project_scope``), the
   same answer every project-scoped read gives.
 * A GET with no side effects, so no role gate: every signed-in role may ask.
+* An AI agent (E01-S04) answers from its grants in its key's project:
+  ``(AGENT base ∪ grants) ∩ sponsor ∖ AGENT_FORBIDDEN``; without ``project_id``
+  it answers for that project too, and for any other project it holds nothing.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.agent_principals import agent_project_grants, agent_scope, is_agent
 from app.core.deps import get_current_active_user, resolve_project_scope
 from app.core.permissions import Grants, assigned_roles, effective_grants, job_roles_in, user_roles
 from app.db.postgres import get_db
@@ -66,8 +70,13 @@ async def get_my_permissions(
                 project_roles = assigned_roles(row[0], row[1])
             except ValueError:
                 project_roles = (UserRole.VIEWER,)
-    read = effective_grants(instance, project_roles, is_write=False)
-    write = effective_grants(instance, project_roles, is_write=True)
+    if is_agent(current_user):
+        target = pinned if pinned is not None else agent_scope(current_user).project_id
+        read = dict(agent_project_grants(current_user, target, is_write=False))
+        write = dict(agent_project_grants(current_user, target, is_write=True))
+    else:
+        read = effective_grants(instance, project_roles, is_write=False)
+        write = effective_grants(instance, project_roles, is_write=True)
     return MyPermissionsResponse(
         role=instance[0],
         additional_roles=[role.value for role in instance[1:]],

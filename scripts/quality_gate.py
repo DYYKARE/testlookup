@@ -2660,6 +2660,8 @@ _AI_WORD_ALLOWED: dict[tuple[str, str], str] = {
         'governed agents such as the Investigator are model-only',
     ('frontend/src/pages/settings/AIAgentsPage.tsx', 'AI Agents'):
         "the AI Agents settings page's own name",
+    ('frontend/src/pages/settings/AIAgentsPage.tsx', 'AI agents'):
+        "the same page's tab bar label (enterprise roles E01): it names the page",
     ('frontend/src/pages/settings/AIConfigPage.tsx', 'LLM (AI Agent)'):
         'the LLM mode option, which is a model',
     ('frontend/src/pages/settings/AIConfigPage.tsx', 'Could not load AI configuration'):

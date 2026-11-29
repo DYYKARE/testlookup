@@ -360,6 +360,34 @@ Per project, per agent (saving needs `QA_LEAD`):
 
 Every agent run is ledgered: agent, mode, trigger, status, **actions proposed vs actions taken**, tokens, cost and duration, with the Fixer's attempts below. In Shadow mode, taken is always zero — the gap is the evidence for promoting the agent. Each run also records the digest of the prompt set that produced it, so a decision can be reproduced against the prompts as they were.
 
+### Agent identities — an AI agent as an accountable principal (`/settings/ai-agents?tab=identities`)
+
+An AI agent that calls TestLookup (a CI bot, a scheduled triage job, an assistant) gets **its own identity**
+instead of a borrowed person's account. On **Settings › AI agents › Agent identities**, an administrator
+registers it: a name, what it is for, the **sponsor** (the person accountable for it), the projects it works
+in, the permissions it gets there, and when it stops working (default 90 days, at most 365).
+
+- **Never more than its sponsor.** Each permission must be one the sponsor holds in each project, and the
+  check repeats on every request: when the sponsor loses a permission, the agent loses it at once.
+- **Some things are never an agent's.** Signing, deciding, approving, overriding, administering, deleting and
+  creating keys stay with people; the form shows those permissions disabled and the server refuses them.
+- **Keys only, always bound.** An agent never signs in (password, SSO, dev or demo sign-in all refuse it).
+  The sponsor or an administrator creates its keys: each is bound to one of its projects, has scopes
+  (`project:read`, `project:write`, `stream:write`; never `project:admin`) and expires (default 7 days, at
+  most 30). The key is shown once. An agent cannot create keys, and `POST /api/v1/keys` does not create keys
+  for one.
+- **Its role is a viewer's.** On any route that names no permission, an agent gets what a viewer gets.
+- **Revoking.** **Revoke** (sponsor or administrator) stops the agent and every key at once, with a reason.
+  Deactivating or erasing the sponsor (in Users, by SCIM or by erasure) revokes their agents in the same step.
+  **Revoke all agents** is the incident switch. Every change is recorded with who made it and the grants
+  before and after (identity events), and in each project's activity feed.
+- **Kill switch.** The `agent_principals` flag (on by default) turns the whole feature off: every agent key is
+  refused and the page's routes answer 404. Agents and grants are kept for when it is turned back on.
+
+Agents are left out of the user directory, and the user and member routes refuse to change one; manage them
+here (API: `/api/v1/agent-principals`). The MCP server does not accept agent keys yet; until it does, an MCP
+client signs in as a dedicated user, as the [agent cookbook](agent-cookbook.md) describes.
+
 ### The Fixer never merges
 
 When enabled, the Fixer proposes a test-code-only patch and validates it by **re-running the failing test in an ephemeral sandbox**; only in **Suggest** mode, and only for a validated patch, does it open a **draft** pull request. It cannot merge, and a patch that fails validation is recorded as a failed attempt. See [Fixer](fixer.md).

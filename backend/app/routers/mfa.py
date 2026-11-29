@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.agent_principals import is_agent
 from app.core.config import settings
 from app.core.deps import get_current_active_user
 from app.core.security import (
@@ -149,7 +150,7 @@ async def _user_from_mfa_token(
     user = (
         await db.execute(select(User).where(User.id == uid).with_for_update())
     ).scalar_one_or_none()
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or is_agent(user):
         raise _INVALID_TOKEN
     iat = payload.get("iat")
     iat_value = float(iat) if isinstance(iat, (int, float)) else None

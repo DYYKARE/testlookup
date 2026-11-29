@@ -305,6 +305,8 @@ async def _location_values(key: str, seeder: Seeder) -> dict[str, Any]:
         return {"retired_at": seeder.now}               # never a second ACTIVE key (uq_compliance_signing_keys_active)
     if key.startswith("release_gate_policies."):
         return {"project_id": (await seeder.row("projects", text="filler parent"))["id"]}   # not a system policy
+    if key == "users.sponsor_user_id":                  # ck_users_principal_type: only an agent has a sponsor (E01)
+        return {"principal_type": "agent", "role": "AGENT"}
     if key == "dismissed_duplicate_pairs.dismissed_by_user_id":
         from app.models.postgres import Base
 
@@ -729,6 +731,15 @@ async def _assert_postgres(sessions: Any, P: SimpleNamespace, ids: SimpleNamespa
         # the project's records stay, pointing at the pseudonymised row (and the shared view)
         missing = [name for name, row in seeded.reference_rows if not await _exists(db, name, row)]
         assert not missing and await _exists(db, "saved_views", seeded.shared), missing
+        # Enterprise roles E01: the AI agent they sponsored (a reference row) stays, revoked by the lockout
+        agents = (await db.execute(text(
+            "SELECT is_active FROM users WHERE sponsor_user_id = :u AND principal_type = 'agent'"),
+            {"u": ids.subject})).scalars().all()
+        assert agents == [False], agents
+        revoked = (await db.execute(text(
+            "SELECT count(*) FROM identity_events WHERE event_type = 'AGENT_SPONSOR_DEACTIVATED' "
+            "AND detail->>'sponsor_user_id' = :u"), {"u": str(ids.subject)})).scalar()
+        assert revoked == 1, revoked
         # (6) the bystander: intact, except the mention token in their comment
         bystander = (await db.execute(text("SELECT username, email, full_name, is_active FROM users WHERE id = :u"),
                                       {"u": ids.bystander})).one()
@@ -814,6 +825,9 @@ async def _cleanup(db: Any, world: SimpleNamespace, P: SimpleNamespace, probe: s
         ):
             await db.execute(text(statement), {"s": ids.subject})
         await db.execute(text("DELETE FROM auth_token_revocations WHERE user_id = ANY(:p)"), {"p": people})
+        # E01: the lockout revokes the agent the subject sponsored and records it (the agent row is seeded)
+        await db.execute(text("DELETE FROM identity_events WHERE event_type = 'AGENT_SPONSOR_DEACTIVATED' "
+                              "AND detail->>'sponsor_user_id' = :s"), {"s": str(ids.subject)})
         await db.execute(text("DELETE FROM refresh_token_records WHERE user_id = ANY(:p)"), {"p": people})
         await db.commit()
     failures = await world.seeder.cleanup()

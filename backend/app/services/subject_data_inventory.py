@@ -280,6 +280,11 @@ _D_WORK: tuple[Location, ...] = (
     _ref("knowledge_sources", "owner_id", "Knowledge sources they own", open_item=True),
     _ref("projects", "manager_user_id", "Projects they manage", open_item=True),
     _ref("projects", "default_qa_lead_user_id", "Projects where they are the default QA lead"),
+    # Enterprise roles E01: an AI agent's sponsor (an open responsibility: erasing the sponsor revokes the agents),
+    # who granted an agent's permissions, and the agent's own grants (an agent is a users row, not a person).
+    _ref("users", "sponsor_user_id", "AI agents they sponsor", open_item=True),
+    _ref("agent_permission_grants", "granted_by_user_id", "AI agent permissions they granted"),
+    _ref("agent_permission_grants", "agent_user_id", "Permissions granted to them as an AI agent"),
     _ref("projects", "archived_by_user_id", "Projects they archived"),
 )
 _D_AI: tuple[Location, ...] = (
@@ -587,6 +592,7 @@ WRITERS: dict[tuple[str, str], str] = {
     ("app/routers/analytics.py", "kw:triggered_by"): "transient: a Celery task argument rendered into the owner "
                                                      "e-mail's \"Flagged by\" line; never stored",
     ("app/routers/api_keys.py", "kw:actor_name"): _IDE,
+    ("app/services/agent_principal_service.py", "kw:actor_name"): _IDE,
     ("app/routers/app_settings.py", "kw:actor_name"): _IDE,
     ("app/routers/auth.py", "User.email"): "users.*",
     ("app/routers/auth.py", "User.full_name"): "users.*",

@@ -16,6 +16,18 @@ from app.core.config import settings
 from app.core.request_path import routed_path
 from app.core.security import ExpiredSignatureError, JWTError, decode_token
 from app.db.postgres import get_db
+from app.core.agent_principals import (
+    AGENT_CREDENTIAL_REFUSED,
+    AGENT_PRINCIPALS_FLAG,
+    agent_has_expired,
+    agent_instance_grants,
+    agent_project_grants,
+    bind_agent_request_mode,
+    bind_agent_scope,
+    is_agent,
+    load_agent_scope,
+    sponsor_is_usable,
+)
 from app.core.permissions import (
     LADDER,
     Permission,
@@ -159,6 +171,9 @@ PROJECT_WRITE_SCOPE_DETAIL = (
 
 #: Lets a key use the streaming ingest endpoints (``/api/v1/stream/*``).
 STREAM_WRITE_SCOPE = "stream:write"
+#: A scoped key's way of saying "reads only" (enterprise roles E01-S03): it holds
+#: neither ``project:write`` nor ``project:admin``, so every write is refused.
+PROJECT_READ_SCOPE = "project:read"
 
 #: The complete server-side scope vocabulary (re-audit N31). ``POST
 #: /api/v1/keys`` refuses any other name with a 422, so every scope a key can
@@ -175,6 +190,7 @@ STREAM_WRITE_SCOPE = "stream:write"
 #:
 #: An EMPTY list is a legacy full-access key and passes every check above.
 API_KEY_SCOPES: dict[str, str] = {
+    PROJECT_READ_SCOPE: "Read only: any write is refused (the usual scope of an AI agent's key)",
     STREAM_WRITE_SCOPE: "Stream test results (/api/v1/stream/*)",
     PROJECT_WRITE_SCOPE: "Write below the QA_LEAD role (runs, triage, suites, feedback, ...)",
     PROJECT_ADMIN_SCOPE: "Administer the key's project (QA_LEAD/ADMIN routes); implies project:write",
@@ -470,7 +486,12 @@ def _permission_refusal(permission: Permission, *, in_project: bool) -> HTTPExce
 
 
 def _instance_holds(user: User, permission: Permission, *, allow_conditional: bool = False) -> bool:
-    """Whether the caller's instance roles (primary + extra) grant ``permission``."""
+    """Whether the caller's instance roles (primary + extra) grant ``permission``.
+
+    An AI agent answers from its grants in its key's project, never from its role (E01-S04).
+    """
+    if is_agent(user):
+        return granted(agent_instance_grants(user), permission, allow_conditional=allow_conditional)
     try:
         roles = user_roles(user)
     except ValueError:
@@ -483,14 +504,20 @@ def _requirements_refusal(
     member_role: UserRole | str,
     member_additional: object,
     requirements: Sequence[RoleRequirement],
+    *,
+    project_id: uuid.UUID | None = None,
 ) -> HTTPException | None:
     """Hold a member to every role guard of a write; ``None`` when they pass.
 
     A guard passes on the membership's rank (the rule before permissions) or
     on its permission, held in BOTH the caller's instance roles and project
-    roles (the intersection: "the lower of the two decides").
+    roles (the intersection: "the lower of the two decides"). An AI agent's
+    permissions are its write grants in ``project_id`` (E01-S04).
     """
     grants = None
+    if is_agent(user):
+        member_role = UserRole.AGENT
+        grants = dict(agent_project_grants(user, project_id, is_write=True))
     for min_role, permission, conditional_ok in requirements:
         if _role_at_least(member_role, min_role):
             continue
@@ -530,7 +557,7 @@ async def enforce_project_role_floor(db: AsyncSession, user: User, project_id: u
         ).one_or_none()
         if row is None:
             return
-        refusal = _requirements_refusal(user, row[0], row[1], requirements)
+        refusal = _requirements_refusal(user, row[0], row[1], requirements, project_id=project_id)
         if refusal is not None:
             raise refusal
         return
@@ -591,7 +618,9 @@ async def holds_role_for_project_write(
                 )
             )
         ).one_or_none()
-        return row is not None and _requirements_refusal(user, row[0], row[1], ((min_role, permission, False),)) is None
+        return row is not None and _requirements_refusal(
+            user, row[0], row[1], ((min_role, permission, False),), project_id=project_id
+        ) is None
     role = (
         await db.execute(
             select(ProjectMember.role).where(
@@ -632,7 +661,7 @@ async def _project_ids_meeting(
     return {
         row[0]
         for row in result.all()
-        if _requirements_refusal(user, row[1], row[2], requirements) is None
+        if _requirements_refusal(user, row[1], row[2], requirements, project_id=row[0]) is None
     }
 
 
@@ -786,6 +815,11 @@ async def get_current_user(
         # A well-formed token for a user row that no longer exists.
         _count_auth_failure("inactive_user")
         raise credentials_exception
+    if is_agent(user):
+        # An AI agent never holds a session token (E01-S03): every sign-in path refuses it, so a token
+        # naming one was minted some other way. Refuse it like any unusable credential.
+        _count_auth_failure("invalid_token")
+        raise credentials_exception
 
     return _bind_api_key_grant(
         _bind_credential_kind(_bind_api_key_project(user, None), CREDENTIAL_KIND_JWT), None
@@ -800,6 +834,31 @@ class ApiKeyContext:
     """Internal result of API key validation — carries project scope."""
     user: User
     project_id: uuid.UUID | None  # None for user-scoped keys
+
+
+async def _refuse_unusable_agent_key(db: AsyncSession, user: User, api_key: ApiKey) -> None:
+    """401 (one generic message) unless an AI agent's key may be used right now (E01-S03).
+
+    The feature is on (``agent_principals``, the kill switch), the agent has not
+    expired, its sponsor is active, and the key is what agent keys always are:
+    bound to a project, scoped, expiring.
+    """
+    from app.services import feature_flags
+
+    usable = (
+        api_key.project_id is not None
+        and bool(_normalized_scopes(api_key.scopes))
+        and api_key.expires_at is not None
+        and not agent_has_expired(user)
+    )
+    if usable:
+        sponsor = await db.get(User, user.sponsor_user_id) if user.sponsor_user_id else None
+        usable = sponsor_is_usable(sponsor)
+    if usable:
+        usable = await feature_flags.is_enabled(AGENT_PRINCIPALS_FLAG, db=db, project_id=api_key.project_id)
+    if not usable:
+        _count_auth_failure("invalid_token")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=AGENT_CREDENTIAL_REFUSED)
 
 
 async def _validate_api_key(db: AsyncSession, raw_key: str) -> ApiKeyContext:
@@ -826,6 +885,9 @@ async def _validate_api_key(db: AsyncSession, raw_key: str) -> ApiKeyContext:
     if not user or not user.is_active:
         _count_auth_failure("inactive_user")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="API key owner account is inactive")
+    if is_agent(user):
+        await _refuse_unusable_agent_key(db, user, api_key)
+        bind_agent_scope(user, await load_agent_scope(db, user, api_key.project_id))
 
     # Touch last_used_at on the injected session WITHOUT committing here —
     # the auth dependency does not own this transaction. The request's get_db
@@ -981,6 +1043,8 @@ async def get_current_active_user(
             detail="Inactive user account",
         )
     refuse_until_password_changed(current_user, routed_path(request))
+    if is_agent(current_user):
+        bind_agent_request_mode(current_user, is_write=_is_write(request))
     if _is_write(request) and not _route_takes_scoped_key_writes(request):
         _refuse_scoped_key_without_write_scope(current_user)
     # A write also needs the route's role in the project it names; the project
@@ -1061,6 +1125,9 @@ async def get_streaming_api_key_context(
             status.HTTP_401_UNAUTHORIZED,
             detail="API key owner account is inactive",
         )
+    if is_agent(user):
+        await _refuse_unusable_agent_key(db, user, api_key)
+        bind_agent_scope(user, await load_agent_scope(db, user, api_key.project_id))
 
     # See _validate_api_key: touch the timestamp but let get_db own the commit.
     api_key.last_used_at = datetime.now(timezone.utc)
@@ -1432,6 +1499,12 @@ def _project_permission_held(
     user: User, membership: ProjectMember | None, permission: Permission, *, is_write: bool, allow_conditional: bool
 ) -> bool:
     """``require_project_role``'s permission branch (see its docstring)."""
+    if is_agent(user):
+        project_id = getattr(membership, "project_id", None) if membership is not None else None
+        return granted(
+            agent_project_grants(user, project_id, is_write=is_write), permission,
+            allow_conditional=allow_conditional,
+        )
     try:
         instance = user_roles(user)
         project = (
