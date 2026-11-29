@@ -10,7 +10,8 @@ later change of the environment never reached the runtime again (contract
   stored, never in the audit row's ``changed_fields``;
 * the egress guard at save: a loopback / link-local Splunk, OpenShift or Jira
   host is refused with ONE 422 naming each field, before anything (a secret
-  included) is written; RFC1918 and a non-resolving host are allowed;
+  included) is written. Private origins require integration-specific approval.
+  An unresolved hostname can still be saved;
 * the field shapes (OpenShift namespace, Jira domain) answer 422 with the
   exact sentences, no "Value error," prefix.
 
@@ -103,6 +104,8 @@ def world(monkeypatch):
         "JIRA_EMAIL": None, "JIRA_API_TOKEN": None, "SLACK_ENABLED": False, "SLACK_WEBHOOK_URL": None,
         "SLACK_DEFAULT_CHANNEL": "#qa-alerts", "TEAMS_ENABLED": False, "TEAMS_WEBHOOK_URL": None,
         "GITHUB_TOKEN": None, "GITHUB_REPO": None,
+        "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB": "",
+        "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_SPLUNK": "",
     }.items():
         monkeypatch.setattr(settings, name, value)
 
@@ -245,8 +248,36 @@ async def test_every_refused_host_is_named_in_one_answer(world):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("value", ["http://10.20.30.40:8089", "https://splunk.nowhere.invalid:8089"])
-async def test_an_rfc1918_or_non_resolving_host_is_allowed(world, value):
+@pytest.mark.parametrize(
+    "approval_setting,expected_status",
+    [
+        pytest.param(None, 422, id="unapproved"),
+        pytest.param("INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB", 422, id="github-only"),
+        pytest.param("INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_SPLUNK", 200, id="splunk-approved"),
+    ],
+)
+async def test_a_private_splunk_origin_requires_splunk_approval(world, monkeypatch, approval_setting, expected_status):
+    value = "http://10.20.30.40:8089"
+    if approval_setting is not None:
+        monkeypatch.setattr(settings, approval_setting, value)
+    db = _Db()
+    async with _client(db) as client:
+        response = await client.put(PATH, json={"splunk_base_url": value})
+    assert response.status_code == expected_status, response.text
+    if expected_status == 200:
+        assert db.row.value == {"splunk_base_url": value}
+    else:
+        assert response.json()["detail"] == [
+            {"loc": ["body", "splunk_base_url"], "msg": TARGET_NOT_ALLOWED, "type": "target_not_allowed"},
+        ]
+        assert db.row is None
+        assert db.commits == 0
+        world.audit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_unresolved_splunk_hostname_can_be_saved(world):
+    value = "https://splunk.nowhere.invalid:8089"
     db = _Db()
     async with _client(db) as client:
         response = await client.put(PATH, json={"splunk_base_url": value})
