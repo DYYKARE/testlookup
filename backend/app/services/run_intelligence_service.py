@@ -945,13 +945,14 @@ async def get_run_mode_summary(
 
     # Fallback: build deterministic summary from PostgreSQL data
     from app.core.metrics import summary_fallback_total  # noqa: PLC0415
-    from app.services.run_summary_service import build_fallback_summary  # noqa: PLC0415
+    from app.services.run_summary_service import build_fallback_summary_with_origin  # noqa: PLC0415
 
     summary_fallback_total.labels(mode=mode).inc()
 
-    fallback = await build_fallback_summary(db, str(run_id))
-    if not fallback:
+    built = await build_fallback_summary_with_origin(db, str(run_id))
+    if not built:
         raise ValueError(f"TestRun {run_id} not found")
+    fallback, quotes_model_text = built
 
     return {
         "test_run_id": str(run_id),
@@ -963,6 +964,8 @@ async def get_run_mode_summary(
         "layer3_evidence": None,
         "layer4_action_plan": None,
         "fallback_used": True,
+        # Read and removed by the route: the review envelope's AI flag.
+        "fallback_quotes_model_text": quotes_model_text,
         "generated_at": fallback.generated_at,
         "citations": [],
         "similar_failures": [],

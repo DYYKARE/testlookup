@@ -81,7 +81,7 @@ from app.services import (
     runs_service,
 )
 from app.services.activity.service import ActorRef, record as record_activity
-from app.services.run_summary_service import build_fallback_summary, normalize_summary_doc
+from app.services.run_summary_service import build_fallback_summary_with_origin, normalize_summary_doc
 
 logger = logging.getLogger(__name__)
 
@@ -1655,21 +1655,19 @@ async def get_run_summary(
             doc = await mongo_db[Collections.RUN_SUMMARIES].find_one({"test_run_id": uuid.UUID(run_id)})
         except ValueError:
             doc = None
-    if not doc:
-        fallback = await build_fallback_summary(db, run_id)
-        if not fallback:
-            raise HTTPException(404, detail="No summary found for this run")
-        return await _with_review_envelope(db, response, run_id, fallback, ai_generated=False)
+    if doc:
+        doc.pop("_id", None)
+        summary = normalize_summary_doc(run_id, doc)
+        if summary.executive_summary or summary.markdown_report:
+            return await _with_review_envelope(db, response, run_id, summary, ai_generated=True)
 
-    doc.pop("_id", None)
-    summary = normalize_summary_doc(run_id, doc)
-    if summary.executive_summary or summary.markdown_report:
-        return await _with_review_envelope(db, response, run_id, summary, ai_generated=True)
-
-    fallback = await build_fallback_summary(db, run_id)
-    if not fallback:
+    # The deterministic fallback is AI content when its report quotes a
+    # model-written root cause; then it is reviewed as such (pending_review).
+    built = await build_fallback_summary_with_origin(db, run_id)
+    if not built:
         raise HTTPException(404, detail="No summary found for this run")
-    return await _with_review_envelope(db, response, run_id, fallback, ai_generated=False)
+    fallback, quotes_model_text = built
+    return await _with_review_envelope(db, response, run_id, fallback, ai_generated=quotes_model_text)
 
 
 async def _with_review_envelope(

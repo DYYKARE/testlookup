@@ -217,7 +217,7 @@ async def test_the_agents_fallback_summary_is_not_applicable(monkeypatch):
     collection = SimpleNamespace(find_one=AsyncMock(return_value=None))
     monkeypatch.setattr("app.db.mongo.get_mongo_db", lambda: _Mongo(collection))
     fallback = AgentRunSummaryResponse(test_run_id=str(RUN), executive_summary="deterministic", markdown_report="")
-    monkeypatch.setattr(agents, "build_fallback_summary", AsyncMock(return_value=fallback))
+    monkeypatch.setattr(agents, "build_fallback_summary_with_origin", AsyncMock(return_value=(fallback, False)))
     response = Response()
 
     out = await agents.get_run_summary(str(RUN), response, db=_DB(_review()))
@@ -225,6 +225,27 @@ async def test_the_agents_fallback_summary_is_not_applicable(monkeypatch):
     assert out.review.state == "not_applicable"
     assert out.requires_human_review is False
     assert response.headers["X-TestLookup-AI-Generated"] == "false"
+
+
+@pytest.mark.asyncio
+async def test_a_fallback_quoting_model_text_is_reviewed_as_ai_content(monkeypatch):
+    """The fallback's "Top AI Findings" quote stored root causes. When a model wrote
+    one, the summary is AI content: with no review recorded it is pending_review,
+    not "not AI-generated" (homelab scratch run, 2026-11-28)."""
+    from app.models.schemas import AgentRunSummaryResponse
+    from app.routers import agents
+
+    collection = SimpleNamespace(find_one=AsyncMock(return_value=None))
+    monkeypatch.setattr("app.db.mongo.get_mongo_db", lambda: _Mongo(collection))
+    fallback = AgentRunSummaryResponse(test_run_id=str(RUN), executive_summary="counts", markdown_report="model text")
+    monkeypatch.setattr(agents, "build_fallback_summary_with_origin", AsyncMock(return_value=(fallback, True)))
+    response = Response()
+
+    out = await agents.get_run_summary(str(RUN), response, db=_DB(None))
+
+    assert out.review.state == "pending_review"
+    assert out.requires_human_review is True
+    assert response.headers["X-TestLookup-AI-Generated"] == "true"
 
 
 @pytest.mark.asyncio
@@ -243,6 +264,24 @@ async def test_the_mode_summary_follows_its_fallback_flag(monkeypatch, fallback_
 
     assert out["review"]["state"] == state
     assert response.headers["X-TestLookup-AI-Generated"] == ai_header
+
+
+@pytest.mark.asyncio
+async def test_a_mode_fallback_quoting_model_text_is_ai_content_and_the_flag_stays_private(monkeypatch):
+    from app.routers import run_intelligence
+
+    monkeypatch.setattr(run_intelligence, "get_mongo_db", lambda: object())
+    monkeypatch.setattr(
+        run_intelligence, "get_run_mode_summary",
+        AsyncMock(return_value={"summary": "x", "fallback_used": True, "fallback_quotes_model_text": True}),
+    )
+    response = Response()
+
+    out = await run_intelligence.get_run_summary_by_mode(RUN, response, mode="developer", db=_DB(None))
+
+    assert out["review"]["state"] == "pending_review"
+    assert response.headers["X-TestLookup-AI-Generated"] == "true"
+    assert "fallback_quotes_model_text" not in out and out["fallback_used"] is True
     assert out["summary"] == "x", "the envelope adds keys; it must not replace the report"
 
 
