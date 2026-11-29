@@ -25,6 +25,8 @@ from app.core.permissions import EXTRA_ROLE_CHOICES, LADDER, job_roles_in, rank_
 from app.models.postgres import ProjectMember, SCIMGroup, SCIMGroupMapping, SCIMGroupMember, UserRole
 
 SOURCE_PREFIX = "scim:"
+SCIM_GROUP_INSTANCE_AUTHORITY = "instance"
+_SCIM_GROUP_SSO_AUTHORITY_PREFIX = "sso:"
 _ORDER = [role.value for role in LADDER]
 #: Job roles a group may map to: they add an extra role, never the rank.
 JOB_ROLES = tuple(role.value for role in EXTRA_ROLE_CHOICES)
@@ -33,6 +35,23 @@ PROJECT_ROLES = tuple(r for r in _ORDER if r != UserRole.ADMIN.value) + JOB_ROLE
 
 #: (primary role, source, extra job roles in enum order)
 Grant = tuple[str, str, tuple[str, ...]]
+
+
+def group_authority_key(sso_config_id: uuid.UUID | None) -> str:
+    """Stable owner for a SCIM group: one SSO directory, or explicit instance-wide provisioning."""
+    if sso_config_id is None:
+        return SCIM_GROUP_INSTANCE_AUTHORITY
+    return f"{_SCIM_GROUP_SSO_AUTHORITY_PREFIX}{sso_config_id}"
+
+
+def group_authority_config_id(authority_key: str) -> uuid.UUID | None:
+    """Return the SSO configuration encoded by a directory authority, if it is valid."""
+    if not authority_key.startswith(_SCIM_GROUP_SSO_AUTHORITY_PREFIX):
+        return None
+    try:
+        return uuid.UUID(authority_key[len(_SCIM_GROUP_SSO_AUTHORITY_PREFIX):])
+    except ValueError:
+        return None
 
 
 def _rank(role: str) -> int:

@@ -15,7 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import require_role
 from app.db.postgres import get_db
-from app.models.postgres import IdentityEventType, Project, SCIMGroup, SCIMGroupMapping, SCIMGroupMember, User, UserRole
+from app.models.postgres import (
+    IdentityEventType,
+    Project,
+    SCIMGroup,
+    SCIMGroupMapping,
+    SCIMGroupMember,
+    SSOConfiguration,
+    User,
+    UserRole,
+)
 from app.services import scim_group_service as sgs
 from app.services.activity.service import ActorRef, record as record_activity
 from app.services.sso_service import log_identity_event
@@ -33,7 +42,16 @@ class GroupMappingsIn(BaseModel):
 
 
 async def _groups(db: AsyncSession) -> list[dict]:
-    groups = (await db.execute(select(SCIMGroup).order_by(SCIMGroup.display_name))).scalars().all()
+    groups = (await db.execute(
+        select(SCIMGroup).order_by(SCIMGroup.display_name, SCIMGroup.authority_key)
+    )).scalars().all()
+    config_ids = {
+        config_id for group in groups
+        if (config_id := sgs.group_authority_config_id(group.authority_key)) is not None
+    }
+    config_names = dict((await db.execute(
+        select(SSOConfiguration.id, SSOConfiguration.display_name).where(SSOConfiguration.id.in_(config_ids))
+    )).all()) if config_ids else {}
     counts: dict[uuid.UUID, int] = {gid: n for gid, n in (await db.execute(
         select(SCIMGroupMember.group_id, func.count()).group_by(SCIMGroupMember.group_id))).all()}
     maps = (await db.execute(
@@ -42,7 +60,14 @@ async def _groups(db: AsyncSession) -> list[dict]:
     by_group: dict[uuid.UUID, list[dict]] = {}
     for gid, pid, role, pname in maps:
         by_group.setdefault(gid, []).append({"project_id": str(pid), "project_name": pname, "role": role})
+    def authority_name(group: SCIMGroup) -> str:
+        config_id = sgs.group_authority_config_id(group.authority_key)
+        if config_id is None:
+            return "Instance-wide provisioning"
+        return config_names.get(config_id, f"Retired directory {config_id}")
+
     return [{"id": str(g.id), "display_name": g.display_name, "external_id": g.external_id,
+             "authority_display_name": authority_name(g),
              "member_count": int(counts.get(g.id, 0)), "mappings": by_group.get(g.id, [])} for g in groups]
 
 

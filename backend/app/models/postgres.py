@@ -5160,12 +5160,20 @@ class FederatedIdentity(Base):
 
 
 class SCIMGroup(Base):
-    """W20 ADM-09: a group an IdP pushes over SCIM ``/Groups``."""
+    """W20 ADM-09: a group one SSO directory (or explicit instance authority) pushes over SCIM."""
 
     __tablename__ = "scim_groups"
+    __table_args__ = (
+        UniqueConstraint("authority_key", "display_name", name="uq_scim_group_authority_display_name"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    display_name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    # ``instance`` is the explicit owner for unbound provisioning and quarantines groups created before 0267.
+    # A bound token uses ``sso:<configuration UUID>``; routers compare this key before exposing the row.
+    authority_key: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="instance", server_default="instance"
+    )
+    display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     external_id: Mapped[Optional[str]] = mapped_column(String(255))
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -5203,7 +5211,11 @@ class SCIMToken(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)  # SHA-256
     token_hint: Mapped[str] = mapped_column(String(12), nullable=False)  # first 8 chars + "..."
-    sso_config_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("sso_configurations.id", ondelete="SET NULL"))
+    # Nullable is the deliberate instance-wide mode. A bound token is delegated
+    # directory authority, so deleting that directory retires the credential.
+    sso_config_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("sso_configurations.id", ondelete="CASCADE")
+    )
     created_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
