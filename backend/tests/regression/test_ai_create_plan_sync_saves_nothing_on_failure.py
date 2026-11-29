@@ -57,7 +57,6 @@ def world(monkeypatch):
 
     import app.core.deps as deps
     import app.db.postgres as postgres
-    from app.db.postgres import get_db
     from app.routers import test_management
     from app.services import ai_config_resolver, llm_policy_service, model_status_service
 
@@ -98,7 +97,7 @@ def world(monkeypatch):
                            full_name="qa", username="qa")
     app = FastAPI()
     app.include_router(test_management.router)
-    app.dependency_overrides[get_db] = _db
+    app.dependency_overrides[postgres.get_db] = _db
     app.dependency_overrides[deps.get_current_active_user] = lambda: user
     state.http = TestClient(app, raise_server_exceptions=False)
     return state
