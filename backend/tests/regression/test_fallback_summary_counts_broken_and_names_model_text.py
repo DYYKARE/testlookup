@@ -15,6 +15,8 @@ import pytest
 from app.services import run_summary_service as svc
 
 RUN = uuid.uuid4()
+FAILED_NOTE = ("AI analysis could not complete. Reason: Could not parse structured output from agent "
+               "(invalid_json). Manual investigation required.")
 
 
 def _run(failed=2, broken=1):
@@ -59,9 +61,11 @@ async def test_broken_tests_are_counted_as_failing():
         ([_analysis("none"), _analysis("ollama")], True),
         ([_analysis("none"), _analysis(None)], False),
         ([_analysis("openrouter", cause="  ")], False),  # nothing of the model's is quoted
+        ([_analysis("openrouter", cause=FAILED_NOTE)], False),  # the product's note, not the model's
         ([], False),
     ],
-    ids=["model", "rules-and-model", "rules-only", "model-without-a-cause", "no-analyses"],
+    ids=["model", "rules-and-model", "rules-only", "model-without-a-cause", "failed-explanation-note",
+         "no-analyses"],
 )
 async def test_the_summary_says_whether_it_quotes_model_written_text(analyses, quotes_model_text):
     summary, quotes = await svc.build_fallback_summary_with_origin(_DB(_run(), analyses), str(RUN))
@@ -69,6 +73,16 @@ async def test_the_summary_says_whether_it_quotes_model_written_text(analyses, q
     assert quotes is quotes_model_text
     if quotes_model_text:
         assert "The test fails on the checkout total." in summary.markdown_report
+
+
+@pytest.mark.asyncio
+async def test_the_failed_explanation_note_is_not_listed_as_a_finding():
+    analyses = [_analysis("openrouter", cause=FAILED_NOTE), _analysis("none", cause="Rules: the total is off by 3.")]
+
+    summary, quotes = await svc.build_fallback_summary_with_origin(_DB(_run(), analyses), str(RUN))
+
+    assert "could not complete" not in summary.markdown_report
+    assert "Rules: the total is off by 3." in summary.markdown_report and quotes is False
 
 
 @pytest.mark.asyncio

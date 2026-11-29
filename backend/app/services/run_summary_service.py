@@ -83,6 +83,19 @@ def normalize_summary_doc(run_id: str, doc: dict[str, Any]) -> AgentRunSummaryRe
     )
 
 
+#: The note ``services.agent._fallback_analysis`` stores as the root cause when the
+#: explanation step failed (unparseable model output, a timeout). The product wrote
+#: it, not a model, and it explains nothing: ``summary_agent._usable_root_cause`` and
+#: the run report already leave it out.
+FAILED_EXPLANATION_PREFIX = "AI analysis could not complete."
+
+
+def is_usable_root_cause(text: Any) -> bool:
+    """A stored root cause worth quoting: not blank and not the failed-explanation note."""
+    cleaned = str(text or "").strip()
+    return bool(cleaned) and not cleaned.startswith(FAILED_EXPLANATION_PREFIX)
+
+
 def is_model_written(analysis: Any) -> bool:
     """True when a model wrote this analysis; the rules engine records provider ``none``."""
     provider = (getattr(analysis, "llm_provider", None) or "").strip().lower()
@@ -124,7 +137,9 @@ async def build_fallback_summary_with_origin(
         await db.execute(select(ReleaseDecision).where(ReleaseDecision.test_run_id == run.id))
     ).scalar_one_or_none()
 
-    quoted = [a for a in analyses if a.root_cause_summary and a.root_cause_summary.strip()][:5]
+    # The failed-explanation note is neither a finding nor model text (homelab, 2026-11-28:
+    # "AI analysis could not complete ... invalid_json" was listed as a top AI finding).
+    quoted = [a for a in analyses if is_usable_root_cause(a.root_cause_summary)][:5]
     top_findings = [(a.root_cause_summary or "").strip() for a in quoted]
     quotes_model_text = any(is_model_written(a) for a in quoted)
 
