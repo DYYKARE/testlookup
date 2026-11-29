@@ -1041,6 +1041,7 @@ jobs:
           tests/integration/test_retention_export_postgres.py
           tests/integration/test_retention_inheritance_postgres.py
           tests/integration/test_migrations_0243_0244_postgres.py
+          tests/integration/test_migration_0267_agent_principals_postgres.py
           tests/integration/test_insights_postgres.py
           tests/integration/test_run_cadences_postgres.py
           tests/integration/test_migration_0245_postgres.py

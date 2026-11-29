@@ -10,7 +10,7 @@ Get My Permissions
 
 The caller's roles and the permissions they hold, for reads and for writes.
 
-Source: [backend/app/routers/me_permissions.py:47](../../../backend/app/routers/me_permissions.py#L47).
+Source: [backend/app/routers/me_permissions.py:51](../../../backend/app/routers/me_permissions.py#L51).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 

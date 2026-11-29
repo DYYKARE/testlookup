@@ -12,6 +12,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.agent_principals import is_agent
 from app.core.config import settings
 from app.core.deps import require_role
 from app.core.security import AuthenticationAssurance
@@ -78,6 +79,9 @@ def _jit_refusal(user: User, is_new: bool) -> Optional[str]:
     back by the caller), and never JIT-provisions a username / e-mail local part in the reserved
     ``erased-…`` pseudonym space (E-4)."""
     if is_erased(user):
+        return _DEACTIVATED
+    if is_agent(user):
+        # E01-S03: an AI agent never signs in through an IdP (nor is an IdP identity linked to one).
         return _DEACTIVATED
     if is_new and is_reserved_identity(username=user.username, email=user.email):
         return USERNAME_RESERVED_DETAIL

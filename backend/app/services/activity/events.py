@@ -447,6 +447,13 @@ _SPECS: tuple[ActivityEventSpec, ...] = (
     _spec("member.added", "membership", "member", "{entity_label} was added as {role}"),
     _spec("member.role_changed", "membership", "member", "{entity_label} role changed to {role}"),
     _spec("member.removed", "membership", "member", "{entity_label} was removed from the project"),
+    # Enterprise roles E01: services/agent_principal_service.py, one row per affected project, on the request
+    # session (outcome). Entity = the agent's user row. context: sponsor (username), permissions (comma-joined),
+    # reason (revocations), scopes (keys).
+    _spec("agent.registered", "membership", "member", "Agent {entity_label} was registered (sponsor {sponsor})"),
+    _spec("agent.grants_changed", "membership", "member", "Agent {entity_label} may now: {permissions}"),
+    _spec("agent.revoked", "membership", "member", "Agent {entity_label} was revoked: {reason}"),
+    _spec("agent.key_created", "membership", "member", "A key ({scopes}) was created for agent {entity_label}"),
     _spec("invitation.sent", "membership", "member", "Invitation sent to {entity_label}"),
     # ── test management ─────────────────────────────────────────────────────
     _spec("test_case.created", "test_management", "test", "Test case {entity_label} was created"),

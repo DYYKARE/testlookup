@@ -16,6 +16,9 @@
  *
  * Route-level access is QA_LEAD+ (managementRoutes in App.tsx), same as every
  * other settings page.
+ *
+ * Enterprise roles E01: a second tab, "Agent identities" (`?tab=identities`), registers AI agents for a
+ * sponsor, mints their keys and revokes them (`AgentIdentitiesPanel`).
  */
 import { useId, useState } from 'react'
 import { Bot, ShieldAlert } from 'lucide-react'
@@ -30,6 +33,9 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import FixerConfigCard from '@/components/fixer/FixerConfigCard'
 import AgentConfigPanel from '@/components/agents/AgentConfigPanel'
 import PageHeader from '@/components/ui/PageHeader'
+import Tabs from '@/components/ui/Tabs'
+import { useTabParam } from '@/components/ui/useTabParam'
+import AgentIdentitiesPanel from '@/components/agents/AgentIdentitiesPanel'
 import { helpTopicParam } from '@/components/help/helpTopics'
 
 const HELP_TOPIC = helpTopicParam('/settings/ai-agents')
@@ -294,10 +300,14 @@ function PolicyCard({ policy, projectId, onSaved }: { policy: AgentPolicy; proje
   )
 }
 
+const PAGE_TABS = ['policies', 'identities'] as const
+type PageTab = (typeof PAGE_TABS)[number]
+
 export default function AIAgentsPage() {
   const projectId = useActiveProjectId()
   const scopedProjectId = projectId === ALL_PROJECTS_ID ? null : projectId
   const { policies, isLoading, error, mutate } = useAgentPolicies(scopedProjectId)
+  const [tab, setTab] = useTabParam<PageTab>(PAGE_TABS, 'policies')
 
   return (
     <div className="space-y-4">
@@ -307,8 +317,16 @@ export default function AIAgentsPage() {
         subtitle="Per-agent governance: trust-ladder autonomy mode, budgets, and promotion status. Every agent launches in shadow mode and earns promotion through clean shadow runs."
         helpTopic={HELP_TOPIC}
       />
+      <Tabs<PageTab>
+        ariaLabel="AI agents"
+        items={[{ id: 'policies', label: 'Policies' }, { id: 'identities', label: 'Agent identities' }]}
+        value={tab}
+        onChange={setTab}
+      />
 
-      {!scopedProjectId ? (
+      {tab === 'identities' ? (
+        <AgentIdentitiesPanel />
+      ) : !scopedProjectId ? (
         <div
           className="card flex items-center gap-3 py-3 px-4"
           style={{ borderColor: 'var(--gate-conditional-border)', background: 'var(--gate-conditional-bg)' }}

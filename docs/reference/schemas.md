@@ -5253,6 +5253,51 @@ These are the full generated JSON Schema definitions, including required fields,
 }
 ```
 
+## AgentKeyCreate
+
+```json
+{
+  "description": "An agent key: always bound to one project, always scoped, always expiring.",
+  "properties": {
+    "expires_days": {
+      "default": 7,
+      "description": "Days until the key expires (default 7, at most 30)",
+      "maximum": 30.0,
+      "minimum": 1.0,
+      "title": "Expires Days",
+      "type": "integer"
+    },
+    "name": {
+      "default": "agent key",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "scopes": {
+      "description": "project:read, project:write and/or stream:write",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Scopes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "project_id",
+    "scopes"
+  ],
+  "title": "AgentKeyCreate",
+  "type": "object"
+}
+```
+
 ## AgentMemoryEntryResponse
 
 ```json
@@ -5799,6 +5844,339 @@ These are the full generated JSON Schema definitions, including required fields,
     "issues"
   ],
   "title": "AgentPipelineStageQuality",
+  "type": "object"
+}
+```
+
+## AgentPrincipalCreate
+
+```json
+{
+  "description": "Register an AI agent for a human sponsor, limited to named projects and permissions.",
+  "properties": {
+    "expires_days": {
+      "default": 90,
+      "description": "Days until the agent stops working (default 90)",
+      "maximum": 365.0,
+      "minimum": 1.0,
+      "title": "Expires Days",
+      "type": "integer"
+    },
+    "name": {
+      "description": "Shown wherever the agent acts",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "permissions": {
+      "description": "Permission grants, applied in every listed project (reads come with the AGENT role)",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 60,
+      "title": "Permissions",
+      "type": "array"
+    },
+    "project_ids": {
+      "items": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Project Ids",
+      "type": "array"
+    },
+    "purpose": {
+      "description": "What the agent is for",
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Purpose",
+      "type": "string"
+    },
+    "sponsor_user_id": {
+      "description": "The human accountable for the agent",
+      "format": "uuid",
+      "title": "Sponsor User Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "purpose",
+    "sponsor_user_id",
+    "project_ids"
+  ],
+  "title": "AgentPrincipalCreate",
+  "type": "object"
+}
+```
+
+## AgentPrincipalResponse
+
+```json
+{
+  "properties": {
+    "active_key_count": {
+      "default": 0,
+      "title": "Active Key Count",
+      "type": "integer"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Created At"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expires At"
+    },
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "is_active": {
+      "title": "Is Active",
+      "type": "boolean"
+    },
+    "last_used_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Last Used At"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "projects": {
+      "items": {
+        "$ref": "#/components/schemas/AgentProjectGrant"
+      },
+      "title": "Projects",
+      "type": "array"
+    },
+    "purpose": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Purpose"
+    },
+    "sponsor_active": {
+      "title": "Sponsor Active",
+      "type": "boolean"
+    },
+    "sponsor_user_id": {
+      "format": "uuid",
+      "title": "Sponsor User Id",
+      "type": "string"
+    },
+    "sponsor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Sponsor Username"
+    },
+    "username": {
+      "title": "Username",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "username",
+    "sponsor_user_id",
+    "sponsor_active",
+    "is_active",
+    "projects"
+  ],
+  "title": "AgentPrincipalResponse",
+  "type": "object"
+}
+```
+
+## AgentPrincipalRevoke
+
+```json
+{
+  "properties": {
+    "reason": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "reason"
+  ],
+  "title": "AgentPrincipalRevoke",
+  "type": "object"
+}
+```
+
+## AgentPrincipalRevokeAllResponse
+
+```json
+{
+  "properties": {
+    "revoked_agents": {
+      "title": "Revoked Agents",
+      "type": "integer"
+    },
+    "revoked_keys": {
+      "title": "Revoked Keys",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "revoked_agents",
+    "revoked_keys"
+  ],
+  "title": "AgentPrincipalRevokeAllResponse",
+  "type": "object"
+}
+```
+
+## AgentPrincipalUpdate
+
+```json
+{
+  "description": "Change an agent's grants, projects, purpose or expiry. Omitted fields stay as they are.",
+  "properties": {
+    "expires_days": {
+      "anyOf": [
+        {
+          "maximum": 365.0,
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Days from now",
+      "title": "Expires Days"
+    },
+    "permissions": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 60,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Permissions"
+    },
+    "project_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Project Ids"
+    },
+    "purpose": {
+      "anyOf": [
+        {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Purpose"
+    }
+  },
+  "title": "AgentPrincipalUpdate",
+  "type": "object"
+}
+```
+
+## AgentProjectGrant
+
+```json
+{
+  "properties": {
+    "permissions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Permissions",
+      "type": "array"
+    },
+    "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "project_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Project Name"
+    }
+  },
+  "required": [
+    "project_id",
+    "permissions"
+  ],
+  "title": "AgentProjectGrant",
   "type": "object"
 }
 ```
@@ -21626,7 +22004,12 @@ These are the full generated JSON Schema definitions, including required fields,
     "API_KEY_REVOKED",
     "SCIM_DELETE_ACTION_UPDATED",
     "SCIM_ERASURE_REFUSED",
-    "SCIM_USER_ERASURE_STARTED"
+    "SCIM_USER_ERASURE_STARTED",
+    "AGENT_REGISTERED",
+    "AGENT_UPDATED",
+    "AGENT_REVOKED",
+    "AGENT_KEY_CREATED",
+    "AGENT_SPONSOR_DEACTIVATED"
   ],
   "title": "IdentityEventType",
   "type": "string"

@@ -19,7 +19,7 @@ The POST comes from the browser. It answers with a 303 into the app
 app exchanges for the tokens (``POST /sso/exchange``); a refusal goes back
 to ``/login``. A client that asks for JSON gets the tokens as before.
 
-Source: [backend/app/routers/sso.py:530](../../../backend/app/routers/sso.py#L530).
+Source: [backend/app/routers/sso.py:534](../../../backend/app/routers/sso.py#L534).
 
 Dependency chain: `get_db`.
 
@@ -64,7 +64,7 @@ List Sso Configs
 
 List all SSO configurations (ADMIN only).
 
-Source: [backend/app/routers/sso.py:747](../../../backend/app/routers/sso.py#L747).
+Source: [backend/app/routers/sso.py:751](../../../backend/app/routers/sso.py#L751).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -139,7 +139,7 @@ Create Sso Config
 
 Create a new SSO configuration (ADMIN only).
 
-Source: [backend/app/routers/sso.py:776](../../../backend/app/routers/sso.py#L776).
+Source: [backend/app/routers/sso.py:780](../../../backend/app/routers/sso.py#L780).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -227,7 +227,7 @@ Delete Sso Config
 
 Delete an SSO configuration (ADMIN only).
 
-Source: [backend/app/routers/sso.py:961](../../../backend/app/routers/sso.py#L961).
+Source: [backend/app/routers/sso.py:965](../../../backend/app/routers/sso.py#L965).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -307,7 +307,7 @@ Get Sso Config
 
 Get a specific SSO configuration (ADMIN only).
 
-Source: [backend/app/routers/sso.py:760](../../../backend/app/routers/sso.py#L760).
+Source: [backend/app/routers/sso.py:764](../../../backend/app/routers/sso.py#L764).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -394,7 +394,7 @@ Update Sso Config
 
 Update an SSO configuration (ADMIN only).
 
-Source: [backend/app/routers/sso.py:851](../../../backend/app/routers/sso.py#L851).
+Source: [backend/app/routers/sso.py:855](../../../backend/app/routers/sso.py#L855).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -497,7 +497,7 @@ W20 ADM-08a: the role a user in these IdP groups would get (ADMIN only; pure, wr
 
 The posted ``role_mapping`` / ``default_role`` preview an unsaved edit; otherwise the stored ones answer.
 
-Source: [backend/app/routers/sso.py:995](../../../backend/app/routers/sso.py#L995).
+Source: [backend/app/routers/sso.py:999](../../../backend/app/routers/sso.py#L999).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -596,7 +596,7 @@ Test Sso Connection
 
 Test an SSO configuration by validating the certificate and IdP metadata (ADMIN only).
 
-Source: [backend/app/routers/sso.py:1024](../../../backend/app/routers/sso.py#L1024).
+Source: [backend/app/routers/sso.py:1028](../../../backend/app/routers/sso.py#L1028).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -686,7 +686,7 @@ The tokens for an SSO sign-in the ACS completed, for its one-time code.
 Public, like the ACS: the code is the credential. It works once, within a
 minute of the IdP's response.
 
-Source: [backend/app/routers/sso.py:708](../../../backend/app/routers/sso.py#L708).
+Source: [backend/app/routers/sso.py:712](../../../backend/app/routers/sso.py#L712).
 
 Dependency chain: .
 
@@ -757,7 +757,7 @@ The answer also sets the sign-in cookie that the ACS / OIDC callback
 require, so the caller must be the browser that will follow the URL (a
 page on another origin has to send the request with credentials).
 
-Source: [backend/app/routers/sso.py:268](../../../backend/app/routers/sso.py#L268).
+Source: [backend/app/routers/sso.py:272](../../../backend/app/routers/sso.py#L272).
 
 Dependency chain: `get_db`.
 
@@ -839,7 +839,7 @@ configuration has an IdP SLO URL (``/sso/slo`` answers 404 otherwise, and
 advertising it then sent IdPs to that 404). IdP-initiated SLO only, so no
 SP signing key is published.
 
-Source: [backend/app/routers/sso.py:160](../../../backend/app/routers/sso.py#L160).
+Source: [backend/app/routers/sso.py:164](../../../backend/app/routers/sso.py#L164).
 
 Dependency chain: `get_db`.
 
@@ -884,7 +884,7 @@ the ID token validated (signature / iss / aud / exp / nonce), then the user is J
 and handed into the app through the one-time-code fragment. Every refusal goes back to ``/login`` with a
 generic notice; the reason stays in the server log and the identity-event audit.
 
-Source: [backend/app/routers/sso.py:374](../../../backend/app/routers/sso.py#L374).
+Source: [backend/app/routers/sso.py:378](../../../backend/app/routers/sso.py#L378).
 
 Dependency chain: `get_db`.
 
@@ -1007,7 +1007,7 @@ Oidc Login
 
 W20 ADM-08b: start an OIDC sign-in — 302 to the IdP's authorization endpoint (state, nonce, PKCE S256).
 
-Source: [backend/app/routers/sso.py:353](../../../backend/app/routers/sso.py#L353).
+Source: [backend/app/routers/sso.py:357](../../../backend/app/routers/sso.py#L357).
 
 Dependency chain: `get_db`.
 
@@ -1261,7 +1261,7 @@ Saml Single Logout Redirect Binding
 
 W20 ADM-08c: IdP-initiated single logout, HTTP-Redirect binding (see ``saml_single_logout``).
 
-Source: [backend/app/routers/sso.py:185](../../../backend/app/routers/sso.py#L185).
+Source: [backend/app/routers/sso.py:189](../../../backend/app/routers/sso.py#L189).
 
 Dependency chain: `get_db`.
 
@@ -1305,7 +1305,7 @@ Saml Single Logout Post Binding
 
 W20 ADM-08c: IdP-initiated single logout, HTTP-POST binding (see ``saml_single_logout``).
 
-Source: [backend/app/routers/sso.py:193](../../../backend/app/routers/sso.py#L193).
+Source: [backend/app/routers/sso.py:197](../../../backend/app/routers/sso.py#L197).
 
 Dependency chain: `get_db`.
 
@@ -1349,7 +1349,7 @@ Get Sso Status
 
 Public endpoint to check if SSO is enabled and available.
 
-Source: [backend/app/routers/sso.py:726](../../../backend/app/routers/sso.py#L726).
+Source: [backend/app/routers/sso.py:730](../../../backend/app/routers/sso.py#L730).
 
 Dependency chain: `get_db`.
 

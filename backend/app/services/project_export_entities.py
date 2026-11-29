@@ -521,6 +521,7 @@ EXCLUDED: Mapping[str, str] = {
     # an archive never grants access
     "project_members": "access_grant",
     "api_keys": "access_grant",
+    "agent_permission_grants": "access_grant",      # E01: an agent's grants; agents are instance users, never copied
     "scim_group_mappings": "access_grant",
     "test_suite_owners": "access_grant",            # an owner must be a QA lead member; memberships are not copied
     # recomputed by a sweep / the next ingest

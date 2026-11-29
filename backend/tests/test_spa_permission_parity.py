@@ -52,3 +52,41 @@ def test_the_spa_admin_only_grants_match_the_backend():
 def test_every_backend_role_is_an_spa_role():
     spa = set(_union("RankRole")) | set(_union("JobRole")) | {"AGENT"}
     assert spa == {r.value for r in UserRole}
+
+
+def test_the_spa_agent_forbidden_list_matches_the_backend():
+    """E01 (SoD-1): the register-agent form disables exactly what the server refuses, in catalogue order."""
+    from app.core.permissions import AGENT_FORBIDDEN
+
+    content = (SPA_TYPES.parents[1] / "content" / "agentPermissions.ts").read_text(encoding="utf-8")
+    spa = re.search(r"export const AGENT_FORBIDDEN: [^=]+= \[(.*?)\]", content, re.S)
+    assert spa, "AGENT_FORBIDDEN not found"
+    assert re.findall(r"'([^']+)'", spa.group(1)) == [p.value for p in Permission if p in AGENT_FORBIDDEN]
+
+
+def test_the_spa_agent_checklist_offers_only_grantable_permissions_and_all_of_them():
+    """E01-S02: every permission an agent may hold (beyond the reads its role brings) is offered once."""
+    from app.core.permissions import AGENT_FORBIDDEN, ROLE_PERMISSIONS
+
+    content = (SPA_TYPES.parents[1] / "content" / "agentPermissions.ts").read_text(encoding="utf-8")
+    offered = re.findall(r"permission: '([^']+)'", content)
+    grantable = [p.value for p in Permission
+                 if p not in AGENT_FORBIDDEN and p not in ROLE_PERMISSIONS[UserRole.AGENT]]
+    assert sorted(offered) == sorted(grantable) and len(offered) == len(set(offered))
+
+
+def test_the_spa_agent_key_scopes_match_the_backend():
+    from app.services.agent_principal_service import AGENT_KEY_SCOPES
+
+    types = (SPA_TYPES.parent / "agentPrincipals.ts").read_text(encoding="utf-8")
+    spa = re.search(r"export const AGENT_KEY_SCOPES = \[(.*?)\]", types, re.S)
+    assert spa and tuple(re.findall(r"'([^']+)'", spa.group(1))) == AGENT_KEY_SCOPES
+
+
+def test_the_spa_key_scope_picker_offers_exactly_the_server_vocabulary():
+    """``POST /api/v1/keys`` refuses any other scope name, and a missing one cannot be minted from the UI."""
+    from app.core.deps import API_KEY_SCOPES
+
+    options = (SPA_TYPES.parents[1] / "pages" / "keyScopeOptions.ts").read_text(encoding="utf-8")
+    spa = re.search(r"export const AVAILABLE_SCOPES = \[(.*?)\]", options, re.S)
+    assert spa and re.findall(r"'([^']+)'", spa.group(1)) == list(API_KEY_SCOPES)

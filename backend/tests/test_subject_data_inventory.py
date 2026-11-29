@@ -455,16 +455,18 @@ def test_7_pinned_counts():
     # exported like approved_by_user_id (179 -> 180, FKs 126 -> 127)
     # OBS-E05 adds one transient pipeline delivery store linked to project and run retention.
     # OBS-E08 adds scoped upload identity digests and transient recovery metadata.
-    assert counts == (183, 127, 28, 8, 10, 8, 1, 1), (
+    # Enterprise roles E01 (deliberate, 2026-11-28): + users.sponsor_user_id, agent_permission_grants.agent_user_id
+    # and .granted_by_user_id, three references, exported as pointers (183 -> 186, FKs 127 -> 130)
+    assert counts == (186, 130, 28, 8, 10, 8, 1, 1), (
         f"(locations, postgres_fk, postgres_other, objects, mongo, redis, chroma, logs) = {counts}: a location was "
         "added or moved — classify it in subject_data_inventory.py and update this pin deliberately"
     )
     erase = collections.Counter(location.erase for location in locations)
     assert (erase["delete"], erase["pseudonymise"] + erase["reference"], erase["keep_audit"], erase["keep_record"],
-            erase["no_personal_data"], erase["out_of_scope"]) == (21, 108, 24, 11, 13, 6), erase
-    assert (erase["pseudonymise"], erase["reference"]) == (11, 97), erase
+            erase["no_personal_data"], erase["out_of_scope"]) == (21, 111, 24, 11, 13, 6), erase
+    assert (erase["pseudonymise"], erase["reference"]) == (11, 100), erase  # E01: + 3 agent references (97 -> 100)
     exported = sum(1 for location in locations if location.export_as != "none")
-    assert (exported, len(locations) - exported) == (124, 59)
+    assert (exported, len(locations) - exported) == (127, 59)
 
 
 # ── (8) fail-open, and the module stays pure data ────────────────────────────
@@ -484,7 +486,8 @@ def test_8_lookups_and_purity():
     deletes = inv.postgres_locations(erase="delete")
     assert deletes and all(location.store == "postgres" and location.erase == "delete" for location in deletes)
     exported = inv.postgres_locations(export=True)
-    assert all(location.export_as != "none" for location in exported) and len(exported) == 124
+    # E01: + the three agent references (124 -> 127)
+    assert all(location.export_as != "none" for location in exported) and len(exported) == 127
     tree = ast.parse(INVENTORY_PY.read_text(encoding="utf-8"))
     modules = [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]
     modules += [node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]

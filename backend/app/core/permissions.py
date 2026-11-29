@@ -425,6 +425,19 @@ def intersect(a: Grants, b: Grants) -> dict[Permission, Conditions]:
     return {p: a[p] | b[p] for p in a.keys() & b.keys()}
 
 
+def agent_effective_grants(registered: Iterable[Permission], sponsor: Grants) -> dict[Permission, Conditions]:
+    """What an AGENT principal may do in one project (epic E01-S04).
+
+    ``(AGENT base ∪ registered) ∩ sponsor ∖ AGENT_FORBIDDEN``: ``registered`` is
+    the agent's registration grants for the project, ``sponsor`` the sponsor's
+    effective grants there (``effective_grants`` for the same read or write).
+    So the agent never exceeds its sponsor -- when the sponsor loses a
+    permission the agent loses it on its next request -- and never holds a
+    SoD-1 permission, whatever its grants say.
+    """
+    return intersect(agent_grants((UserRole.AGENT,), registered), sponsor)
+
+
 def effective_grants(
     instance_roles: Iterable[UserRole],
     project_roles: Optional[Iterable[UserRole]],

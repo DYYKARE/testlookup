@@ -14,7 +14,7 @@ ADMIN can filter by project_id to see all keys bound to a project.
 A caller authenticated with a project-bound key sees only keys bound to
 that project, and naming another project is a 403 (re-audit N20).
 
-Source: [backend/app/routers/api_keys.py:277](../../../backend/app/routers/api_keys.py#L277).
+Source: [backend/app/routers/api_keys.py:292](../../../backend/app/routers/api_keys.py#L292).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -141,7 +141,7 @@ project-administration routes a project-bound key may use (run deletion,
 project reset, retention and deletion jobs, member removal, release/phase
 deletion, compliance packs, release-gate policies).
 
-Source: [backend/app/routers/api_keys.py:60](../../../backend/app/routers/api_keys.py#L60).
+Source: [backend/app/routers/api_keys.py:68](../../../backend/app/routers/api_keys.py#L68).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -160,10 +160,12 @@ HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='This API key can gr
 HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='This API key is bound to one project; it can only create keys bound to that same project. Set project_id to it.')
 HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='This API key is bound to one project; it can only create keys for its own owner')
 HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='This API key is scoped; it cannot create a full-access key (an empty scope list). Request a subset of: ' + ', '.join(grant.scopes))
+HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=AGENT_CANNOT_MINT_DETAIL)
 HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f'A key created with an API key may not outlive it: this key expires at {grant.expires_at.isoformat()}. Omit expires_days to inherit that date, or ask for fewer days.')
 HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Project not found')
 HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Target user not found')
 HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail='Unknown API key scope(s): ' + ', '.join(unknown) + '. Valid scopes: ' + ', '.join(API_KEY_SCOPES))
+HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=AGENT_KEYS_ELSEWHERE_DETAIL)
 ```
 
 ### Declared wire contract
@@ -252,7 +254,7 @@ to that project; ``require_api_key_owner`` refuses the rest (re-audit N20).
 Every revocation is written to the identity trail naming the actor and the
 key's owner, so "who killed this key" has an answer when they differ.
 
-Source: [backend/app/routers/api_keys.py:317](../../../backend/app/routers/api_keys.py#L317).
+Source: [backend/app/routers/api_keys.py:332](../../../backend/app/routers/api_keys.py#L332).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_api_key_owner.<locals>._check`, `require_role.<locals>._check`.
 

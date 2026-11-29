@@ -468,6 +468,10 @@ async def scim_update_user(
         user.is_active = active
         if old_active and not active:
             changes["deactivated"] = True
+            # Enterprise roles E01-S02: a deactivated sponsor takes their AI agents and agent keys along.
+            from app.services.agent_principal_service import deactivate_agents_of_sponsor
+
+            await deactivate_agents_of_sponsor(db, user, actor=None, reason="sponsor deactivated by SCIM")
         elif not old_active and active:
             changes["reactivated"] = True
 

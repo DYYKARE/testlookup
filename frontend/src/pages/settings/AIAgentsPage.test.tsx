@@ -3,6 +3,7 @@
  * act-mode gating. Hermetic — hooks and service mocked.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AIAgentsPage from './AIAgentsPage'
@@ -71,7 +72,7 @@ describe('AIAgentsPage', () => {
 
   it('renders the Investigator card with trust-ladder modes; act is enabled and choosing it shows the action types', async () => {
     await mockPolicies()
-    render(<AIAgentsPage />)
+    render(<MemoryRouter><AIAgentsPage /></MemoryRouter>)
 
     expect(screen.getByTestId('agent-policy-investigator')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Shadow' })).toHaveAttribute('aria-checked', 'true')
@@ -99,7 +100,7 @@ describe('AIAgentsPage', () => {
     await mockPolicies()
     const { agentGovernanceService } = await import('@/services/agentGovernanceService')
     ;(agentGovernanceService.updatePolicy as ReturnType<typeof vi.fn>).mockResolvedValue({ ...POLICY, mode: 'suggest' })
-    render(<AIAgentsPage />)
+    render(<MemoryRouter><AIAgentsPage /></MemoryRouter>)
 
     // Change mode shadow → suggest and bump one budget.
     fireEvent.click(screen.getByRole('radio', { name: 'Suggest' }))
@@ -123,7 +124,7 @@ describe('AIAgentsPage', () => {
   it('blocks saving on invalid budgets', async () => {
     await mockPolicies()
     const { agentGovernanceService } = await import('@/services/agentGovernanceService')
-    render(<AIAgentsPage />)
+    render(<MemoryRouter><AIAgentsPage /></MemoryRouter>)
 
     fireEvent.change(screen.getByLabelText('Max runs / day'), { target: { value: '0' } })
     expect(screen.getByText(/positive whole numbers/i)).toBeInTheDocument()
@@ -138,7 +139,7 @@ describe('AIAgentsPage', () => {
     await mockPolicies()
     const { useActiveProjectId } = await import('@/hooks/useProjectScopedSWR')
     ;(useActiveProjectId as ReturnType<typeof vi.fn>).mockReturnValue('__ALL__')
-    render(<AIAgentsPage />)
+    render(<MemoryRouter><AIAgentsPage /></MemoryRouter>)
 
     expect(screen.getByText(/select a specific project/i)).toBeInTheDocument()
     expect(screen.queryByTestId('agent-policy-investigator')).not.toBeInTheDocument()
@@ -153,7 +154,7 @@ describe('AIAgentsPage — the settings page template (UX redesign P5)', () => {
     // The all-projects test above leaves its return value in place.
     const { useActiveProjectId } = await import('@/hooks/useProjectScopedSWR')
     ;(useActiveProjectId as ReturnType<typeof vi.fn>).mockReturnValue('proj-1')
-    render(<AIAgentsPage />)
+    render(<MemoryRouter><AIAgentsPage /></MemoryRouter>)
     expectTemplateHeader('AI Agents', '/settings/ai-agents')
     // The cards are untouched: already multi-column inside, full width.
     expect(screen.getByTestId('agent-policy-investigator')).toBeInTheDocument()
