@@ -117,7 +117,7 @@ def test_the_jira_credential_is_resolved_not_read_from_settings(monkeypatch):
 
     monkeypatch.setattr(jira, "resolve_jira_config", _resolved)
 
-    async def _allowed(_url):
+    async def _allowed(_url, **_kwargs):
         return None
 
     monkeypatch.setattr(jira, "_ssrf_block_reason", _allowed)

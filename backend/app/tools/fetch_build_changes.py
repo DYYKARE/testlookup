@@ -20,7 +20,7 @@ from langchain_core.tools import tool
 from app.core.http_client import get_integration_http_client as get_http_client
 from app.db.postgres import AsyncSessionLocal
 from app.services.github_target import GitHubTarget, resolve_github_target
-from app.services.url_safety import egress_block_reason
+from app.services.url_safety import IntegrationScope, egress_block_reason
 
 logger = logging.getLogger("tools.fetch_build_changes")
 
@@ -42,11 +42,11 @@ async def _fetch_github_commits(target: GitHubTarget, since: str, until: str) ->
     guard before the PAT is sent; any failure answers ``[]``."""
     url = f"{target.api_base}/repos/{target.repo}/commits"
     try:
-        block = await egress_block_reason(url)
+        block = await egress_block_reason(url, scope=IntegrationScope.GITHUB)
         if block:
             logger.info("GitHub commits refused: target host is not allowed (%s)", block)
             return []
-        client = get_http_client()
+        client = get_http_client(IntegrationScope.GITHUB)
         resp = await client.get(
             url,
             headers={
@@ -81,11 +81,11 @@ async def _fetch_gitlab_commits(base_url: str, project_path: str, pat: str, sinc
 
     url = f"{_api_root(base_url)}/projects/{_project_ref(project_path)}/repository/commits"
     try:
-        block = await egress_block_reason(url)
+        block = await egress_block_reason(url, scope=IntegrationScope.GITLAB)
         if block:
             logger.info("GitLab commits refused: target host is not allowed (%s)", block)
             return []
-        client = get_http_client()
+        client = get_http_client(IntegrationScope.GITLAB)
         resp = await client.get(url, headers={"PRIVATE-TOKEN": pat, "Accept": "application/json"},
                                 params={"since": since, "until": until, "per_page": 20}, timeout=15.0)
         if resp.status_code != 200:

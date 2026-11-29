@@ -41,6 +41,16 @@ data:
   # Model status matches the EXACT Ollama tag, so pull this name.
   LLM_MODEL: "qwen2.5:7b-instruct"
   AI_OFFLINE_MODE: "true"
+  # Public destinations need no entry. Approve private/non-global origins by
+  # integration type so one connector cannot widen another connector's egress.
+  # All API and worker Deployments consume this ConfigMap through envFrom.
+  INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB: ""
+  INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITLAB: ""
+  INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_JIRA: ""
+  INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_CONFLUENCE: ""
+  INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_SPLUNK: ""
+  INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_OPENSHIFT: ""
+  INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_PROMETHEUS: ""
   # Off-box hosts the deployment's own Slack/Teams webhooks and SMTP relay may
   # still reach while offline (comma-separated host names; .example.com matches
   # subdomains). A shared host admits every tenant on it, so a webhook set per

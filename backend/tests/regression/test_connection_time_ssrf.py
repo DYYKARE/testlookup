@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app.core import http_client
+from app.core.config import settings
 from app.services import url_safety
 
 
@@ -124,7 +125,7 @@ async def test_rebind_after_preflight_never_dials_private_peer(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_integration_rebind_never_dials_blocked_peer(monkeypatch):
-    answers = iter([["93.184.216.34"], ["127.0.0.1"]])
+    answers = iter([["93.184.216.34"], ["10.0.0.5"]])
     monkeypatch.setattr(
         socket,
         "getaddrinfo",
@@ -132,7 +133,7 @@ async def test_integration_rebind_never_dials_blocked_peer(monkeypatch):
     )
     assert await url_safety.egress_block_reason("https://rebind.example") is None
     raw = FakeBackend(FakeStream("93.184.216.34"))
-    with pytest.raises(url_safety.UnsafeTargetError, match="blocked"):
+    with pytest.raises(url_safety.UnsafeTargetError, match="non-public"):
         await url_safety.IntegrationEgressNetworkBackend(raw).connect_tcp(
             "rebind.example", 443, timeout=1
         )
@@ -156,14 +157,26 @@ async def test_integration_dns_failure_never_opens_socket(monkeypatch):
 @pytest.mark.asyncio
 async def test_private_integration_is_pinned_and_keeps_tls_hostname(monkeypatch):
     monkeypatch.setattr(
-        url_safety, "resolve_integration_addresses", lambda *_args: ["10.0.0.5"]
+        settings,
+        "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB",
+        "https://ghe.corp.example",
+    )
+
+    def resolve(*_args, allow_private=False):
+        assert allow_private is True
+        return ["10.0.0.5"]
+
+    monkeypatch.setattr(
+        url_safety, "resolve_integration_addresses", resolve
     )
     stream = FakeStream(
         "10.0.0.5",
         b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
     )
     raw = FakeBackend(stream)
-    transport = url_safety.IntegrationEgressAsyncHTTPTransport(network_backend=raw)
+    transport = url_safety.IntegrationEgressAsyncHTTPTransport(
+        network_backend=raw, scope=url_safety.IntegrationScope.GITHUB
+    )
     async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
         response = await client.get("https://ghe.corp.example/api/v3")
     assert response.status_code == 200
@@ -174,14 +187,62 @@ async def test_private_integration_is_pinned_and_keeps_tls_hostname(monkeypatch)
 @pytest.mark.asyncio
 async def test_integration_peer_mismatch_is_closed(monkeypatch):
     monkeypatch.setattr(
-        url_safety, "resolve_integration_addresses", lambda *_args: ["10.0.0.5"]
+        url_safety,
+        "resolve_integration_addresses",
+        lambda *_args, **_kwargs: ["10.0.0.5"],
     )
     stream = FakeStream("10.0.0.6")
     with pytest.raises(url_safety.UnsafeTargetError, match="did not match"):
-        await url_safety.IntegrationEgressNetworkBackend(FakeBackend(stream)).connect_tcp(
+        backend = url_safety.IntegrationEgressNetworkBackend(
+            FakeBackend(stream), private_origin_allowed=lambda: True
+        )
+        await backend.connect_tcp(
             "ghe.corp.example", 443, timeout=1
         )
     assert stream.closed is True
+
+
+@pytest.mark.asyncio
+async def test_unlisted_private_origin_never_reaches_socket(monkeypatch):
+    monkeypatch.setattr(settings, "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB", "")
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [_answer("10.0.0.5")],
+    )
+    raw = FakeBackend(FakeStream("10.0.0.5"))
+    transport = url_safety.IntegrationEgressAsyncHTTPTransport(
+        network_backend=raw, scope=url_safety.IntegrationScope.GITHUB
+    )
+    async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
+        with pytest.raises(url_safety.UnsafeTargetError, match="non-public"):
+            await client.get("https://unlisted.corp.example/api/v3")
+    assert raw.connects == []
+
+
+@pytest.mark.asyncio
+async def test_other_integration_approval_never_reaches_socket(monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB",
+        "https://shared.corp.example",
+    )
+    monkeypatch.setattr(
+        settings, "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITLAB", ""
+    )
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [_answer("10.0.0.5")],
+    )
+    raw = FakeBackend(FakeStream("10.0.0.5"))
+    transport = url_safety.IntegrationEgressAsyncHTTPTransport(
+        network_backend=raw, scope=url_safety.IntegrationScope.GITLAB
+    )
+    async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
+        with pytest.raises(url_safety.UnsafeTargetError, match="non-public"):
+            await client.get("https://shared.corp.example/api/v4")
+    assert raw.connects == []
 
 
 @pytest.mark.asyncio
@@ -300,7 +361,14 @@ async def test_integration_client_ignores_proxy_environment(monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
     monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
     monkeypatch.setattr(
-        url_safety, "resolve_integration_addresses", lambda *_args: ["10.0.0.5"]
+        settings,
+        "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB",
+        "http://ghe.corp.example",
+    )
+    monkeypatch.setattr(
+        url_safety,
+        "resolve_integration_addresses",
+        lambda *_args, **_kwargs: ["10.0.0.5"],
     )
     raw = FailingBackend(FakeStream("10.0.0.5"))
     transport_type = url_safety.IntegrationEgressAsyncHTTPTransport
@@ -311,8 +379,11 @@ async def test_integration_client_ignores_proxy_environment(monkeypatch):
     monkeypatch.setattr(
         url_safety, "IntegrationEgressAsyncHTTPTransport", build_transport
     )
-    client = http_client.create_integration_http_client(timeout=1.0)
+    client = http_client.create_integration_http_client(
+        scope=url_safety.IntegrationScope.GITHUB, timeout=1.0
+    )
     transport = client._transport
+    assert transport._scope is url_safety.IntegrationScope.GITHUB
     assert isinstance(transport._pool, httpcore.AsyncConnectionPool)
     assert isinstance(
         transport._pool._network_backend,

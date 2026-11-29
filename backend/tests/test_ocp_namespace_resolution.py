@@ -294,7 +294,7 @@ def task_world(monkeypatch):
     monkeypatch.setattr(ocp_enrichment, "AsyncSessionLocal", _ReadSession)
     monkeypatch.setattr("app.db.postgres.AsyncSessionLocal", _WriteSession, raising=False)
     monkeypatch.setattr(ocp_enrichment, "runtime_integrations_for", AsyncMock(return_value=cfg))
-    monkeypatch.setattr(ocp_client, "get_http_client", lambda: client)
+    monkeypatch.setattr(ocp_client, "get_http_client", lambda *_args: client)
     monkeypatch.setattr(url_safety.socket, "getaddrinfo", getaddrinfo)
     return SimpleNamespace(events=events, writes=writes, state=state, run_id=run_id)
 

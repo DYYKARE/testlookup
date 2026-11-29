@@ -71,7 +71,7 @@ def wire_fake(monkeypatch) -> FakeState:
     }
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(state)))
     for module in (query_splunk, reconstruct_trace, ocp_client):
-        monkeypatch.setattr(module, "get_http_client", lambda: client)
+        monkeypatch.setattr(module, "get_http_client", lambda *_args: client)
     monkeypatch.setattr(url_safety.socket, "getaddrinfo", _resolver())
     monkeypatch.setattr(settings, "AI_OFFLINE_MODE", False)
     return state

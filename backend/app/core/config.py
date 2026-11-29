@@ -927,6 +927,17 @@ class Settings(BaseSettings):
     COMMIT_RANGE_FILE_FETCH_LIMIT: int = 25
 
     # ── Outbound HTTP / TLS ───────────────────────────────────
+    # Comma-separated exact origins (scheme://host[:port]) that may resolve to
+    # private or otherwise non-global addresses. Approvals are deliberately
+    # separate: trusting an internal deployment service must not authorize a
+    # project-controlled GitHub or GitLab destination.
+    INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB: str = ""
+    INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITLAB: str = ""
+    INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_JIRA: str = ""
+    INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_CONFLUENCE: str = ""
+    INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_SPLUNK: str = ""
+    INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_OPENSHIFT: str = ""
+    INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_PROMETHEUS: str = ""
     # Default to strict certificate verification. Operators with self-signed
     # internal CAs should set HTTP_CA_BUNDLE to the PEM path instead of
     # disabling verification. HTTP_VERIFY_TLS=false is intended only for

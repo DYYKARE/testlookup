@@ -158,6 +158,23 @@ def test_ssrf_guard_is_the_shared_github_helper():
     assert svc._ssrf_block_reason is gh._ssrf_block_reason
 
 
+@pytest.mark.asyncio
+async def test_request_propagates_gitlab_socket_scope():
+    from app.services.url_safety import IntegrationScope
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.request.return_value = FakeResponse(200)
+    with patch.object(
+        svc, "create_integration_http_client", return_value=client
+    ) as client_factory:
+        await svc._request("GET", "https://gitlab.example/api/v4/x", headers={})
+
+    client_factory.assert_called_once_with(
+        scope=IntegrationScope.GITLAB, timeout=svc._HTTP_TIMEOUT
+    )
+
+
 # ── test_connection ──────────────────────────────────────────────────────────
 
 
@@ -185,7 +202,8 @@ async def test_connection_refuses_blocked_target_without_calling_httpx():
          patch.object(svc, "_request", request_mock):
         result = await svc.test_connection(AsyncMock(), PROJECT_ID)
     assert result["ok"] is False
-    assert "not allowed" in result["detail"]
+    assert result["detail"] == "GitLab connection test failed"
+    assert "169.254.169.254" not in str(result)
     request_mock.assert_not_awaited()  # the PAT was never sent
 
 
@@ -230,9 +248,29 @@ async def test_connection_failure_never_leaks_pat_into_result():
          patch.object(svc, "_request", AsyncMock(return_value=resp)) as req_mock:
         result = await svc.test_connection(AsyncMock(), PROJECT_ID)
     assert result["ok"] is False
+    assert result["detail"] == "GitLab connection test failed"
+    assert "401" not in str(result)
+    assert "Unauthorized" not in str(result)
     # The PAT travels ONLY in the PRIVATE-TOKEN header, never in the result.
     assert req_mock.await_args.kwargs["headers"]["PRIVATE-TOKEN"] == pat
     assert pat not in str(result)
+
+
+@pytest.mark.asyncio
+async def test_connection_hides_network_exception_details():
+    from app.core.config import settings
+    with patch.object(settings, "AI_OFFLINE_MODE", False), \
+         patch.object(svc, "get_integration", AsyncMock(return_value=_fake_integration())), \
+         patch("app.services.secret_service.read_secret", AsyncMock(return_value="glpat_x")), \
+         patch.object(svc, "_ssrf_block_reason", AsyncMock(return_value=None)), \
+         patch.object(
+             svc,
+             "_request",
+             AsyncMock(side_effect=OSError("private peer refused connection")),
+         ):
+        result = await svc.test_connection(AsyncMock(), PROJECT_ID)
+    assert result["detail"] == "GitLab connection test failed"
+    assert "private peer" not in str(result)
 
 
 # ── MR-note body reuse ───────────────────────────────────────────────────────

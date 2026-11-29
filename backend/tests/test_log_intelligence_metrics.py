@@ -57,7 +57,7 @@ def _fresh_cache():
 def world(monkeypatch):
     state = FakeState(prometheus_token=PROM_TOKEN)
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(state)))
-    monkeypatch.setattr(app_metrics_service, "get_http_client", lambda: client)
+    monkeypatch.setattr(app_metrics_service, "get_http_client", lambda *_args: client)
 
     def getaddrinfo(host, *_a, **_k):
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")

@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.fixer.state import BASELINE_ONLY_RUNNER_TYPES, FixCandidate
 from app.core.config import settings
+from app.services.url_safety import IntegrationScope
 from app.models.postgres import (
     AgentInvestigation,
     FixAttempt,
@@ -491,10 +492,12 @@ async def fetch_default_branch(
     from app.services.github_checks_service import _ssrf_block_reason
 
     repo_url = f"{api_base_url.rstrip('/')}/repos/{repo_owner}/{repo_name}"
-    if await _ssrf_block_reason(repo_url):
+    if await _ssrf_block_reason(repo_url, scope=IntegrationScope.GITHUB):
         return None
     try:
-        async with create_integration_http_client(timeout=15.0) as client:
+        async with create_integration_http_client(
+            scope=IntegrationScope.GITHUB, timeout=15.0
+        ) as client:
             resp = await client.get(repo_url, headers={
                 "Authorization": f"Bearer {pat}",
                 "Accept": _GH_HEADERS_ACCEPT,
@@ -565,12 +568,14 @@ async def open_draft_pr(
         "X-GitHub-Api-Version": "2022-11-28",
     }
     repo_url = f"{base}/repos/{repo_owner}/{repo_name}"
-    block = await _ssrf_block_reason(repo_url)
+    block = await _ssrf_block_reason(repo_url, scope=IntegrationScope.GITHUB)
     if block:
         return {"error": f"blocked target: {block}"}
 
     try:
-        async with create_integration_http_client(timeout=20.0) as client:
+        async with create_integration_http_client(
+            scope=IntegrationScope.GITHUB, timeout=20.0
+        ) as client:
             repo = await client.get(repo_url, headers=headers)
             if repo.status_code != 200:
                 return {"error": f"repo lookup HTTP {repo.status_code}"}
@@ -780,7 +785,9 @@ async def poll_open_fixer_prs() -> dict[str, int]:
 
     # Phase 2 — poll GitHub with NO session open, reusing ONE client.
     terminal: list[tuple[uuid.UUID, uuid.UUID, str, Optional[str], bool]] = []
-    async with create_integration_http_client(timeout=15.0) as client:
+    async with create_integration_http_client(
+        scope=IntegrationScope.GITHUB, timeout=15.0
+    ) as client:
         for row in open_rows:
             cred = creds.get(row.project_id)
             if cred is None:
@@ -790,7 +797,9 @@ async def poll_open_fixer_prs() -> dict[str, int]:
             gh_pr_url = (
                 f"{api_base.rstrip('/')}/repos/{repo_owner}/{repo_name}/pulls/{row.pr_number}"
             )
-            if await _ssrf_block_reason(gh_pr_url):
+            if await _ssrf_block_reason(
+                gh_pr_url, scope=IntegrationScope.GITHUB
+            ):
                 continue
             try:
                 resp = await client.get(gh_pr_url, headers={

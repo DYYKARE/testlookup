@@ -30,9 +30,10 @@ Design notes (mirrors GitHub)
 
 * **SSRF egress guard** — ``base_url`` is QA_LEAD-configurable and we send
   the PAT to it, so ``_ssrf_block_reason`` (REUSED from
-  ``github_checks_service`` — no duplicated CIDR logic) blocks
-  loopback/link-local/unspecified targets while allowing RFC1918 so a
-  self-managed GitLab on a private network still works.
+  ``github_checks_service`` — no duplicated address logic) blocks non-global
+  targets unless an instance operator approved the exact origin. A listed
+  self-managed GitLab remains usable, while loopback/link-local/unspecified
+  targets stay unconditionally blocked.
 
 * **Repo-match guard** — MR IIDs are project-scoped, so the run's
   ``ci_repo`` (``CI_PROJECT_PATH``) must equal the configured
@@ -60,9 +61,10 @@ from app.core.config import settings
 from app.db.postgres import AsyncSessionLocal
 from app.models.postgres import GitLabIntegration, Project, TestRun, User
 # SSRF guard REUSED from the GitHub checks service — do NOT duplicate the
-# CIDR logic; a single egress policy covers both integrations.
+# address logic; the shared implementation applies separate provider scopes.
 from app.services.github_checks_service import _ssrf_block_reason
 from app.services.run_compare_service import _load_test_rows, _status_bucket
+from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger("services.gitlab_integration")
 
@@ -261,7 +263,9 @@ async def _request(
     json_body: Optional[dict[str, Any]] = None,
     params: Optional[dict[str, Any]] = None,
 ) -> httpx.Response:
-    async with create_integration_http_client(timeout=_HTTP_TIMEOUT) as client:
+    async with create_integration_http_client(
+        scope=IntegrationScope.GITLAB, timeout=_HTTP_TIMEOUT
+    ) as client:
         return await client.request(
             method, url, headers=headers, json=json_body, params=params,
         )
@@ -412,20 +416,20 @@ async def test_connection(
 
     url = f"{_api_root(row.base_url)}/projects/{_project_ref(row.project_path)}"
 
-    block = await _ssrf_block_reason(url)
+    block = await _ssrf_block_reason(url, scope=IntegrationScope.GITLAB)
     if block:
         return {
             "ok": False,
-            "detail": f"Target host is not allowed ({block})",
+            "detail": "GitLab connection test failed",
             "project_id_resolved": None,
         }
 
     try:
         resp = await _request("GET", url, headers=_headers(pat))
-    except Exception as exc:
+    except Exception:
         return {
             "ok": False,
-            "detail": f"Network error: {exc}",
+            "detail": "GitLab connection test failed",
             "project_id_resolved": None,
         }
 
@@ -443,7 +447,7 @@ async def test_connection(
         }
     return {
         "ok": False,
-        "detail": f"GitLab returned {resp.status_code}: {resp.text[:200]}",
+        "detail": "GitLab connection test failed",
         "project_id_resolved": None,
     }
 
@@ -738,7 +742,7 @@ async def post_mr_note_for_run(run_id: uuid.UUID) -> Optional[dict[str, Any]]:
             f"{ctx.api_root}/projects/{ctx.project_ref}"
             f"/merge_requests/{ctx.mr_iid}/notes"
         )
-        block = await _ssrf_block_reason(notes_url)
+        block = await _ssrf_block_reason(notes_url, scope=IntegrationScope.GITLAB)
         if block:
             await _record_outcome(
                 ctx.integration_id, error=f"blocked unsafe target: {block}",
@@ -860,7 +864,7 @@ async def repost_mr_note_for_run(
         ctx: Any = found  # a __slots__ class: its attributes are set dynamically
 
         notes_url = f"{ctx.api_root}/projects/{ctx.project_ref}/merge_requests/{ctx.mr_iid}/notes"
-        block = await _ssrf_block_reason(notes_url)
+        block = await _ssrf_block_reason(notes_url, scope=IntegrationScope.GITLAB)
         if block:
             await _record_outcome(ctx.integration_id, error=f"blocked unsafe target: {block}")
             logger.warning("mr_note_repost_blocked", run_id=str(run_id), reason=block)
@@ -1045,7 +1049,7 @@ async def post_commit_status_for_run(run_id: uuid.UUID) -> Optional[dict[str, An
             return gathered
         ctx = gathered
 
-        block = await _ssrf_block_reason(ctx.url)
+        block = await _ssrf_block_reason(ctx.url, scope=IntegrationScope.GITLAB)
         if block:
             await _record_outcome(
                 ctx.integration_id, error=f"blocked unsafe target: {block}",

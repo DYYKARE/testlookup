@@ -12,7 +12,7 @@ Delete the GitHub integration row for a project. The stored PAT
 secret is cleared from ``secret_service`` via the standard upsert
 path with an empty value.
 
-Source: [backend/app/routers/github_integration.py:111](../../../backend/app/routers/github_integration.py#L111).
+Source: [backend/app/routers/github_integration.py:126](../../../backend/app/routers/github_integration.py#L126).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -86,7 +86,7 @@ Get Github Integration
 
 
 
-Source: [backend/app/routers/github_integration.py:43](../../../backend/app/routers/github_integration.py#L43).
+Source: [backend/app/routers/github_integration.py:45](../../../backend/app/routers/github_integration.py#L45).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -173,7 +173,7 @@ Upsert Github Integration
 
 Create or replace the GitHub integration for a project. QA_LEAD+.
 
-Source: [backend/app/routers/github_integration.py:62](../../../backend/app/routers/github_integration.py#L62).
+Source: [backend/app/routers/github_integration.py:64](../../../backend/app/routers/github_integration.py#L64).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -181,6 +181,12 @@ Declared Python handler arguments (includes exact role/guard options):
 
 ```python
 project_id: uuid.UUID, payload: GitHubIntegrationWrite, db: AsyncSession=Depends(get_db), current_user: User=Depends(require_role(UserRole.QA_LEAD, allow_project_key=True)), _: User=Depends(require_project_access())
+```
+
+Direct handler error branches (dependency/service errors can add others):
+
+```python
+HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=TARGET_NOT_ALLOWED)
 ```
 
 ### Declared wire contract
@@ -265,7 +271,7 @@ Test Github Integration
 Probe the configured repo + PAT and report whether the
 integration can actually reach GitHub. QA_LEAD+.
 
-Source: [backend/app/routers/github_integration.py:89](../../../backend/app/routers/github_integration.py#L89).
+Source: [backend/app/routers/github_integration.py:104](../../../backend/app/routers/github_integration.py#L104).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 

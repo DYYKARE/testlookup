@@ -99,7 +99,7 @@ def _parse_expiry(value: Any) -> float:
 async def installation_token(api_base: str, installation_id: int, app: dict[str, Any]) -> str:
     """A cached or freshly minted installation token. Raises ``GitHubAppUnavailable``."""
     from app.core.http_client import create_integration_http_client
-    from app.services.url_safety import egress_block_reason
+    from app.services.url_safety import IntegrationScope, egress_block_reason
 
     base = api_base.rstrip("/")
     cache_key = (base, int(installation_id))
@@ -110,7 +110,7 @@ async def installation_token(api_base: str, installation_id: int, app: dict[str,
     if settings.AI_OFFLINE_MODE:
         raise GitHubAppUnavailable("AI_OFFLINE_MODE is enabled — outbound calls are disabled")
     url = f"{base}/app/installations/{int(installation_id)}/access_tokens"
-    block = await egress_block_reason(url)
+    block = await egress_block_reason(url, scope=IntegrationScope.GITHUB)
     if block:
         raise GitHubAppUnavailable(f"Target host is not allowed ({block})")
     headers = {
@@ -119,7 +119,9 @@ async def installation_token(api_base: str, installation_id: int, app: dict[str,
         "User-Agent": "TestLookup/1.0",
     }
     try:
-        async with create_integration_http_client(timeout=10.0) as client:
+        async with create_integration_http_client(
+            scope=IntegrationScope.GITHUB, timeout=10.0
+        ) as client:
             resp = await client.post(url, headers=headers)
     except Exception as exc:  # noqa: BLE001
         raise GitHubAppUnavailable(f"Network error minting an installation token: {type(exc).__name__}") from exc
@@ -155,7 +157,7 @@ async def verify_installation_repository(
     boundary.
     """
     from app.core.http_client import create_integration_http_client
-    from app.services.url_safety import egress_block_reason
+    from app.services.url_safety import IntegrationScope, egress_block_reason
 
     token = await installation_token(api_base, installation_id, app)
     base = api_base.rstrip("/")
@@ -168,11 +170,13 @@ async def verify_installation_repository(
     page = 1
     while page <= 1000:  # fail closed rather than loop forever on a malformed remote response
         url = f"{base}/installation/repositories?per_page=100&page={page}"
-        block = await egress_block_reason(url)
+        block = await egress_block_reason(url, scope=IntegrationScope.GITHUB)
         if block:
             raise GitHubAppUnavailable(f"Target host is not allowed ({block})")
         try:
-            async with create_integration_http_client(timeout=10.0) as client:
+            async with create_integration_http_client(
+                scope=IntegrationScope.GITHUB, timeout=10.0
+            ) as client:
                 response = await client.get(url, headers=headers)
         except Exception as exc:  # noqa: BLE001
             raise GitHubAppUnavailable(

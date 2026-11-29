@@ -46,7 +46,7 @@ async def world(monkeypatch):
             k["transport"] = transport
             super().__init__(*a, **k)
 
-    async def _no_block(url):
+    async def _no_block(url, **_kwargs):
         return None
 
     async def _open(db=None, *, project_id=None, **k):

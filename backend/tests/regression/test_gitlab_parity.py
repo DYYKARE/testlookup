@@ -35,7 +35,7 @@ def fake(monkeypatch):
 
     monkeypatch.setattr(httpx, "AsyncClient", Routed)
 
-    async def _no_block(url):
+    async def _no_block(url, **_kwargs):
         return None
 
     monkeypatch.setattr(ca, "_ssrf_block_reason", _no_block)
@@ -111,7 +111,7 @@ def test_the_gitlab_gate_decides_before_any_read(monkeypatch):
 def test_change_correlation_reads_gitlab_commits_in_the_window(fake, monkeypatch):
     from app.tools import fetch_build_changes as fbc
 
-    async def _no_block(url):
+    async def _no_block(url, **_kwargs):
         return None
 
     class _Client:
@@ -120,7 +120,7 @@ def test_change_correlation_reads_gitlab_commits_in_the_window(fake, monkeypatch
                 return await c.get(url, **kw)
 
     monkeypatch.setattr(fbc, "egress_block_reason", _no_block)
-    monkeypatch.setattr(fbc, "get_http_client", lambda: _Client())
+    monkeypatch.setattr(fbc, "get_http_client", lambda *_args: _Client())
     commits = asyncio.run(fbc._fetch_gitlab_commits(BASE, "group/api-gateway", "fake-gitlab-pat",
                                                     "2026-10-20T09:30:00Z", "2026-10-20T11:30:00Z"))
     assert [c["message"] for c in commits] == ["Tighten auth token parsing", "Retry upstream on 503"]

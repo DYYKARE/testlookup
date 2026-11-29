@@ -82,7 +82,7 @@ def test_the_fake_refuses_documents_and_messages_the_real_services_refuse():
 async def test_jira_probe_tells_healthy_from_bad_credentials_from_a_server_error(fake, monkeypatch):
     from app.services import integration_probe_service as probe
 
-    monkeypatch.setattr(probe, "get_integration_http_client", lambda: fake.client)
+    monkeypatch.setattr(probe, "get_integration_http_client", lambda *_args: fake.client)
     config = {"jira_enabled": True, "jira_domain": DOMAIN, "jira_email": fake.state.jira_email}
 
     healthy = await probe.probe_jira({**config, "jira_api_token": fake.state.jira_token})
@@ -109,7 +109,7 @@ async def test_defect_dialog_lists_jira_projects_and_issue_types(fake, monkeypat
     async def no_webhook(db, pid, user=None):
         return False
 
-    monkeypatch.setattr(svc, "get_integration_http_client", lambda: fake.client)
+    monkeypatch.setattr(svc, "get_integration_http_client", lambda *_args: fake.client)
     monkeypatch.setattr(svc, "resolve_jira_config", resolved)
     monkeypatch.setattr(svc, "_webhook_target_available", no_webhook)
     # A lead on a project without a Jira key sees every Jira project the account can.
@@ -135,7 +135,7 @@ async def test_defect_dialog_reports_rejected_credentials_instead_of_empty_picke
     async def no_webhook(db, pid, user=None):
         return False
 
-    monkeypatch.setattr(svc, "get_integration_http_client", lambda: fake.client)
+    monkeypatch.setattr(svc, "get_integration_http_client", lambda *_args: fake.client)
     monkeypatch.setattr(svc, "resolve_jira_config", resolved)
     monkeypatch.setattr(svc, "_webhook_target_available", no_webhook)
     patch_jira_key_scope(monkeypatch)
@@ -158,7 +158,7 @@ async def test_defect_jira_reads_and_writes_use_the_pinned_client(monkeypatch):
         "email": "bot@example.test",
         "api_token": "not-a-real-token",
     }
-    monkeypatch.setattr(svc, "get_integration_http_client", lambda: client)
+    monkeypatch.setattr(svc, "get_integration_http_client", lambda *_args: client)
 
     assert await svc._jira_get(cfg, "/rest/api/3/issue/QA-1", {"fields": "status"}) is get_result
     assert await svc._jira_post(cfg, "/rest/api/3/issue", {"fields": {"summary": "Failure"}}) is post_result
@@ -222,7 +222,7 @@ async def test_fix_version_sync_uses_the_deployments_tls_policy(fake, monkeypatc
     async def resolved(db):
         return _cfg(fake.state)
 
-    async def not_blocked(url):
+    async def not_blocked(url, **_kwargs):
         return None
 
     monkeypatch.setattr(settings, "HTTP_CA_BUNDLE", "/etc/testlookup-ca/bundle.pem")
@@ -248,7 +248,7 @@ async def test_fix_version_sync_names_a_rejected_credential(fake, monkeypatch):
     async def resolved(db):
         return _cfg(fake.state, api_token="revoked")
 
-    async def not_blocked(url):
+    async def not_blocked(url, **_kwargs):
         return None
 
     monkeypatch.setattr(sync, "resolve_jira_config", resolved)
@@ -299,7 +299,7 @@ async def test_a_knowledge_source_reads_the_jira_configured_in_settings(fake, mo
     monkeypatch.setattr(settings, "JIRA_EMAIL", "")
     monkeypatch.setattr(settings, "JIRA_API_TOKEN", "")
     monkeypatch.setattr(svc, "resolve_jira_config", resolved)
-    monkeypatch.setattr(jira_connector, "get_integration_http_client", lambda: fake.client)
+    monkeypatch.setattr(jira_connector, "get_integration_http_client", lambda *_args: fake.client)
     _epic(fake.state)
 
     connector = await registry.bind_to_deployment(registry.get_connector("jira_epic"), db=None)
@@ -339,7 +339,7 @@ async def test_confluence_testing_and_fetching_use_the_pinned_client(monkeypatch
     monkeypatch.setattr(settings, "CONFLUENCE_EMAIL", "bot@example.test")
     monkeypatch.setattr(settings, "CONFLUENCE_API_TOKEN", "not-a-real-token")
     monkeypatch.setattr(
-        confluence_connector, "get_integration_http_client", lambda: client,
+        confluence_connector, "get_integration_http_client", lambda *_args: client,
     )
 
     connector = confluence_connector.ConfluenceKnowledgeConnector()

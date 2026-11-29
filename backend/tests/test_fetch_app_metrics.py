@@ -48,7 +48,7 @@ def world(monkeypatch):
         return script["handler"](request)
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(ams, "get_http_client", lambda: client)
+    monkeypatch.setattr(ams, "get_http_client", lambda *_args: client)
 
     def getaddrinfo(host, *_a, **_k):
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")

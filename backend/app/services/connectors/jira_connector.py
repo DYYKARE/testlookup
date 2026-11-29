@@ -17,6 +17,7 @@ from app.services.connectors.base import (
     FetchedContent,
     KnowledgeConnectorBase,
 )
+from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger(__name__)
 
@@ -124,7 +125,7 @@ class JiraKnowledgeConnector(KnowledgeConnectorBase):
                     "detail": "Set the Jira domain, email and API token under Settings -> Integrations",
                 }
             url = f"{self._base_url()}/rest/api/3/myself"
-            client = get_integration_http_client()
+            client = get_integration_http_client(IntegrationScope.JIRA)
             resp = await client.get(url, headers=self._headers(), timeout=10.0)
             latency = int((time.monotonic() - t_start) * 1000)
             if resp.status_code == 200:
@@ -170,7 +171,7 @@ class JiraKnowledgeConnector(KnowledgeConnectorBase):
         params = {"fields": "summary,description,issuetype,status,priority,labels,subtasks,comment,project"}
 
         try:
-            client = get_integration_http_client()
+            client = get_integration_http_client(IntegrationScope.JIRA)
             resp = await client.get(
                 url, headers=self._headers(), params=params,
                 timeout=float(settings.KNOWLEDGE_SYNC_TIMEOUT_SECONDS),
@@ -354,7 +355,7 @@ class JiraKnowledgeConnector(KnowledgeConnectorBase):
                 "fields": "summary,description,issuetype,status,priority",
                 "maxResults": 50,
             }
-            client = get_integration_http_client()
+            client = get_integration_http_client(IntegrationScope.JIRA)
             resp = await client.get(
                 url, headers=self._headers(), params=params,
                 timeout=float(settings.KNOWLEDGE_SYNC_TIMEOUT_SECONDS),

@@ -92,7 +92,9 @@ async def world():
     transport = httpx.ASGITransport(app=create_app(fake))
     gate = {"open": True}
 
-    def fake_integration_client(*, timeout: httpx.Timeout | float) -> httpx.AsyncClient:
+    def fake_integration_client(
+        *, scope, timeout: httpx.Timeout | float
+    ) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=transport, timeout=timeout)
 
     async def read_secret(_db, scope, key):

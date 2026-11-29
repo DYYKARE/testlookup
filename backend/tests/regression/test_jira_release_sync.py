@@ -138,7 +138,8 @@ class TestTheGatesCannotBeBypassed:
         # first, so nothing exercised the SSRF check and removing it survived
         # the whole suite. It is the guard that matters most here — the Jira
         # domain is operator-configurable, so it is an SSRF sink by design.
-        async def _blocked(url):
+        async def _blocked(url, *, scope):
+            assert scope is jira.IntegrationScope.JIRA
             return "resolves to a private address"
 
         monkeypatch.setattr(jira, "_ssrf_block_reason", _blocked)
@@ -148,7 +149,7 @@ class TestTheGatesCannotBeBypassed:
 
     def test_a_permitted_host_passes_the_egress_check(self, monkeypatch):
         # The mirror, so the guard cannot be satisfied by blocking everything.
-        async def _allowed(url):
+        async def _allowed(url, **_kwargs):
             return None
 
         seen = {}

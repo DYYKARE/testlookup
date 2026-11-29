@@ -289,7 +289,7 @@ def _run_dispatch(monkeypatch, runs_payload):
 
     from app.services import github_checks_service
 
-    async def _no_block(_url):
+    async def _no_block(_url, **_kwargs):
         return None
 
     async def _no_sleep(_s):
@@ -505,7 +505,7 @@ async def test_sweep_keeps_pr_open_when_outcome_record_fails(monkeypatch):
     async def _secret(_db, _scope, _key):
         return TOKEN
 
-    async def _no_block(_url):
+    async def _no_block(_url, **_kwargs):
         return None
 
     monkeypatch.setattr(github_checks_service, "get_integration", _integration)

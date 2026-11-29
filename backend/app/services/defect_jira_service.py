@@ -78,6 +78,7 @@ from app.services.defect_status import ACTIVE_STATUSES, parse_jira_key
 # W10 INT-01: the ONE precedence rule (a saved None / "" hands a key back to
 # the environment; a saved boolean is a value).
 from app.services.integration_config_service import effective_value
+from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger("services.defect_jira")
 
@@ -366,14 +367,14 @@ def _base_url(cfg: dict[str, Any]) -> str:
 
 
 async def _jira_get(cfg: dict[str, Any], path: str, params: Optional[dict] = None):
-    client = get_integration_http_client()
+    client = get_integration_http_client(IntegrationScope.JIRA)
     return await client.get(
         f"{_base_url(cfg)}{path}", headers=_headers(cfg), params=params, timeout=15.0,
     )
 
 
 async def _jira_post(cfg: dict[str, Any], path: str, json: dict):
-    client = get_integration_http_client()
+    client = get_integration_http_client(IntegrationScope.JIRA)
     return await client.post(
         f"{_base_url(cfg)}{path}", headers=_headers(cfg), json=json, timeout=15.0,
     )

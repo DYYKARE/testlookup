@@ -73,8 +73,8 @@ def recorder(monkeypatch):
     monkeypatch.setattr(settings, "OCP_ENABLED", True)
     monkeypatch.setattr(settings, "OCP_API_URL", "https://api.ocp.example.com:6443")
     monkeypatch.setattr(settings, "OCP_SA_TOKEN", "sa-token")
-    monkeypatch.setattr(query_splunk, "get_http_client", lambda: rec)
-    monkeypatch.setattr(ocp_client, "get_http_client", lambda: rec)
+    monkeypatch.setattr(query_splunk, "get_http_client", lambda *_args: rec)
+    monkeypatch.setattr(ocp_client, "get_http_client", lambda *_args: rec)
     return rec
 
 

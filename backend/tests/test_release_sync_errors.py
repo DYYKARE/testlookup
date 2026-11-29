@@ -85,7 +85,7 @@ def online(monkeypatch):
     async def _secret(_db, _scope, _key):
         return "ghp_test_token"
 
-    async def _no_block(_url):
+    async def _no_block(_url, **_kwargs):
         return None
 
     async def _jira_cfg(_db):
