@@ -4,7 +4,8 @@ as every role, not as admin.
 1. ``POST /api/v1/projects/{id}/default-qa-lead/reset-password`` had only
    ``require_project_access()``. A VIEWER member got ``200`` and the plaintext
    password of the project's synthetic QA_LEAD account, i.e. a QA lead login.
-   It now needs QA_LEAD, like the Projects -> Members page that offers it.
+   It then needed QA_LEAD; since D-82 (2026-11-28) it needs ADMIN, like the
+   Projects -> Members card that offers it.
 
 2. ``/api/v1/stream/sessions`` (POST, GET, DELETE) checked a project-bound
    API key's binding and nothing else. A JWT or a user-scoped key carries no
@@ -64,8 +65,10 @@ def reset_client():
         yield TestClient(app, raise_server_exceptions=False), state, fake
 
 
-@pytest.mark.parametrize("role", ["VIEWER", "TESTER", "QA_ENGINEER"])
-def test_a_member_below_qa_lead_cannot_get_the_qa_lead_password(reset_client, role):
+@pytest.mark.parametrize("role", ["VIEWER", "TESTER", "QA_ENGINEER", "QA_LEAD"])
+def test_a_member_below_admin_cannot_get_the_qa_lead_password(reset_client, role):
+    # D-82 (owner decision 2026-11-28): the shared QA-lead login is handed out
+    # by an administrator only; a QA lead member is refused too.
     http, state, fake = reset_client
     state["user"] = _user(role)
     resp = http.post(f"/api/v1/projects/{PROJECT}/default-qa-lead/reset-password")
@@ -74,10 +77,9 @@ def test_a_member_below_qa_lead_cannot_get_the_qa_lead_password(reset_client, ro
     fake.assert_not_awaited()
 
 
-@pytest.mark.parametrize("role", ["QA_LEAD", "ADMIN"])
-def test_a_qa_lead_member_still_rotates_it(reset_client, role):
+def test_an_admin_still_rotates_it(reset_client):
     http, state, fake = reset_client
-    state["user"] = _user(role)
+    state["user"] = _user("ADMIN")
     resp = http.post(f"/api/v1/projects/{PROJECT}/default-qa-lead/reset-password")
     assert resp.status_code == 200, resp.text
     assert resp.json()["password"] == "pw"

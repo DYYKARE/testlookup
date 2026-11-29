@@ -110,7 +110,7 @@ def client():
     app = FastAPI()
     app.include_router(projects.router)
     caller = SimpleNamespace(
-        id=uuid.uuid4(), role="QA_LEAD", username="lead", is_active=True, api_key_project_id=None,
+        id=uuid.uuid4(), role="ADMIN", username="admin", is_active=True, api_key_project_id=None,
     )
     session = AsyncMock()
     session.add = MagicMock()

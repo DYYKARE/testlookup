@@ -207,7 +207,7 @@
  "POST /api/v1/projects/import": {"role": "ADMIN"},
  "POST /api/v1/projects/{project_id}/attribution-rules": {"role": "QA_LEAD"},
  "POST /api/v1/projects/{project_id}/classification-hints": {"role": "QA_LEAD"},
- "POST /api/v1/projects/{project_id}/default-qa-lead/reset-password": {"role": "QA_LEAD"},
+ "POST /api/v1/projects/{project_id}/default-qa-lead/reset-password": {"role": "ADMIN"},
  "POST /api/v1/projects/{project_id}/defects/jira": {"role": "QA_ENGINEER"},
  "POST /api/v1/projects/{project_id}/deletion/execute": {"role": "ADMIN"},
  "POST /api/v1/projects/{project_id}/deletion/jobs/{job_id}/acknowledge": {"role": "ADMIN"},

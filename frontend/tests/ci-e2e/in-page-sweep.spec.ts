@@ -469,7 +469,8 @@ const ROUTES: SweepRoute[] = [
     actions: [
       only(ADMIN_ONLY, form('Add Member', (p) => p.getByRole('button', { name: 'Add Member' }), 'Add Member to Checkout')),
       only(ADMIN_ONLY, ask('Remove from project', (p) => p.getByRole('button', { name: 'Remove from project' }).first())),
-      ask('Reset QA Lead password', (p) => p.getByRole('button', { name: 'Reset QA Lead password' })),
+      // D-82 (owner decision 2026-11-28): the shared QA-lead login is reset by an admin only.
+      only(ADMIN_ONLY, ask('Reset QA Lead password', (p) => p.getByRole('button', { name: 'Reset QA Lead password' }))),
     ],
   },
   {
