@@ -522,17 +522,88 @@ async def test_test_connection_refuses_blocked_target_without_calling_httpx():
     row = SimpleNamespace(
         api_base_url="http://169.254.169.254", repo_owner="o", repo_name="n",
     )
-    httpx_client = patch.object(svc.httpx, "AsyncClient")
+    client_factory = patch.object(svc, "create_integration_http_client")
     with patch.object(settings, "AI_OFFLINE_MODE", False), \
          patch.object(svc, "get_integration", AsyncMock(return_value=row)), \
          patch("app.services.secret_service.read_secret", AsyncMock(return_value="ghp_x")), \
          patch.object(svc, "_ssrf_block_reason", AsyncMock(return_value="blocked_target:169.254.169.254")), \
-         httpx_client as mock_client:
+         client_factory as mock_client:
         result = await svc.test_connection(db, uuid.uuid4())
 
     assert result["success"] is False
-    assert "not allowed" in result["message"]
+    assert result["message"] == "GitHub connection test failed"
+    assert "169.254.169.254" not in str(result)
     mock_client.assert_not_called()  # the PAT was never sent anywhere
+
+
+@pytest.mark.asyncio
+async def test_test_connection_hides_upstream_failure_details():
+    from app.core.config import settings
+    from app.services import github_auth
+    from app.services.url_safety import IntegrationScope
+
+    row = SimpleNamespace(
+        api_base_url="https://api.github.com", repo_owner="o", repo_name="n",
+    )
+    response = SimpleNamespace(
+        status_code=401,
+        text="internal service banner",
+        content=b"internal service banner",
+    )
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.get.return_value = response
+    with patch.object(settings, "AI_OFFLINE_MODE", False), \
+         patch.object(svc, "get_integration", AsyncMock(return_value=row)), \
+         patch.object(
+             github_auth,
+             "get_github_token",
+             AsyncMock(return_value=SimpleNamespace(token="ghp_x", kind="pat")),
+         ), \
+         patch.object(svc, "_ssrf_block_reason", AsyncMock(return_value=None)), \
+         patch.object(
+             svc, "create_integration_http_client", return_value=client
+         ) as client_factory:
+        result = await svc.test_connection(AsyncMock(), uuid.uuid4())
+
+    assert result == {
+        "success": False,
+        "status_code": None,
+        "message": "GitHub connection test failed",
+        "repo_html_url": None,
+    }
+    assert "401" not in str(result)
+    assert "internal service banner" not in str(result)
+    client_factory.assert_called_once_with(
+        scope=IntegrationScope.GITHUB, timeout=10.0
+    )
+
+
+@pytest.mark.asyncio
+async def test_test_connection_hides_network_exception_details():
+    from app.core.config import settings
+    from app.services import github_auth
+
+    row = SimpleNamespace(
+        api_base_url="https://api.github.com", repo_owner="o", repo_name="n",
+    )
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.get.side_effect = OSError("private peer refused connection")
+    with patch.object(settings, "AI_OFFLINE_MODE", False), \
+         patch.object(svc, "get_integration", AsyncMock(return_value=row)), \
+         patch.object(
+             github_auth,
+             "get_github_token",
+             AsyncMock(return_value=SimpleNamespace(token="ghp_x", kind="pat")),
+         ), \
+         patch.object(svc, "_ssrf_block_reason", AsyncMock(return_value=None)), \
+         patch.object(svc, "create_integration_http_client", return_value=client):
+        result = await svc.test_connection(AsyncMock(), uuid.uuid4())
+
+    assert result["message"] == "GitHub connection test failed"
+    assert result["status_code"] is None
+    assert "private peer" not in str(result)
 
 
 # ── AI-4: kind label on annotations (display-floor gated) ────────────────────

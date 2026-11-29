@@ -17,6 +17,7 @@ from app.services.connectors.base import (
     FetchedContent,
     KnowledgeConnectorBase,
 )
+from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger(__name__)
 
@@ -115,7 +116,7 @@ class ConfluenceKnowledgeConnector(KnowledgeConnectorBase):
 
             # Use v2 API to check connectivity
             url = f"{self._base_url()}/wiki/api/v2/spaces?limit=1"
-            client = get_integration_http_client()
+            client = get_integration_http_client(IntegrationScope.CONFLUENCE)
             resp = await client.get(url, headers=self._headers(), timeout=10.0)
             latency = int((time.monotonic() - t_start) * 1000)
             if resp.status_code == 200:
@@ -167,7 +168,7 @@ class ConfluenceKnowledgeConnector(KnowledgeConnectorBase):
         params = {"expand": "body.storage,version,space,ancestors"}
 
         try:
-            client = get_integration_http_client()
+            client = get_integration_http_client(IntegrationScope.CONFLUENCE)
             resp = await client.get(
                 url, headers=self._headers(), params=params,
                 timeout=float(settings.KNOWLEDGE_SYNC_TIMEOUT_SECONDS),

@@ -54,6 +54,7 @@ from app.agents.fixer.state import (
     ValidationSpec,
     is_valid_runner_image,
 )
+from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger("agents.fixer.runners")
 
@@ -449,7 +450,9 @@ class WorkflowDispatchRunner(ValidationRunner):
             f"{self._api_base_url}/repos/{self._repo_owner}/{self._repo_name}"
             f"/actions/workflows/{spec.workflow_ref}/dispatches"
         )
-        block = await _ssrf_block_reason(dispatch_url)
+        block = await _ssrf_block_reason(
+            dispatch_url, scope=IntegrationScope.GITHUB
+        )
         if block:
             return ValidationResult(status=RESULT_ERROR, runs=[], error=f"blocked target: {block}")
         headers = {
@@ -472,7 +475,9 @@ class WorkflowDispatchRunner(ValidationRunner):
         # see runs older than our dispatch.
         dispatched_at = datetime.now(timezone.utc)
         try:
-            async with create_integration_http_client(timeout=20.0) as client:
+            async with create_integration_http_client(
+                scope=IntegrationScope.GITHUB, timeout=20.0
+            ) as client:
                 resp = await client.post(
                     dispatch_url, headers=headers,
                     json={"ref": spec.ref, "inputs": inputs},
@@ -554,7 +559,9 @@ class WorkflowDispatchRunner(ValidationRunner):
         while time.monotonic() < deadline:
             await asyncio.sleep(10)
             try:
-                async with create_integration_http_client(timeout=20.0) as client:
+                async with create_integration_http_client(
+                    scope=IntegrationScope.GITHUB, timeout=20.0
+                ) as client:
                     resp = await client.get(runs_url, headers=headers, params=params)
                 if resp.status_code != 200:
                     last_note = f"poll HTTP {resp.status_code}"

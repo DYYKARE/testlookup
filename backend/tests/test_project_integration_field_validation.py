@@ -13,10 +13,13 @@ a ``ValueError`` would have prefixed it with "Value error, ".
 """
 from __future__ import annotations
 
+import uuid
+from types import SimpleNamespace
 from typing import Optional
+from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -228,6 +231,9 @@ def test_valid_pod_name(value, ok):
     ("http://10.0.0.5", None),
     ("splunk.corp", INTEGRATION_URL_SENTENCE),
     ("https://u@splunk.corp", INTEGRATION_URL_SENTENCE),
+    ("https://splunk.corp/api?probe=internal", INTEGRATION_URL_SENTENCE),
+    ("https://splunk.corp/api?", INTEGRATION_URL_SENTENCE),
+    ("https://splunk.corp/api#", INTEGRATION_URL_SENTENCE),
     ("https://splunk.corp/api#@127.0.0.1", INTEGRATION_URL_SENTENCE),
     ("https://[::1", INTEGRATION_URL_SENTENCE),
     ("javascript:alert(1)", INTEGRATION_URL_SENTENCE),
@@ -247,6 +253,9 @@ def test_integration_url_problem(url: str, problem: Optional[str]):
     "url",
     [
         "https://user:pass@integration.example/api",
+        "https://integration.example/api?probe=internal",
+        "https://integration.example/api?",
+        "https://integration.example/api#",
         "https://integration.example/api#@127.0.0.1",
     ],
 )
@@ -273,3 +282,97 @@ def test_credentialed_integration_bases_keep_normal_self_hosted_urls(
     if model is GitHubIntegrationWrite:
         values.update(repo_owner="owner", repo_name="repo")
     assert getattr(model(**values), field) == url
+
+
+@pytest.mark.asyncio
+async def test_github_route_refuses_blocked_origin_before_save():
+    from app.routers import github_integration as router
+    from app.services.url_safety import IntegrationScope
+
+    save = AsyncMock()
+    guard = AsyncMock(return_value="blocked_target:10.0.0.5")
+    with patch.object(
+        router.svc,
+        "_ssrf_block_reason",
+        guard,
+    ), patch.object(router.svc, "upsert_integration", save):
+        with pytest.raises(HTTPException) as caught:
+            await router.upsert_github_integration(
+                uuid.uuid4(),
+                GitHubIntegrationWrite(
+                    repo_owner="owner",
+                    repo_name="repo",
+                    api_base_url="http://10.0.0.5",
+                ),
+                db=AsyncMock(),
+                current_user=SimpleNamespace(id=uuid.uuid4()),
+                _=SimpleNamespace(),
+            )
+    assert caught.value.status_code == 422
+    assert caught.value.detail == "Target host is not allowed"
+    save.assert_not_awaited()
+    guard.assert_awaited_once_with(
+        "http://10.0.0.5", scope=IntegrationScope.GITHUB
+    )
+
+
+@pytest.mark.asyncio
+async def test_gitlab_route_refuses_blocked_origin_before_save():
+    from app.routers import gitlab_integration as router
+    from app.services.url_safety import IntegrationScope
+
+    save = AsyncMock()
+    guard = AsyncMock(return_value="blocked_target:fd00::5")
+    with patch.object(
+        router.svc,
+        "_ssrf_block_reason",
+        guard,
+    ), patch.object(router.svc, "upsert_integration", save):
+        with pytest.raises(HTTPException) as caught:
+            await router.upsert_gitlab_integration(
+                uuid.uuid4(),
+                GitLabConfigWrite(base_url="http://[fd00::5]"),
+                db=AsyncMock(),
+                current_user=SimpleNamespace(id=uuid.uuid4()),
+                _=SimpleNamespace(),
+            )
+    assert caught.value.status_code == 422
+    assert caught.value.detail == "Target host is not allowed"
+    save.assert_not_awaited()
+    guard.assert_awaited_once_with(
+        "http://[fd00::5]", scope=IntegrationScope.GITLAB
+    )
+
+
+@pytest.mark.asyncio
+async def test_github_route_keeps_approved_private_enterprise_origin():
+    from app.core.config import settings
+    from app.routers import github_integration as router
+    from app.services import url_safety
+
+    saved = SimpleNamespace(id=uuid.uuid4())
+    save = AsyncMock(return_value=saved)
+    payload = GitHubIntegrationWrite(
+        repo_owner="owner",
+        repo_name="repo",
+        api_base_url="https://ghe.corp.example/api/v3",
+    )
+    with patch.object(
+        settings,
+        "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB",
+        "https://ghe.corp.example",
+    ), patch.object(
+        url_safety.socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [(2, 1, 6, "", ("10.0.0.5", 443))],
+    ), patch.object(router.svc, "upsert_integration", save):
+        result = await router.upsert_github_integration(
+            uuid.uuid4(),
+            payload,
+            db=AsyncMock(),
+            current_user=SimpleNamespace(id=uuid.uuid4()),
+            _=SimpleNamespace(),
+        )
+
+    assert result is saved
+    save.assert_awaited_once()

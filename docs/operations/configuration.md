@@ -79,6 +79,13 @@ Two more production-only behaviours:
 | `API_DOCS_ENABLED` | bool | `true` | `false` turns off `/api-docs`, `/api-docs/redoc` and `/api-docs/openapi.json` (404). |
 | `HTTP_VERIFY_TLS` | bool | `true` | Certificate verification for outbound HTTPS from the shared HTTP client (Jira, Slack, Teams, GitHub, GitLab, webhooks, hosted LLM endpoints, knowledge connectors). `false` disables verification and logs a warning; only for isolated labs. Prefer `HTTP_CA_BUNDLE`. |
 | `HTTP_CA_BUNDLE` | str (optional) | unset | Path to a PEM bundle of extra trusted roots (corporate CA, TLS-intercepting proxy). Verification stays strict. Takes precedence over `HTTP_VERIFY_TLS`. See [Corporate CA and TLS interception](integrations.md#corporate-ca-and-tls-interception). |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB` | str | empty | Comma-separated exact origins (`scheme://host[:port]`) that GitHub clients may reach when DNS returns a private or otherwise non-global address. Only an instance operator can set it; project settings cannot widen it. Paths, queries, fragments, user information and wildcards are invalid. Loopback, link-local, multicast and unspecified addresses remain blocked. |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITLAB` | str | empty | The corresponding exact-origin approvals for GitLab. A GitHub approval never authorizes GitLab, or vice versa. |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_JIRA` | str | empty | The corresponding exact-origin approvals for Jira clients. |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_CONFLUENCE` | str | empty | The corresponding exact-origin approvals for Confluence knowledge connectors. |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_SPLUNK` | str | empty | The corresponding exact-origin approvals for Splunk tools and health probes. |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_OPENSHIFT` | str | empty | The corresponding exact-origin approvals for OpenShift/Kubernetes clients. |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_PROMETHEUS` | str | empty | The corresponding exact-origin approvals for the saved Prometheus integration. |
 | `WEBHOOK_SECRET` | str | `change-me-webhook-secret` | Shared secret for `POST /webhooks/minio` (`Authorization: Bearer <secret>` or `X-Webhook-Secret`) and, while `LIVE_EVENTS_REQUIRE_PROJECT_KEY=false`, for `POST /ws/events/{run_id}`. Generate with `openssl rand -hex 32`. **Secret. Production check.** |
 | `LIVE_EVENTS_REQUIRE_PROJECT_KEY` | bool | `true` | When true, `POST /ws/events/{run_id}` accepts only a project-scoped API key and refuses the shared `WEBHOOK_SECRET` (which names no project). Leave true unless an old direct integration still sends the shared secret. |
 
@@ -405,7 +412,7 @@ Setup steps for each integration are in [Integrations](integrations.md). Values 
 | `JIRA_DEFAULT_PROJECT_KEY` | str | `QA` | Jira project that issues are filed into when the request names none. |
 | `JIRA_WEBHOOK_SECRET` | str (optional) | unset | Secret configured on the Jira resolution webhook; Jira signs each delivery with it (`X-Hub-Signature: sha256=<hex>`). While unset or a placeholder, `POST /api/v1/feedback/jira-webhook` answers 403 to every delivery. Environment only. **Secret.** Production warning when Jira is on and this is unset. |
 | `SPLUNK_ENABLED` | bool | `false` | Enables the Splunk log-correlation tools and look-ups of the AI analysis. A saved Enabled switch at `/settings/integrations` wins. |
-| `SPLUNK_BASE_URL` | str (optional) | unset | Splunk management URL, for example `https://splunk.example.com:8089`. A saved Base URL wins. A loopback, link-local or unspecified host is refused at use (and at save in the UI). |
+| `SPLUNK_BASE_URL` | str (optional) | unset | Splunk management URL, for example `https://splunk.example.com:8089`. A saved Base URL wins. A non-global host requires its exact origin in `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_SPLUNK`; loopback, link-local and unspecified hosts remain refused at use and at save in the UI. |
 | `SPLUNK_API_TOKEN` | str (optional) | unset | Splunk token. A saved token wins. **Secret.** |
 | `SPLUNK_INDEX` | str | `main` | Index searched when the project has no Splunk Index of its own (Edit Project). Checked at use: letters, digits, `_` and `-`, 1-80 characters; another value refuses the search. |
 | `OCP_ENABLED` | bool | `false` | Enables OpenShift/Kubernetes event correlation (pod events around a failure). A saved Enabled switch wins. |

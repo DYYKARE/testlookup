@@ -17,7 +17,7 @@ from app.core.http_client import get_integration_http_client as get_http_client
 from app.core.integration_values import TARGET_NOT_ALLOWED, valid_namespace, valid_pod_name
 from app.services.integration_config_service import IntegrationRuntimeConfig
 from app.services.resilience import async_retry
-from app.services.url_safety import egress_block_reason
+from app.services.url_safety import IntegrationScope, egress_block_reason
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,9 @@ async def get_pod_metadata(
         if refusals is not None:
             refusals.append(OCP_OTHER_NAMESPACE_TEXT)
         return None
-    block = await egress_block_reason(cfg.ocp_api_url)
+    block = await egress_block_reason(
+        cfg.ocp_api_url, scope=IntegrationScope.OPENSHIFT
+    )
     if block is not None:
         logger.info("OCP pod lookup refused before sending the token: %s", block)
         if refusals is not None:
@@ -80,7 +82,7 @@ async def get_pod_metadata(
     base = cfg.ocp_api_url.rstrip("/")
 
     async def _do_fetch() -> dict:
-        client = get_http_client()
+        client = get_http_client(IntegrationScope.OPENSHIFT)
         # Fetch pod details
         pod_url = f"{base}/api/v1/namespaces/{namespace}/pods/{pod_name}"
         pod_resp = await client.get(pod_url, headers=headers, timeout=10.0)

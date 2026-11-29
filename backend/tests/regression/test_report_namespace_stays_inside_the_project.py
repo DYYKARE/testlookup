@@ -364,7 +364,7 @@ def test_the_client_refuses_another_namespace_before_any_request(monkeypatch):
 
     monkeypatch.setattr(ocp_client.settings, "AI_OFFLINE_MODE", False)
 
-    async def _must_not_run(_url):
+    async def _must_not_run(_url, **_kwargs):
         raise AssertionError("the egress check ran: the lookup was not refused first")
 
     monkeypatch.setattr(ocp_client, "egress_block_reason", _must_not_run)
@@ -385,7 +385,7 @@ def test_the_client_still_looks_up_the_projects_own_or_an_unlimited_namespace(mo
     monkeypatch.setattr(ocp_client.settings, "AI_OFFLINE_MODE", False)
     reached: list[str] = []
 
-    async def _egress(url):
+    async def _egress(url, **_kwargs):
         reached.append(url)
         return "stopped here by the test"
 

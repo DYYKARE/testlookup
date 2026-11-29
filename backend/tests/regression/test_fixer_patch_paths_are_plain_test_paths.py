@@ -147,7 +147,7 @@ async def _open(monkeypatch, patch: str, **over):
 
     from app.services import github_checks_service
 
-    async def _no_block(_url):
+    async def _no_block(_url, **_kwargs):
         return None
 
     monkeypatch.setattr(github_checks_service, "_ssrf_block_reason", _no_block)

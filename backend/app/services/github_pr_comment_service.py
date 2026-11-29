@@ -81,6 +81,7 @@ from app.services.github_checks_service import (
     _ssrf_block_reason,
     get_integration,
 )
+from app.services.url_safety import IntegrationScope
 from app.services.run_compare_service import (
     _classify,
     _load_test_rows,
@@ -124,7 +125,9 @@ async def _request(
     json_body: Optional[dict[str, Any]] = None,
     params: Optional[dict[str, Any]] = None,
 ) -> httpx.Response:
-    async with create_integration_http_client(timeout=_HTTP_TIMEOUT) as client:
+    async with create_integration_http_client(
+        scope=IntegrationScope.GITHUB, timeout=_HTTP_TIMEOUT
+    ) as client:
         return await client.request(
             method, url, headers=headers, json=json_body, params=params,
         )
@@ -727,7 +730,9 @@ async def post_pr_summary_for_run(run_id: uuid.UUID) -> Optional[dict[str, Any]]
             return None
 
         comments_url = f"{ctx.api_base}/repos/{ctx.repo}/issues/{ctx.pr_number}/comments"
-        block = await _ssrf_block_reason(comments_url)
+        block = await _ssrf_block_reason(
+            comments_url, scope=IntegrationScope.GITHUB
+        )
         if block:
             await _record_outcome(
                 ctx.integration_id, error=f"blocked unsafe target: {block}",
@@ -884,7 +889,9 @@ async def repost_pr_summary_for_run(
             return _repost_outcome("skipped", reason or "no_integration")
 
         comments_url = f"{ctx.api_base}/repos/{ctx.repo}/issues/{ctx.pr_number}/comments"
-        block = await _ssrf_block_reason(comments_url)
+        block = await _ssrf_block_reason(
+            comments_url, scope=IntegrationScope.GITHUB
+        )
         if block:
             await _record_outcome(ctx.integration_id, error=f"blocked unsafe target: {block}")
             logger.warning("pr_comment_repost_blocked", run_id=str(run_id), reason=block)

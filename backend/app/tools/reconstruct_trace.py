@@ -18,7 +18,7 @@ from app.core.http_client import get_integration_http_client as get_http_client
 from app.core.integration_values import TARGET_NOT_ALLOWED, valid_splunk_index
 from app.services.input_sanitizer import sanitize_query_param, sanitize_service_name
 from app.services.integration_config_service import IntegrationRuntimeConfig
-from app.services.url_safety import egress_block_reason
+from app.services.url_safety import IntegrationScope, egress_block_reason
 from app.tools.investigation_context import runtime_integrations
 
 logger = logging.getLogger("tools.reconstruct_trace")
@@ -41,10 +41,12 @@ async def _query_splunk(
         cfg = IntegrationRuntimeConfig.from_settings(settings)
     if settings.AI_OFFLINE_MODE or not cfg.splunk_enabled or not cfg.splunk_base_url:
         return []
-    if not gated and await egress_block_reason(cfg.splunk_base_url) is not None:
+    if not gated and await egress_block_reason(
+        cfg.splunk_base_url, scope=IntegrationScope.SPLUNK
+    ) is not None:
         return []
     try:
-        client = get_http_client()
+        client = get_http_client(IntegrationScope.SPLUNK)
         search_url = f"{cfg.splunk_base_url.rstrip('/')}/services/search/jobs/export"
         headers = {"Authorization": f"Bearer {cfg.splunk_api_token}"} if cfg.splunk_api_token else {}
         resp = await client.post(
@@ -115,7 +117,9 @@ async def reconstruct_distributed_trace(params_json: str) -> str:
     if not valid_splunk_index(cfg.splunk_index):
         return json.dumps({"trace_steps": [], "causal_summary": INVALID_INDEX_SUMMARY, "services_queried": []})
     if cfg.splunk_base_url:
-        block = await egress_block_reason(cfg.splunk_base_url)
+        block = await egress_block_reason(
+            cfg.splunk_base_url, scope=IntegrationScope.SPLUNK
+        )
         if block is not None:
             logger.info("Splunk trace lookup refused before sending the token: %s", block)
             return json.dumps({"trace_steps": [], "causal_summary": NOT_ALLOWED_SUMMARY, "services_queried": []})

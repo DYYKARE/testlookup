@@ -53,7 +53,7 @@ def world(monkeypatch):
     state = FakeState()
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(state)))
     for module in (detect_log_anomaly, reconstruct_trace):
-        monkeypatch.setattr(module, "get_http_client", lambda: client)
+        monkeypatch.setattr(module, "get_http_client", lambda *_args: client)
 
     def getaddrinfo(host, *_a, **_k):
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")

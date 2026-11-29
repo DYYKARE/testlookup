@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from app.core.http_client import get_http_client, get_integration_http_client
 from app.services.prometheus_policy import prometheus_offline_reason
-from app.services.url_safety import egress_block_reason
+from app.services.url_safety import IntegrationScope, egress_block_reason
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -216,7 +216,7 @@ async def probe_jira(config: dict | None = None) -> ProbeResult:
     start = time.monotonic()
     try:
         url = f"https://{domain}/rest/api/3/serverInfo"
-        client = get_integration_http_client()
+        client = get_integration_http_client(IntegrationScope.JIRA)
         resp = await client.get(
             url,
             auth=(email or "", token or ""),
@@ -249,7 +249,7 @@ async def probe_splunk(config: dict | None = None) -> ProbeResult:
         return refused
     # W10 (D-5): the operator-configured base is checked before the token is
     # sent: a loopback / link-local / unspecified host is refused, no request.
-    block = await egress_block_reason(base_url)
+    block = await egress_block_reason(base_url, scope=IntegrationScope.SPLUNK)
     if block:
         return ProbeResult("splunk", "down", 0, f"Target host is not allowed ({block})")
 
@@ -259,7 +259,7 @@ async def probe_splunk(config: dict | None = None) -> ProbeResult:
     try:
         url = f"{base_url}/services/server/info"
         headers = {"Authorization": f"Bearer {token or ''}"}
-        client = get_integration_http_client()
+        client = get_integration_http_client(IntegrationScope.SPLUNK)
         resp = await client.get(url, headers=headers, timeout=10.0)
         ms = int((time.monotonic() - start) * 1000)
         if resp.status_code == 200:
@@ -294,7 +294,7 @@ async def probe_github(config: dict | None = None) -> ProbeResult:
     start = time.monotonic()
     try:
         headers = {"Authorization": f"token {token}", "Accept": "application/vnd.github.v3+json"}
-        client = get_integration_http_client()
+        client = get_integration_http_client(IntegrationScope.GITHUB)
         resp = await client.get("https://api.github.com/rate_limit", headers=headers, timeout=10.0)
         ms = int((time.monotonic() - start) * 1000)
         if resp.status_code == 200:
@@ -324,14 +324,14 @@ async def probe_ocp(config: dict | None = None) -> ProbeResult:
     refused = _offline_hard_gate("ocp")
     if refused:
         return refused
-    block = await egress_block_reason(api_url)
+    block = await egress_block_reason(api_url, scope=IntegrationScope.OPENSHIFT)
     if block:
         return ProbeResult("ocp", "down", 0, f"Target host is not allowed ({block})")
 
     start = time.monotonic()
     try:
         headers = {"Authorization": f"Bearer {token or ''}"}
-        client = get_integration_http_client()
+        client = get_integration_http_client(IntegrationScope.OPENSHIFT)
         resp = await client.get(
             f"{api_url}/api/v1/namespaces/{namespace}",
             headers=headers,
@@ -509,7 +509,9 @@ async def probe_prometheus(config: dict | None = None) -> ProbeResult:
     token = config.get("prometheus_bearer_token")
     if config.get("prometheus_enabled") is not True or not base_url:
         return ProbeResult("prometheus", "skipped", message=PROBE_SENTENCES["skipped_off"])
-    block = await egress_block_reason(base_url)
+    block = await egress_block_reason(
+        base_url, scope=IntegrationScope.PROMETHEUS
+    )
     if block:
         return ProbeResult("prometheus", "down", 0, f"Target host is not allowed ({block})")
 
@@ -518,7 +520,7 @@ async def probe_prometheus(config: dict | None = None) -> ProbeResult:
     start = time.monotonic()
     try:
         headers = {"Authorization": f"Bearer {token}"} if token else {}
-        client = get_integration_http_client()
+        client = get_integration_http_client(IntegrationScope.PROMETHEUS)
         resp = await client.get(f"{base_url}/api/v1/status/buildinfo", headers=headers, timeout=_PROBE_TIMEOUT)
         ms = int((time.monotonic() - start) * 1000)
         if resp.status_code == 200:
@@ -682,9 +684,11 @@ async def _read_project_targets(
     return targets
 
 
-async def _timed_get(url: str, headers: dict[str, str]) -> tuple[Any, int]:
+async def _timed_get(
+    url: str, headers: dict[str, str], scope: IntegrationScope
+) -> tuple[Any, int]:
     start = time.monotonic()
-    resp = await get_integration_http_client().get(
+    resp = await get_integration_http_client(scope).get(
         url, headers=headers, timeout=_PROBE_TIMEOUT
     )
     return resp, int((time.monotonic() - start) * 1000)
@@ -726,7 +730,7 @@ async def probe_github_project(res: "GitHubTargetResolution",
                                base=base or None)
     gh = res.target
     url = f"{gh.api_base}/repos/{gh.repo}"
-    block = await egress_block_reason(url)
+    block = await egress_block_reason(url, scope=IntegrationScope.GITHUB)
     if block:
         return _project_result(target, "down", 0, f"Target host is not allowed ({block})", base=gh.api_base)
     headers = {
@@ -737,7 +741,7 @@ async def probe_github_project(res: "GitHubTargetResolution",
     }
     start = time.monotonic()
     try:
-        resp, ms = await _timed_get(url, headers)
+        resp, ms = await _timed_get(url, headers, IntegrationScope.GITHUB)
     except Exception as exc:  # noqa: BLE001 -- a probe reports, it does not raise
         return _exception_outcome(target, exc, int((time.monotonic() - start) * 1000), base=gh.api_base)
     return _http_outcome(
@@ -768,12 +772,14 @@ async def probe_gitlab_project(res: "GitLabTargetResolution",
         return _project_result(target, "down", 0, f"GitLab integration unavailable ({res.reason})",
                                base=base or None)
     url = f"{gl._api_root(base)}/projects/{gl._project_ref(res.project_path)}"
-    block = await egress_block_reason(url)
+    block = await egress_block_reason(url, scope=IntegrationScope.GITLAB)
     if block:
         return _project_result(target, "down", 0, f"Target host is not allowed ({block})", base=base)
     start = time.monotonic()
     try:
-        resp, ms = await _timed_get(url, gl._headers(res.pat))
+        resp, ms = await _timed_get(
+            url, gl._headers(res.pat), IntegrationScope.GITLAB
+        )
     except Exception as exc:  # noqa: BLE001 -- a probe reports, it does not raise
         return _exception_outcome(target, exc, int((time.monotonic() - start) * 1000), base=base)
     return _http_outcome(

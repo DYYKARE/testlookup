@@ -68,6 +68,7 @@ from app.models.postgres import (
     TestRun,
     User,
 )
+from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger(__name__)
 
@@ -357,12 +358,14 @@ async def fetch_codeowners_text(
             f"{api_base}/repos/{integration.repo_owner}/"
             f"{integration.repo_name}/contents/{rel_path}"
         )
-        block = await gh._ssrf_block_reason(url)
+        block = await gh._ssrf_block_reason(url, scope=IntegrationScope.GITHUB)
         if block:
             return None, f"blocked_unsafe_target:{block}"
 
         async def _do_get(target: str = url) -> httpx.Response:
-            async with create_integration_http_client(timeout=15.0) as client:
+            async with create_integration_http_client(
+                scope=IntegrationScope.GITHUB, timeout=15.0
+            ) as client:
                 return await client.get(target, headers=headers)
 
         try:

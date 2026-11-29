@@ -92,7 +92,7 @@ class _RequestSession:
 def fake(monkeypatch):
     state = FakeState(base_url=f"https://{DOMAIN}")
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(state)))
-    monkeypatch.setattr(jira_client, "get_http_client", lambda: client)
+    monkeypatch.setattr(jira_client, "get_http_client", lambda *_args: client)
     monkeypatch.setattr(url_safety.socket, "getaddrinfo", _resolver({"localhost": "127.0.0.1"}))
     monkeypatch.setattr("app.services.resilience.asyncio.sleep", AsyncMock())
     # The environment holds no usable Jira: only the saved settings can reach the fake.
@@ -223,7 +223,7 @@ async def test_a_connect_error_is_retried_because_nothing_was_sent(fake, monkeyp
                 raise httpx.ConnectError("connection refused", request=request)
             return await inner.handle_async_request(request)
 
-    monkeypatch.setattr(jira_client, "get_http_client", lambda: httpx.AsyncClient(transport=_FlakyConnect()))
+    monkeypatch.setattr(jira_client, "get_http_client", lambda *_args: httpx.AsyncClient(transport=_FlakyConnect()))
     ticket = await jira_client.create_jira_issue(
         "QA", "test_checkout", "run-1", "summary", "action", "trace", "https://testlookup/x", cfg=_cfg(fake),
     )
@@ -242,7 +242,7 @@ async def test_a_read_timeout_is_not_retried(fake, monkeypatch):
             attempts.append(request.url.path)
             raise httpx.ReadTimeout("read timed out", request=request)
 
-    monkeypatch.setattr(jira_client, "get_http_client", lambda: httpx.AsyncClient(transport=_ReadTimeout()))
+    monkeypatch.setattr(jira_client, "get_http_client", lambda *_args: httpx.AsyncClient(transport=_ReadTimeout()))
     with pytest.raises(httpx.ReadTimeout):
         await jira_client.create_jira_issue("QA", "t", "r", "s", "a", cfg=_cfg(fake))
     assert len(attempts) == 1

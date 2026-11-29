@@ -19,7 +19,7 @@ import httpx
 from app.core.config import settings
 from app.core.http_client import get_integration_http_client as get_http_client
 from app.services.resilience import async_retry
-from app.services.url_safety import egress_block_reason
+from app.services.url_safety import IntegrationScope, egress_block_reason
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,9 @@ async def jira_unavailable_reason(cfg: dict) -> Optional[str]:
     reason = availability_reason(cfg)
     if reason is not None:
         return reason
-    block = await egress_block_reason(f"https://{str(cfg['domain']).strip()}")
+    block = await egress_block_reason(
+        f"https://{str(cfg['domain']).strip()}", scope=IntegrationScope.JIRA
+    )
     if block is not None:
         logger.info("Legacy Jira refused before sending credentials: %s", block)
         return "target_not_allowed"
@@ -158,7 +160,7 @@ async def create_jira_issue(
     }
 
     async def _do_create() -> dict[str, Any]:
-        client = get_http_client()
+        client = get_http_client(IntegrationScope.JIRA)
         resp = await client.post(url, headers=headers, json=payload, timeout=15.0)
         resp.raise_for_status()
         data = cast(dict[str, Any], resp.json())

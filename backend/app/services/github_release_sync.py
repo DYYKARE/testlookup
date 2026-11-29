@@ -46,6 +46,7 @@ from app.services.github_checks_service import (
     _ssrf_block_reason,
     get_integration,
 )
+from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger(__name__)
 
@@ -100,7 +101,7 @@ async def _authorized_get(
     # Re-checked at egress rather than at configuration time: that also
     # defends against DNS rebinding, and against rows configured before the
     # guard existed.
-    block = await _ssrf_block_reason(url)
+    block = await _ssrf_block_reason(url, scope=IntegrationScope.GITHUB)
     if block:
         logger.warning(
             "github_release_sync_blocked",
@@ -114,7 +115,9 @@ async def _authorized_get(
         "Accept": "application/vnd.github+json",
         "User-Agent": "TestLookup/1.0",
     }
-    async with create_integration_http_client(timeout=_TIMEOUT) as client:
+    async with create_integration_http_client(
+        scope=IntegrationScope.GITHUB, timeout=_TIMEOUT
+    ) as client:
         resp = await client.get(url, headers=headers, params=params or {})
     if resp.status_code != 200:
         raise GitHubSyncUnavailable(f"GitHub returned {resp.status_code} for {path}")

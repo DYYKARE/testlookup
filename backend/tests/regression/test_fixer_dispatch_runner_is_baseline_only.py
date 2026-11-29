@@ -120,7 +120,7 @@ def _dispatch(monkeypatch, conclusion: str) -> ValidationResult:
 
     from app.services import github_checks_service
 
-    async def _no_block(_url):
+    async def _no_block(_url, **_kwargs):
         return None
 
     async def _no_sleep(_s):

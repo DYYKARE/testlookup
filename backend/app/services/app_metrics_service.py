@@ -11,8 +11,8 @@ The ONLY outbound call AGT-15 adds, gated in this order (contract §1.4, D19):
    characters) -- otherwise no query -- and is THEN escaped as a PromQL label
    value and substituted LITERALLY for ``{service}`` in ADMIN-written
    templates. No PromQL ever comes from a caller: callers pass template ids.
-3. ``egress_block_reason(base_url)`` (loopback / link-local / unspecified
-   refused; RFC1918 allowed -- the Splunk rule).
+3. ``egress_block_reason(base_url)`` (non-global addresses require the
+   instance operator's exact-origin allowlist -- the Splunk rule).
 4. The shared client (``follow_redirects=False``), ``QUERY_TIMEOUT_SECONDS``.
 
 A timeout is ``timed_out`` -- never ``no_data`` and never a failure of the
@@ -36,7 +36,7 @@ import structlog
 from app.core.http_client import get_integration_http_client as get_http_client
 from app.services import prometheus_vocab as pv
 from app.services.integration_config_service import IntegrationRuntimeConfig
-from app.services.url_safety import egress_block_reason
+from app.services.url_safety import IntegrationScope, egress_block_reason
 
 _slog = structlog.get_logger(__name__)
 
@@ -241,7 +241,7 @@ async def query_templates(cfg: IntegrationRuntimeConfig, *, service: str, at: da
         return _finished(_refused("invalid_service", "", window), templates=0)
     templates = select_templates(cfg, template_ids)
     base = (cfg.prometheus_base_url or "").strip().rstrip("/")
-    if await egress_block_reason(base):
+    if await egress_block_reason(base, scope=IntegrationScope.PROMETHEUS):
         return _finished(_refused("blocked_target", service, window), templates=0)
 
     start, end = window
@@ -249,7 +249,7 @@ async def query_templates(cfg: IntegrationRuntimeConfig, *, service: str, at: da
     window_start = (end - timedelta(minutes=2) - timedelta(minutes=minutes)).timestamp()
     headers = {"Authorization": f"Bearer {cfg.prometheus_bearer_token}"} if cfg.prometheus_bearer_token else {}
     label_value = promql_label_value(service)
-    client = get_http_client()
+    client = get_http_client(IntegrationScope.PROMETHEUS)
     series: list[MetricSeries] = []
     for template in templates:
         query = str(template.get("promql") or "").replace(pv.SERVICE_PLACEHOLDER, label_value)

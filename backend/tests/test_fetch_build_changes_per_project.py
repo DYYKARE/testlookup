@@ -100,7 +100,7 @@ def world(monkeypatch):
     monkeypatch.setattr(settings, "GITHUB_TOKEN", "ghp_env_token_must_not_be_used")
     monkeypatch.setattr(settings, "GITHUB_REPO", "acme/checkout")
     monkeypatch.setattr(tool, "AsyncSessionLocal", lambda: _ToolSession(w))
-    monkeypatch.setattr(tool, "get_http_client", lambda: client)
+    monkeypatch.setattr(tool, "get_http_client", lambda *_args: client)
     monkeypatch.setattr(github_checks_service, "get_integration", get_integration)
     monkeypatch.setattr(github_checks_service, "_post_allowed", post_allowed)
     monkeypatch.setattr(secret_service, "read_secret", read_secret)

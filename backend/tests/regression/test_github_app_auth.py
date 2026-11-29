@@ -57,7 +57,7 @@ def fake(monkeypatch):
 
     monkeypatch.setattr(httpx, "AsyncClient", Routed)
 
-    async def _no_block(url):
+    async def _no_block(url, **_kwargs):
         return None
 
     import app.services.url_safety as url_safety

@@ -277,6 +277,13 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `GITHUB_APP_API_BASE_URL` | `str` | `'https://api.github.com'` |
 | `GITHUB_REPO` | `Optional[str]` | `None` |
 | `COMMIT_RANGE_FILE_FETCH_LIMIT` | `int` | `25` |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB` | `str` | `''` |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITLAB` | `str` | `''` |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_JIRA` | `str` | `''` |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_CONFLUENCE` | `str` | `''` |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_SPLUNK` | `str` | `''` |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_OPENSHIFT` | `str` | `''` |
+| `INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_PROMETHEUS` | `str` | `''` |
 | `HTTP_VERIFY_TLS` | `bool` | `True` |
 | `HTTP_CA_BUNDLE` | `Optional[str]` | `None` |
 | `WEBHOOK_SECRET` | `str` | `'change-me-webhook-secret'` |

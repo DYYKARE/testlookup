@@ -27,6 +27,7 @@ from app.core.deps import (
     require_project_access,
     require_role,
 )
+from app.core.integration_values import TARGET_NOT_ALLOWED
 from app.models.postgres import User, UserRole
 from app.services.activity.service import ActorRef, record as record_activity
 from app.models.schemas import (
@@ -35,6 +36,7 @@ from app.models.schemas import (
     GitHubIntegrationWrite,
 )
 from app.services import github_checks_service as svc
+from app.services.url_safety import IntegrationScope
 
 router = APIRouter(prefix="/api/v1/projects", tags=["GitHub Integration"])
 logger = structlog.get_logger("routers.github_integration")
@@ -71,6 +73,19 @@ async def upsert_github_integration(
     _: User = Depends(require_project_access()),
 ):
     """Create or replace the GitHub integration for a project. QA_LEAD+."""
+    block = await svc._ssrf_block_reason(
+        payload.api_base_url, scope=IntegrationScope.GITHUB
+    )
+    if block:
+        logger.info(
+            "GitHub integration save refused",
+            project_id=str(project_id),
+            reason=block,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=TARGET_NOT_ALLOWED,
+        )
     row = await svc.upsert_integration(
         db,
         project_id=project_id,

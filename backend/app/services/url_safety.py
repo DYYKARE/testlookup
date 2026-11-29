@@ -29,12 +29,13 @@ Two policies (W10)
 * **Integration egress** -- ``egress_block_reason`` /
   ``IntegrationEgressAsyncHTTPTransport``: for an integration base an ADMIN
   (Splunk, OpenShift, Jira) or a QA lead (per-project GitHub / GitLab)
-  configures, to which the server sends that integration's credential. Only
-  loopback, link-local (169.254.169.254 included) and unspecified addresses
-  are refused: RFC1918 stays allowed (on-prem Splunk, OpenShift, GitHub
-  Enterprise, GitLab). The preflight check remains setup-friendly, while the
-  transport fails closed, pins an approved numeric address, and verifies the
-  connected peer before any HTTP request can carry a credential.
+  configures, to which the server sends that integration's credential.
+  Non-global addresses are refused unless an instance operator lists the
+  exact origin in that integration type's private-origin allowlist; loopback,
+  link-local, multicast and unspecified addresses remain unconditionally
+  blocked. The preflight check remains setup-friendly, while the transport
+  repeats the origin-specific policy, pins an approved numeric address, and
+  verifies the connected peer before any HTTP request can carry a credential.
   ``github_checks_service._ssrf_block_reason`` is this same function under its
   old name.
 """
@@ -42,17 +43,22 @@ Two policies (W10)
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import ipaddress
 import socket
 import time
 from collections.abc import Iterable
-from typing import Any, Optional
+from enum import Enum
+from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
 import httpcore
 import httpx
 
+from app.core.config import settings
+
 __all__ = [
+    "IntegrationScope",
     "IntegrationEgressAsyncHTTPTransport",
     "UnsafeTargetError",
     "PublicOnlyAsyncHTTPTransport",
@@ -60,9 +66,43 @@ __all__ = [
     "egress_block_reason",
     "is_safe_public_url",
     "is_unsafe_target_error",
+    "normalize_integration_scope",
     "resolve_integration_addresses",
     "resolve_public_addresses",
 ]
+
+
+class IntegrationScope(str, Enum):
+    """Credential boundary for operator-approved private integration origins."""
+
+    GITHUB = "github"
+    GITLAB = "gitlab"
+    JIRA = "jira"
+    CONFLUENCE = "confluence"
+    SPLUNK = "splunk"
+    OPENSHIFT = "openshift"
+    PROMETHEUS = "prometheus"
+
+
+_PRIVATE_ORIGIN_SETTING = {
+    IntegrationScope.GITHUB: "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITHUB",
+    IntegrationScope.GITLAB: "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_GITLAB",
+    IntegrationScope.JIRA: "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_JIRA",
+    IntegrationScope.CONFLUENCE: "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_CONFLUENCE",
+    IntegrationScope.SPLUNK: "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_SPLUNK",
+    IntegrationScope.OPENSHIFT: "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_OPENSHIFT",
+    IntegrationScope.PROMETHEUS: "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_PROMETHEUS",
+}
+
+
+def normalize_integration_scope(
+    scope: IntegrationScope | str | None,
+) -> IntegrationScope | None:
+    """Return a known scope; missing or unknown values deliberately stay public-only."""
+    try:
+        return IntegrationScope(scope) if scope is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 class UnsafeTargetError(OSError):
@@ -113,8 +153,10 @@ def resolve_public_addresses(host: str, port: int) -> list[str]:
     return _validated_addresses(infos)
 
 
-def _integration_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
-    """Normalize one integration address and reject the protected ranges."""
+def _integration_ip(
+    raw: str, *, allow_private: bool = False
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Normalize one integration address and enforce its origin's policy."""
     try:
         address = ipaddress.ip_address(raw.split("%", 1)[0])
     except ValueError as exc:
@@ -124,21 +166,26 @@ def _integration_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
     if any(
         candidate.is_loopback
         or candidate.is_link_local
+        or candidate.is_multicast
         or candidate.is_unspecified
         for candidate in candidates
     ):
         raise UnsafeTargetError(f"target resolves to a blocked address ({raw})")
+    if not allow_private and any(not candidate.is_global for candidate in candidates):
+        raise UnsafeTargetError(f"target resolves to a non-public address ({raw})")
     return address
 
 
-def _validated_integration_addresses(infos: Iterable[tuple[Any, ...]]) -> list[str]:
+def _validated_integration_addresses(
+    infos: Iterable[tuple[Any, ...]], *, allow_private: bool = False
+) -> list[str]:
     addresses: list[str] = []
     for info in infos:
         try:
             raw = str(info[4][0])
         except (IndexError, TypeError) as exc:
             raise UnsafeTargetError("DNS returned a malformed address") from exc
-        normalized = str(_integration_ip(raw))
+        normalized = str(_integration_ip(raw, allow_private=allow_private))
         if normalized not in addresses:
             addresses.append(normalized)
     if not addresses:
@@ -146,7 +193,9 @@ def _validated_integration_addresses(infos: Iterable[tuple[Any, ...]]) -> list[s
     return addresses
 
 
-def resolve_integration_addresses(host: str, port: int) -> list[str]:
+def resolve_integration_addresses(
+    host: str, port: int, *, allow_private: bool = False
+) -> list[str]:
     """Resolve an integration host and require every answer to pass its policy."""
     try:
         infos = socket.getaddrinfo(
@@ -160,7 +209,7 @@ def resolve_integration_addresses(host: str, port: int) -> list[str]:
         raise UnsafeTargetError(
             f"target DNS resolution failed ({type(exc).__name__})"
         ) from exc
-    return _validated_integration_addresses(infos)
+    return _validated_integration_addresses(infos, allow_private=allow_private)
 
 
 def is_safe_public_url(url: str) -> tuple[bool, str]:
@@ -226,6 +275,51 @@ def url_origin(url: Optional[str]) -> Optional[tuple[str, str, int]]:
     return scheme, host, port or (443 if scheme == "https" else 80)
 
 
+def _configured_private_origins(
+    scope: IntegrationScope | str | None,
+) -> frozenset[tuple[str, str, int]]:
+    """Return valid exact origins for one instance-operator integration scope."""
+    normalized_scope = normalize_integration_scope(scope)
+    if normalized_scope is None:
+        return frozenset()
+    origins: set[tuple[str, str, int]] = set()
+    raw = getattr(settings, _PRIVATE_ORIGIN_SETTING[normalized_scope], "")
+    for entry in raw.split(","):
+        candidate = entry.strip()
+        if not candidate:
+            continue
+        try:
+            parsed = urlparse(candidate)
+            origin = url_origin(candidate)
+        except (TypeError, ValueError):
+            continue
+        if (
+            origin is None
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in ("", "/")
+            or "?" in candidate
+            or "#" in candidate
+        ):
+            continue
+        origins.add(origin)
+    return frozenset(origins)
+
+
+def _private_origin_is_allowlisted(
+    url: str, scope: IntegrationScope | str | None,
+) -> bool:
+    """Whether ``url`` has an exact origin approved for this integration type."""
+    try:
+        parsed = urlparse(url)
+        origin = url_origin(url)
+    except (TypeError, ValueError):
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    return origin is not None and origin in _configured_private_origins(scope)
+
+
 def same_api_base(first: Optional[str], second: Optional[str]) -> bool:
     """True when both base URLs name the same origin and the same path."""
     a, b = url_origin(first), url_origin(second)
@@ -234,21 +328,24 @@ def same_api_base(first: Optional[str], second: Optional[str]) -> bool:
     return urlparse(first.strip()).path.rstrip("/") == urlparse(second.strip()).path.rstrip("/")  # type: ignore[union-attr]
 
 
-async def egress_block_reason(url: str) -> Optional[str]:
+async def egress_block_reason(
+    url: str, *, scope: IntegrationScope | str | None = None
+) -> Optional[str]:
     """Why the server must not send an integration's credential to ``url``'s
     host, or ``None`` when it may.
 
     ``"invalid_url"`` when the URL names no host; ``"blocked_target:<ip>"``
-    when ANY resolved address is loopback, link-local (169.254.169.254, cloud
-    metadata) or unspecified. RFC1918 is ALLOWED (an on-prem Splunk,
-    OpenShift, GitHub Enterprise or GitLab); a host that does not resolve is
-    ALLOWED (initial setup, air-gapped DNS: nothing is reachable through it).
+    when ANY resolved address is non-global. An exact origin in the operator's
+    allowlist for ``scope`` may resolve to private ranges, but loopback,
+    link-local, multicast and unspecified addresses remain blocked. A host
+    that does not resolve is ALLOWED here (initial setup, air-gapped DNS:
+    nothing is reachable through it).
     This preflight gives configuration-time and user-facing refusal reasons;
     ``IntegrationEgressAsyncHTTPTransport`` repeats the policy while opening
     the socket, closes the DNS-rebinding window, and fails closed. DNS runs
     off the event loop in both controls.
 
-    Moved verbatim from ``github_checks_service._ssrf_block_reason`` (W10),
+    Originally moved from ``github_checks_service._ssrf_block_reason`` (W10),
     which remains importable there as this same object.
     """
     try:
@@ -276,10 +373,11 @@ async def egress_block_reason(url: str) -> Optional[str]:
         )
     except Exception:
         return None  # non-resolving -> allow (setup-friendly, no SSRF reach)
+    allow_private = _private_origin_is_allowlisted(url, scope)
     for info in infos:
         raw = str(info[4][0])
         try:
-            _integration_ip(raw)
+            _integration_ip(raw, allow_private=allow_private)
         except UnsafeTargetError:
             return f"blocked_target:{raw}"
     return None
@@ -412,8 +510,14 @@ class PublicOnlyAsyncHTTPTransport(httpx.AsyncHTTPTransport):
 class IntegrationEgressNetworkBackend(httpcore.AsyncNetworkBackend):
     """Resolve, validate, and pin integration TCP connections at connect time."""
 
-    def __init__(self, backend: httpcore.AsyncNetworkBackend | None = None) -> None:
+    def __init__(
+        self,
+        backend: httpcore.AsyncNetworkBackend | None = None,
+        *,
+        private_origin_allowed: Callable[[], bool] | None = None,
+    ) -> None:
         self._backend = backend or httpcore.AnyIOBackend()
+        self._private_origin_allowed = private_origin_allowed or (lambda: False)
 
     async def connect_tcp(
         self,
@@ -424,15 +528,22 @@ class IntegrationEgressNetworkBackend(httpcore.AsyncNetworkBackend):
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.AsyncNetworkStream:
         started = time.monotonic()
+        allow_private = self._private_origin_allowed()
         try:
             if timeout is None:
                 addresses = await asyncio.to_thread(
-                    resolve_integration_addresses, host, port
+                    resolve_integration_addresses,
+                    host,
+                    port,
+                    allow_private=allow_private,
                 )
             else:
                 async with asyncio.timeout(timeout):
                     addresses = await asyncio.to_thread(
-                        resolve_integration_addresses, host, port
+                        resolve_integration_addresses,
+                        host,
+                        port,
+                        allow_private=allow_private,
                     )
         except TimeoutError as exc:
             raise httpcore.ConnectTimeout("DNS resolution deadline expired") from exc
@@ -459,7 +570,9 @@ class IntegrationEgressNetworkBackend(httpcore.AsyncNetworkBackend):
 
             peer = stream.get_extra_info("server_addr")
             try:
-                peer_address = str(_integration_ip(str(peer[0])))
+                peer_address = str(
+                    _integration_ip(str(peer[0]), allow_private=allow_private)
+                )
             except (IndexError, TypeError, UnsafeTargetError) as exc:
                 await stream.aclose()
                 raise UnsafeTargetError(
@@ -488,7 +601,7 @@ class IntegrationEgressNetworkBackend(httpcore.AsyncNetworkBackend):
 
 
 class IntegrationEgressAsyncHTTPTransport(httpx.AsyncHTTPTransport):
-    """HTTPX transport enforcing integration policy on the connected peer."""
+    """HTTPX transport enforcing each request origin's policy on its peer."""
 
     def __init__(
         self,
@@ -496,7 +609,14 @@ class IntegrationEgressAsyncHTTPTransport(httpx.AsyncHTTPTransport):
         verify: Any = True,
         limits: httpx.Limits | None = None,
         network_backend: httpcore.AsyncNetworkBackend | None = None,
+        scope: IntegrationScope | str | None = None,
     ) -> None:
+        self._scope = normalize_integration_scope(scope)
+        self._private_origin_allowed: contextvars.ContextVar[bool] = (
+            contextvars.ContextVar(
+                "integration_private_origin_allowed", default=False
+            )
+        )
         super().__init__(
             verify=verify,
             trust_env=False,
@@ -512,7 +632,19 @@ class IntegrationEgressAsyncHTTPTransport(httpx.AsyncHTTPTransport):
             raise RuntimeError(
                 "HTTPcore transport internals changed; integration egress policy unavailable"
             )
-        safe_backend = IntegrationEgressNetworkBackend(network_backend)
+        safe_backend = IntegrationEgressNetworkBackend(
+            network_backend,
+            private_origin_allowed=self._private_origin_allowed.get,
+        )
         pool._network_backend = safe_backend
         if pool._network_backend is not safe_backend:
             raise RuntimeError("Integration egress policy could not be installed")
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        token = self._private_origin_allowed.set(
+            _private_origin_is_allowlisted(str(request.url), self._scope)
+        )
+        try:
+            return await super().handle_async_request(request)
+        finally:
+            self._private_origin_allowed.reset(token)

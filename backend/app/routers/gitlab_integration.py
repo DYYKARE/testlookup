@@ -22,7 +22,7 @@ import uuid
 from typing import Optional
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import (
@@ -31,6 +31,7 @@ from app.core.deps import (
     require_project_access,
     require_role,
 )
+from app.core.integration_values import TARGET_NOT_ALLOWED
 from app.models.postgres import GitLabIntegration, User, UserRole
 from app.models.schemas import (
     GitLabConfigRead,
@@ -39,6 +40,7 @@ from app.models.schemas import (
 )
 from app.services import gitlab_integration_service as svc
 from app.services.activity.service import ActorRef, record as record_activity
+from app.services.url_safety import IntegrationScope
 
 router = APIRouter(prefix="/api/v1/projects", tags=["GitLab Integration"])
 logger = structlog.get_logger("routers.gitlab_integration")
@@ -102,6 +104,19 @@ async def upsert_gitlab_integration(
 
     ``token`` is write-only: ``None`` leaves the stored PAT alone, ``""``
     clears it, any value sets/rotates it."""
+    block = await svc._ssrf_block_reason(
+        payload.base_url, scope=IntegrationScope.GITLAB
+    )
+    if block:
+        logger.info(
+            "GitLab integration save refused",
+            project_id=str(project_id),
+            reason=block,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=TARGET_NOT_ALLOWED,
+        )
     row = await svc.upsert_integration(
         db,
         project_id=project_id,

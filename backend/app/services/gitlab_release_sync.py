@@ -41,7 +41,7 @@ class GitLabSyncUnavailable(RuntimeError):
 
 async def _milestones(db: AsyncSession, project_id: uuid.UUID) -> list[Any]:
     from app.services import gitlab_integration_service as gl
-    from app.services.url_safety import egress_block_reason
+    from app.services.url_safety import IntegrationScope, egress_block_reason
 
     if settings.AI_OFFLINE_MODE:
         raise GitLabSyncUnavailable("AI_OFFLINE_MODE is enabled — outbound calls are disabled")
@@ -55,11 +55,13 @@ async def _milestones(db: AsyncSession, project_id: uuid.UUID) -> list[Any]:
     if target.reason or not target.pat or not target.base_url or not target.project_path:
         raise GitLabSyncUnavailable("The project's GitLab integration has no project path or token")
     url = f"{gl._api_root(target.base_url)}/projects/{gl._project_ref(target.project_path)}/milestones"
-    block = await egress_block_reason(url)
+    block = await egress_block_reason(url, scope=IntegrationScope.GITLAB)
     if block:
         raise GitLabSyncUnavailable(f"Target host is not allowed ({block})")
     try:
-        async with create_integration_http_client(timeout=_TIMEOUT) as client:
+        async with create_integration_http_client(
+            scope=IntegrationScope.GITLAB, timeout=_TIMEOUT
+        ) as client:
             resp = await client.get(url, headers={"PRIVATE-TOKEN": target.pat, "Accept": "application/json"},
                                     params={"per_page": _PAGE_SIZE})
     except httpx.HTTPError as exc:

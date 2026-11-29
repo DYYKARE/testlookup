@@ -87,6 +87,7 @@ from app.services.github_target import GitHubTarget, resolve_github_target
 from app.services.run_compare_service import _status_bucket
 from app.services.github_urls import github_html_root
 from app.services.cluster_snapshot import is_current_snapshot
+from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger("services.commit_attribution")
 
@@ -559,7 +560,9 @@ async def _gh_get(
     seam's default)."""
     if client is not None:
         return await client.get(url, headers=headers, params=params)
-    async with create_integration_http_client(timeout=_HTTP_TIMEOUT) as one_shot:
+    async with create_integration_http_client(
+        scope=IntegrationScope.GITHUB, timeout=_HTTP_TIMEOUT
+    ) as one_shot:
         return await one_shot.get(url, headers=headers, params=params)
 
 
@@ -634,12 +637,14 @@ async def _fetch_gitlab_range(
     from app.services.gitlab_integration_service import _api_root, _project_ref
 
     url = f"{_api_root(target.base_url)}/projects/{_project_ref(target.project_path)}/repository/compare"
-    block = await _ssrf_block_reason(url)
+    block = await _ssrf_block_reason(url, scope=IntegrationScope.GITLAB)
     if block:
         logger.warning("commit_range gitlab blocked unsafe target", run_id=str(run_id), reason=block)
         return None
     headers = {"PRIVATE-TOKEN": target.pat, "Accept": "application/json", "User-Agent": "TestLookup/1.0"}
-    async with create_integration_http_client(timeout=_HTTP_TIMEOUT) as client:
+    async with create_integration_http_client(
+        scope=IntegrationScope.GITLAB, timeout=_HTTP_TIMEOUT
+    ) as client:
         try:
             resp = await _gh_get(url, headers, params={"from": base, "to": head}, client=client)
         except httpx.HTTPError as exc:
@@ -704,7 +709,7 @@ async def _fetch_connector_range(
     or the compare call fails. Network failures never raise.
     """
     compare_url = f"{target.api_base}/repos/{target.repo}/compare/{base}...{head}"
-    block = await _ssrf_block_reason(compare_url)
+    block = await _ssrf_block_reason(compare_url, scope=IntegrationScope.GITHUB)
     if block:
         logger.warning("commit_range connector blocked unsafe target", run_id=str(run_id), reason=block)
         return None
@@ -715,7 +720,9 @@ async def _fetch_connector_range(
         "User-Agent": "TestLookup/1.0",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    async with create_integration_http_client(timeout=_HTTP_TIMEOUT) as client:
+    async with create_integration_http_client(
+        scope=IntegrationScope.GITHUB, timeout=_HTTP_TIMEOUT
+    ) as client:
         try:
             resp = await _gh_get(compare_url, headers, client=client)
         except httpx.HTTPError as exc:
@@ -747,7 +754,9 @@ async def _fetch_connector_range(
         # resolved api_base host ONCE before the fan-out (DNS-rebinding
         # window since the compare check) rather than per commit.
         to_fetch = [m["sha"] for m in metas[:_file_fetch_limit()]]
-        detail_block = await _ssrf_block_reason(target.api_base)
+        detail_block = await _ssrf_block_reason(
+            target.api_base, scope=IntegrationScope.GITHUB
+        )
         if detail_block:
             logger.warning(
                 "commit_range detail fetch blocked unsafe target",

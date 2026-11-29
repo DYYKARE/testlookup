@@ -10,7 +10,7 @@ Get Gitlab Integration
 
 Return the project's GitLab config (defaults when unconfigured).
 
-Source: [backend/app/routers/gitlab_integration.py:75](../../../backend/app/routers/gitlab_integration.py#L75).
+Source: [backend/app/routers/gitlab_integration.py:77](../../../backend/app/routers/gitlab_integration.py#L77).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -94,7 +94,7 @@ Create or replace the GitLab integration for a project. QA_LEAD+.
 ``token`` is write-only: ``None`` leaves the stored PAT alone, ``""``
 clears it, any value sets/rotates it.
 
-Source: [backend/app/routers/gitlab_integration.py:90](../../../backend/app/routers/gitlab_integration.py#L90).
+Source: [backend/app/routers/gitlab_integration.py:92](../../../backend/app/routers/gitlab_integration.py#L92).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -102,6 +102,12 @@ Declared Python handler arguments (includes exact role/guard options):
 
 ```python
 project_id: uuid.UUID, payload: GitLabConfigWrite, db: AsyncSession=Depends(get_db), current_user: User=Depends(require_role(UserRole.QA_LEAD, allow_project_key=True)), _: User=Depends(require_project_access())
+```
+
+Direct handler error branches (dependency/service errors can add others):
+
+```python
+HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=TARGET_NOT_ALLOWED)
 ```
 
 ### Declared wire contract
@@ -185,7 +191,7 @@ Test Gitlab Integration
 
 Probe the configured project + PAT and report reachability. QA_LEAD+.
 
-Source: [backend/app/routers/gitlab_integration.py:129](../../../backend/app/routers/gitlab_integration.py#L129).
+Source: [backend/app/routers/gitlab_integration.py:144](../../../backend/app/routers/gitlab_integration.py#L144).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 

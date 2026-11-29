@@ -76,7 +76,7 @@ def fake(monkeypatch):
     state = FakeState()
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(state)))
     for module in (query_splunk, detect_log_anomaly, reconstruct_trace, ocp_client):
-        monkeypatch.setattr(module, "get_http_client", lambda: client)
+        monkeypatch.setattr(module, "get_http_client", lambda *_args: client)
     monkeypatch.setattr(url_safety.socket, "getaddrinfo", _resolver({"loopback.fake.test": "127.0.0.1"}))
     monkeypatch.setattr(settings, "AI_OFFLINE_MODE", False)
     # The environment points elsewhere, with credentials the fake refuses.
@@ -313,9 +313,9 @@ async def test_the_anomaly_tool_gates_once_before_at_most_16_searches(fake, monk
     checks: list[str] = []
     real_check = url_safety.egress_block_reason
 
-    async def counting(url):
+    async def counting(url, **kwargs):
         checks.append(url)
-        return await real_check(url)
+        return await real_check(url, **kwargs)
 
     monkeypatch.setattr(detect_log_anomaly, "egress_block_reason", counting)
     token = bind_runtime_integrations(cfg)

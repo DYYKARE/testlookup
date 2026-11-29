@@ -22,7 +22,7 @@ from app.core.integration_values import TARGET_NOT_ALLOWED, valid_splunk_index
 from app.services.input_sanitizer import sanitize_query_param, sanitize_service_name
 from app.services.integration_config_service import IntegrationRuntimeConfig
 from app.services.resilience import async_retry
-from app.services.url_safety import egress_block_reason
+from app.services.url_safety import IntegrationScope, egress_block_reason
 from app.tools.investigation_context import (
     get_investigation_context,
     prefetched_observation,
@@ -73,7 +73,9 @@ async def splunk_correlation(cfg: IntegrationRuntimeConfig, service_name: str, t
         return SPLUNK_NOT_CONFIGURED_TEXT
     if not valid_splunk_index(cfg.splunk_index):
         return SPLUNK_INVALID_INDEX_TEXT
-    block = await egress_block_reason(cfg.splunk_base_url)
+    block = await egress_block_reason(
+        cfg.splunk_base_url, scope=IntegrationScope.SPLUNK
+    )
     if block is not None:
         logger.info("Splunk lookup refused before sending the token: %s", block)
         return SPLUNK_NOT_ALLOWED_TEXT
@@ -101,7 +103,7 @@ async def splunk_correlation(cfg: IntegrationRuntimeConfig, service_name: str, t
     search_url = f"{cfg.splunk_base_url.rstrip('/')}/services/search/jobs"
 
     async def _do_splunk_query() -> list:
-        client = get_http_client()
+        client = get_http_client(IntegrationScope.SPLUNK)
         create_resp = await client.post(
             search_url,
             headers=headers,

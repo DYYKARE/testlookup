@@ -27,6 +27,7 @@ from app.services.review_gate_vocab import GATED_CHANNELS, REVIEW_GATE_ERRORS
 from app.services.retention_service import RetentionValidationError
 from app.services.secret_service import extract_secrets_from_config, store_secret, strip_secrets_from_config
 from app.services.settings_audit_service import get_settings_audit_log, log_settings_change
+from app.services.url_safety import IntegrationScope
 from app.models.schemas import (
     AIConfigRead,
     AIConfigUpdate,
@@ -1170,10 +1171,13 @@ def _integrations_read(cfg: dict) -> IntegrationsConfigRead:
 #: The saved hosts an outbound integration call sends a credential to, as the
 #: URL the egress guard checks (W10 INT-01; ``jira_domain`` is a bare host).
 _INTEGRATION_HOST_FIELDS = {
-    "splunk_base_url": lambda value: value,
-    "ocp_api_url": lambda value: value,
-    "jira_domain": lambda value: f"https://{value}",
-    "prometheus_base_url": lambda value: value,   # W23d AGT-15
+    "splunk_base_url": (lambda value: value, IntegrationScope.SPLUNK),
+    "ocp_api_url": (lambda value: value, IntegrationScope.OPENSHIFT),
+    "jira_domain": (lambda value: f"https://{value}", IntegrationScope.JIRA),
+    "prometheus_base_url": (  # W23d AGT-15
+        lambda value: value,
+        IntegrationScope.PROMETHEUS,
+    ),
 }
 
 
@@ -1187,11 +1191,11 @@ async def _integration_host_problems(updates: dict) -> list[dict]:
     from app.services.url_safety import egress_block_reason
 
     problems: list[dict] = []
-    for field_name, as_url in _INTEGRATION_HOST_FIELDS.items():
+    for field_name, (as_url, scope) in _INTEGRATION_HOST_FIELDS.items():
         value = updates.get(field_name)
         if not isinstance(value, str) or not value.strip():
             continue
-        block = await egress_block_reason(as_url(value.strip()))
+        block = await egress_block_reason(as_url(value.strip()), scope=scope)
         if block is None:
             continue
         logger.info("Integrations save refused: field=%s reason=%s", field_name, block)

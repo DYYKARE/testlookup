@@ -27,11 +27,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
-from typing import Optional, Union
+from typing import TYPE_CHECKING, Optional, Union
 
 import httpx
 
 from app.core.config import settings
+
+if TYPE_CHECKING:
+    from app.services.url_safety import IntegrationScope
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +43,8 @@ _shared_client: Optional[httpx.AsyncClient] = None
 _shared_loop: Optional[asyncio.AbstractEventLoop] = None
 _public_client: Optional[httpx.AsyncClient] = None
 _public_loop: Optional[asyncio.AbstractEventLoop] = None
-_integration_client: Optional[httpx.AsyncClient] = None
-_integration_loop: Optional[asyncio.AbstractEventLoop] = None
+_integration_clients: dict[str, httpx.AsyncClient] = {}
+_integration_loops: dict[str, Optional[asyncio.AbstractEventLoop]] = {}
 
 
 def http_verify() -> Union[bool, str]:
@@ -156,16 +159,18 @@ def get_public_http_client() -> httpx.AsyncClient:
 
 def create_integration_http_client(
     *,
+    scope: IntegrationScope | str | None = None,
     timeout: httpx.Timeout | float = 30.0,
     limits: httpx.Limits | None = None,
 ) -> httpx.AsyncClient:
-    """Create a closeable client whose sockets enforce integration egress policy."""
+    """Create a closeable client whose sockets enforce one integration scope."""
     from app.services.url_safety import IntegrationEgressAsyncHTTPTransport
 
     return httpx.AsyncClient(
         transport=IntegrationEgressAsyncHTTPTransport(
             verify=public_http_verify(),
             limits=limits,
+            scope=scope,
         ),
         trust_env=False,
         follow_redirects=False,
@@ -173,24 +178,32 @@ def create_integration_http_client(
     )
 
 
-def get_integration_http_client() -> httpx.AsyncClient:
-    """Return a pooled client for credential-bearing integration requests."""
-    global _integration_client, _integration_loop
+def get_integration_http_client(
+    scope: IntegrationScope | str | None = None,
+) -> httpx.AsyncClient:
+    """Return a pooled client isolated to one credential-bearing integration."""
+    from app.services.url_safety import normalize_integration_scope
+
+    normalized_scope = normalize_integration_scope(scope)
+    scope_key = normalized_scope.value if normalized_scope is not None else ""
+    client = _integration_clients.get(scope_key)
+    owning_loop = _integration_loops.get(scope_key)
     try:
         current_loop = asyncio.get_running_loop()
     except RuntimeError:
         current_loop = None
     loop_changed = (
         current_loop is not None
-        and _integration_loop is not None
-        and current_loop is not _integration_loop
+        and owning_loop is not None
+        and current_loop is not owning_loop
     )
     if (
-        _integration_client is None
-        or _integration_client.is_closed
+        client is None
+        or client.is_closed
         or loop_changed
     ):
-        _integration_client = create_integration_http_client(
+        client = create_integration_http_client(
+            scope=normalized_scope,
             timeout=httpx.Timeout(30.0, connect=10.0),
             limits=httpx.Limits(
                 max_connections=100,
@@ -198,9 +211,10 @@ def get_integration_http_client() -> httpx.AsyncClient:
                 keepalive_expiry=60.0,
             ),
         )
-        _integration_loop = current_loop
-        logger.debug("http_client.integration_client_created")
-    return _integration_client
+        _integration_clients[scope_key] = client
+        _integration_loops[scope_key] = current_loop
+        logger.debug("http_client.integration_client_created scope=%s", scope_key or "public-only")
+    return client
 
 
 async def close_http_client() -> None:
@@ -209,7 +223,7 @@ async def close_http_client() -> None:
     Safe to call more than once. Called from the FastAPI lifespan handler
     so that in-flight requests drain cleanly before the process exits.
     """
-    global _shared_client, _public_client, _integration_client
+    global _shared_client, _public_client
     if _shared_client is not None and not _shared_client.is_closed:
         try:
             await _shared_client.aclose()
@@ -222,13 +236,18 @@ async def close_http_client() -> None:
         except Exception as exc:  # noqa: BLE001
             logger.debug("http_client.public_close_failed error=%s", exc)
     _public_client = None
-    if _integration_client is not None and not _integration_client.is_closed:
-        try:
-            await _integration_client.aclose()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("http_client.integration_close_failed error=%s", exc)
-    _integration_client = None
-    global _shared_loop, _public_loop, _integration_loop
+    for scope_key, client in list(_integration_clients.items()):
+        if not client.is_closed:
+            try:
+                await client.aclose()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(
+                    "http_client.integration_close_failed scope=%s error=%s",
+                    scope_key or "public-only",
+                    exc,
+                )
+    _integration_clients.clear()
+    global _shared_loop, _public_loop
     _shared_loop = None
     _public_loop = None
-    _integration_loop = None
+    _integration_loops.clear()

@@ -60,11 +60,13 @@ from app.services.run_compare_service import (
     _status_bucket,
 )
 # The egress guard for an operator- / QA-lead-configured integration base (the
-# PAT is sent to ``api_base_url``): loopback, link-local (cloud metadata) and
-# unspecified addresses are refused, RFC1918 is allowed (self-hosted GHE), a
-# non-resolving host is allowed. Moved to ``url_safety.egress_block_reason`` in
-# W10 and re-exported here under its old name, so the name stays importable
-# and IS the url_safety function.
+# PAT is sent to ``api_base_url``): non-global addresses require the instance
+# operator's exact-origin allowlist, while loopback, link-local (cloud
+# metadata) and unspecified addresses are always refused. A non-resolving
+# host may be saved but fails closed at connect time. Moved to
+# ``url_safety.egress_block_reason`` in W10 and re-exported here under its old
+# name, so the name stays importable and IS the url_safety function.
+from app.services.url_safety import IntegrationScope
 from app.services.url_safety import egress_block_reason as _ssrf_block_reason  # noqa: F401 -- re-exported: five modules import this name and ~40 tests patch it per module
 
 logger = structlog.get_logger("services.github_checks")
@@ -297,12 +299,12 @@ async def test_connection(
 
     url = f"{row.api_base_url.rstrip('/')}/repos/{row.repo_owner}/{row.repo_name}"
 
-    block = await _ssrf_block_reason(url)
+    block = await _ssrf_block_reason(url, scope=IntegrationScope.GITHUB)
     if block:
         return {
             "success": False,
             "status_code": None,
-            "message": f"Target host is not allowed ({block})",
+            "message": "GitHub connection test failed",
             "repo_html_url": None,
         }
 
@@ -312,13 +314,15 @@ async def test_connection(
         "User-Agent": "TestLookup/1.0",
     }
     try:
-        async with create_integration_http_client(timeout=10.0) as client:
+        async with create_integration_http_client(
+            scope=IntegrationScope.GITHUB, timeout=10.0
+        ) as client:
             resp = await client.get(url, headers=headers)
-    except Exception as exc:
+    except Exception:
         return {
             "success": False,
             "status_code": None,
-            "message": f"Network error: {exc}",
+            "message": "GitHub connection test failed",
             "repo_html_url": None,
         }
 
@@ -333,8 +337,8 @@ async def test_connection(
         }
     return {
         "success": False,
-        "status_code": resp.status_code,
-        "message": f"GitHub returned {resp.status_code}: {resp.text[:200]}",
+        "status_code": None,
+        "message": "GitHub connection test failed",
         "repo_html_url": None,
     }
 
@@ -979,7 +983,7 @@ async def post_check_run_for_run(run_id: uuid.UUID) -> Optional[dict[str, Any]]:
             f"/repos/{integration.repo_owner}/{integration.repo_name}/check-runs"
         )
 
-        block = await _ssrf_block_reason(url)
+        block = await _ssrf_block_reason(url, scope=IntegrationScope.GITHUB)
         if block:
             # Refuse to send the PAT to a loopback/link-local target (SSRF) —
             # record it so Integration Health surfaces the misconfiguration.
@@ -1002,7 +1006,9 @@ async def post_check_run_for_run(run_id: uuid.UUID) -> Optional[dict[str, Any]]:
         }
 
         async def _do_post() -> httpx.Response:
-            async with create_integration_http_client(timeout=15.0) as client:
+            async with create_integration_http_client(
+                scope=IntegrationScope.GITHUB, timeout=15.0
+            ) as client:
                 return await client.post(url, headers=headers, json=payload)
 
         from app.services.resilience import async_retry

@@ -122,7 +122,7 @@ def world(monkeypatch):
     events: list[str] = []
     state = FakeState()
     client = httpx.AsyncClient(transport=_RecordingTransport(httpx.ASGITransport(app=create_app(state)), events))
-    monkeypatch.setattr(query_splunk, "get_http_client", lambda: client)
+    monkeypatch.setattr(query_splunk, "get_http_client", lambda *_args: client)
     monkeypatch.setattr(url_safety.socket, "getaddrinfo", _resolver())
     monkeypatch.setattr("app.db.postgres.AsyncSessionLocal", _session_factory(events), raising=False)
 

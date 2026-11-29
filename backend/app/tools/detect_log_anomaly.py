@@ -18,7 +18,7 @@ from app.core.http_client import get_integration_http_client as get_http_client
 from app.core.integration_values import TARGET_NOT_ALLOWED, valid_splunk_index
 from app.services.input_sanitizer import sanitize_query_param, sanitize_service_name
 from app.services.integration_config_service import IntegrationRuntimeConfig
-from app.services.url_safety import egress_block_reason
+from app.services.url_safety import IntegrationScope, egress_block_reason
 from app.tools.investigation_context import runtime_integrations
 
 logger = logging.getLogger("tools.detect_log_anomaly")
@@ -44,14 +44,16 @@ async def _count_splunk_events(
         return 0
     if not valid_splunk_index(cfg.splunk_index):
         return 0
-    if not gated and await egress_block_reason(cfg.splunk_base_url) is not None:
+    if not gated and await egress_block_reason(
+        cfg.splunk_base_url, scope=IntegrationScope.SPLUNK
+    ) is not None:
         return 0
     # Phase 4: Sanitise query components
     service = sanitize_service_name(service)
     level = sanitize_query_param(level)
     try:
         spl = f'index={cfg.splunk_index} service="{service}" level="{level}" earliest="{start}" latest="{end}" | stats count'
-        client = get_http_client()
+        client = get_http_client(IntegrationScope.SPLUNK)
         headers = {"Authorization": f"Bearer {cfg.splunk_api_token}"} if cfg.splunk_api_token else {}
         resp = await client.post(
             f"{cfg.splunk_base_url.rstrip('/')}/services/search/jobs/export",
@@ -116,7 +118,9 @@ async def detect_log_rate_anomaly(params_json: str) -> str:
     if not valid_splunk_index(cfg.splunk_index):
         return json.dumps({"anomaly_detected": False, "assessment": INVALID_INDEX_ASSESSMENT})
     if cfg.splunk_base_url:
-        block = await egress_block_reason(cfg.splunk_base_url)
+        block = await egress_block_reason(
+            cfg.splunk_base_url, scope=IntegrationScope.SPLUNK
+        )
         if block is not None:
             logger.info("Splunk anomaly lookup refused before sending the token: %s", block)
             return json.dumps({"anomaly_detected": False, "assessment": NOT_ALLOWED_ASSESSMENT})
