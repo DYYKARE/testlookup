@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 import yaml
 
@@ -59,6 +60,54 @@ class JaegerReference(unittest.TestCase):
             self.assertTrue(proof._url(config, surface, "/").startswith("http://127.0.0.1:"))
         # The source configuration remains suitable for the container mount.
         self.assertEqual(self.config["receivers"]["otlp"]["protocols"]["http"]["endpoint"], "0.0.0.0:4318")
+
+    def test_local_proof_reserves_distinct_ports_before_releasing_any(self):
+        open_ports = set()
+
+        class ReusingListener:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                open_ports.remove(self.port)
+
+            def bind(self, address):
+                assert address == ("127.0.0.1", 0)
+                self.port = next(port for port in range(23000, 23005) if port not in open_ports)
+                open_ports.add(self.port)
+
+            def getsockname(self):
+                return "127.0.0.1", self.port
+
+        with patch.object(proof.socket, "socket", side_effect=ReusingListener):
+            config = proof.local_config(self.config, Path("synthetic"))
+
+        extensions = config["extensions"]
+        prometheus = config["service"]["telemetry"]["metrics"]["readers"][0]["pull"]["exporter"]["prometheus"]
+        self.assertEqual({
+            extensions["jaeger_query"]["http"]["endpoint"],
+            extensions["jaeger_query"]["grpc"]["endpoint"],
+            extensions["healthcheckv2"]["http"]["endpoint"],
+            config["receivers"]["otlp"]["protocols"]["http"]["endpoint"],
+            f"{prometheus['host']}:{prometheus['port']}",
+        }, {f"127.0.0.1:{port}" for port in range(23000, 23005)})
+        self.assertEqual(open_ports, set())
+
+    def test_startup_failure_reports_only_the_current_process_log(self):
+        process = Mock()
+        process.poll.return_value = 1
+
+        def failed_start(*args, stderr, **kwargs):
+            stderr.write(b"could not open loopback listener\n")
+            return process
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "jaeger.log").write_text("earlier startup\n", encoding="utf-8")
+            with patch.object(proof.subprocess, "Popen", side_effect=failed_start):
+                with self.assertRaisesRegex(RuntimeError, "could not open loopback listener") as caught:
+                    proof._start(Path("jaeger"), self.config, root)
+        self.assertNotIn("earlier startup", str(caught.exception))
 
 
 @unittest.skipUnless(os.getenv("JAEGER_TEST_BINARY"), "set JAEGER_TEST_BINARY to the checksum-verified pinned release")
