@@ -49,9 +49,12 @@ async def _groups(db: AsyncSession) -> list[dict]:
         config_id for group in groups
         if (config_id := sgs.group_authority_config_id(group.authority_key)) is not None
     }
-    config_names = dict((await db.execute(
-        select(SSOConfiguration.id, SSOConfiguration.display_name).where(SSOConfiguration.id.in_(config_ids))
-    )).all()) if config_ids else {}
+    config_names: dict[uuid.UUID, str] = {}
+    if config_ids:
+        config_rows = await db.execute(
+            select(SSOConfiguration.id, SSOConfiguration.display_name).where(SSOConfiguration.id.in_(config_ids))
+        )
+        config_names.update(config_rows.tuples().all())
     counts: dict[uuid.UUID, int] = {gid: n for gid, n in (await db.execute(
         select(SCIMGroupMember.group_id, func.count()).group_by(SCIMGroupMember.group_id))).all()}
     maps = (await db.execute(
