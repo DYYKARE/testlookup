@@ -329,21 +329,34 @@ export function ProjectMembersTab({ isAdmin, canManageUsers }: { isAdmin: boolea
                 </p>
               )}
 
-              <div className="mt-3 pt-3 border-t border-[var(--color-border)] flex items-center gap-2 flex-wrap">
-                <button
-                  onClick={() => setConfirmingReset(true)}
-                  disabled={resettingDefaultLead}
-                  className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
-                  title="Reset the auto-provisioned default QA Lead user's password"
-                >
-                  {resettingDefaultLead ? <LoadingSpinner size="sm" /> : <KeyRound className="h-3.5 w-3.5" />}
-                  {resettingDefaultLead ? 'Resetting…' : 'Reset QA Lead password'}
-                </button>
-                <span className="text-2xs text-[var(--color-text-faint)]">
-                  New password is copied to your clipboard.
-                </span>
-              </div>
-              {confirmingReset && (
+              {/* D-82 (owner decision): handing out the shared QA-lead login is an admin's call; the route is ADMIN. */}
+              {isAdmin ? (
+                <div data-qa-lead-reset-footer="" className="mt-3 pt-3 border-t border-[var(--color-border)]">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      onClick={() => setConfirmingReset(true)}
+                      disabled={resettingDefaultLead}
+                      className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+                      title="Reset the auto-provisioned default QA Lead user's password"
+                    >
+                      {resettingDefaultLead ? <LoadingSpinner size="sm" /> : <KeyRound className="h-3.5 w-3.5" />}
+                      {resettingDefaultLead ? 'Resetting…' : 'Reset QA Lead password'}
+                    </button>
+                    <span className="text-2xs text-[var(--color-text-faint)]">
+                      New password is copied to your clipboard.
+                    </span>
+                  </div>
+                  <p data-shared-login-note="" className="text-2xs text-[var(--color-text-muted)] mt-1.5 leading-snug">
+                    This is a shared login. Whoever has the password signs in as this project&rsquo;s QA lead, and what they
+                    do is recorded under that account, not their own name. The reset itself is recorded under yours.
+                  </p>
+                </div>
+              ) : (
+                <p data-shared-login-note="" className="mt-3 pt-3 border-t border-[var(--color-border)] text-2xs text-[var(--color-text-muted)] leading-snug">
+                  The project&rsquo;s shared QA-lead login is reset by an administrator.
+                </p>
+              )}
+              {isAdmin && confirmingReset && (
                 <div className="mt-3">
                   <InlineConfirm
                     message={<>Reset the password of this project’s auto-provisioned QA Lead user? The new password will be displayed once — copy it before closing.</>}

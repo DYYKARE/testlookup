@@ -200,6 +200,18 @@ Existing usernames that contain `@` keep working for sign-in.
 | `POST /deep-investigate/{run_id}` in Rules mode | accepted | 422 "requires LLM or Auto mode" |
 | `POST /analyze` for a test with a human correction | returns the correction | the engine's answer, replacing the correction |
 
+### QA-lead reset and the API-only AI plan route (owner decisions)
+
+- **`POST /api/v1/projects/{project_id}/default-qa-lead/reset-password` is
+  administrators only.** A QA lead used to be able to call it; it now answers
+  403 for every role below ADMIN, and **Members & access** shows the button to
+  administrators only. The password it returns is a shared login whose actions
+  are recorded under the project's shared QA-lead account, not a person.
+- **`POST /api/v1/test-management/plans/ai-create`** (the synchronous route; the
+  app uses the async one) now refuses with 409 when no model can answer, like
+  the async route, and answers 502 when the model call fails or its answer
+  cannot be read. Before, it answered 201 and saved a plan with no order.
+
 ### Release gate and gate policies (batch 8)
 
 - **The quick look follows a published gate policy whole.** A project with a
