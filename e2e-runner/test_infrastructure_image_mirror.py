@@ -17,11 +17,12 @@ PG = ephemeral.INFRASTRUCTURE["postgres"]
 MONGO = ephemeral.INFRASTRUCTURE["mongo"]
 VALKEY = ephemeral.INFRASTRUCTURE["redis"]
 VERSITY = ephemeral.INFRASTRUCTURE["minio"]
+BACKEND = "ghcr.io/test-intelligence/testlookup/backend@sha256:" + "a" * 64
 
 
 def _compose(tmp_path, images):
     services = {name: {"image": ref} for name, ref in images.items()}
-    services["backend"] = {"image": "ghcr.io/test-intelligence/testlookup/backend@sha256:" + "a" * 64}
+    services["backend"] = {"image": BACKEND}
     (tmp_path / "compose.json").write_text(json.dumps({"services": services}), encoding="utf-8")
 
 
@@ -61,7 +62,7 @@ def test_a_refused_registry_falls_back_to_the_same_digest_on_the_mirror(tmp_path
     assert images["postgres"] == ephemeral.mirror_of(PG)
     assert images["mongo"] == ephemeral.mirror_of(MONGO)
     assert images["redis"] == VALKEY and images["minio"] == VERSITY  # pulled from the primary
-    assert images["backend"].startswith("ghcr.io/")  # candidate images are not touched
+    assert images["backend"] == BACKEND  # candidate images are not touched
     assert used[PG].split("@")[1] == PG.split("@")[1]
     assert [c[2] for c in calls] == [PG, ephemeral.mirror_of(PG), MONGO, ephemeral.mirror_of(MONGO), VALKEY, VERSITY]
 
