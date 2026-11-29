@@ -536,6 +536,7 @@ NOT_A_PERSON: dict[str, str] = {
     "run_cadences.expected_by": "a time of day — not a person",
     "run_comparison_reports.suite_name": _TEST,
     "run_comparison_reports.model_name": _MODEL,
+    "scim_groups.authority_key": "the instance marker or an SSO directory configuration UUID",
     "scim_groups.display_name": _TEAM,
     "semantic_reindex_jobs.lease_owner": _LEASE,
     "service_ownership_rules.service_name": _TEAM,
