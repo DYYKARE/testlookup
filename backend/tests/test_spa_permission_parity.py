@@ -81,3 +81,12 @@ def test_the_spa_agent_key_scopes_match_the_backend():
     types = (SPA_TYPES.parent / "agentPrincipals.ts").read_text(encoding="utf-8")
     spa = re.search(r"export const AGENT_KEY_SCOPES = \[(.*?)\]", types, re.S)
     assert spa and tuple(re.findall(r"'([^']+)'", spa.group(1))) == AGENT_KEY_SCOPES
+
+
+def test_the_spa_key_scope_picker_offers_exactly_the_server_vocabulary():
+    """``POST /api/v1/keys`` refuses any other scope name, and a missing one cannot be minted from the UI."""
+    from app.core.deps import API_KEY_SCOPES
+
+    options = (SPA_TYPES.parents[1] / "pages" / "keyScopeOptions.ts").read_text(encoding="utf-8")
+    spa = re.search(r"export const AVAILABLE_SCOPES = \[(.*?)\]", options, re.S)
+    assert spa and re.findall(r"'([^']+)'", spa.group(1)) == list(API_KEY_SCOPES)

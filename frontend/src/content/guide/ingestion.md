@@ -39,7 +39,7 @@ The **Upload report** button is controlled by the `manual_upload` feature flag. 
 
 Scripts, CI jobs and SDKs authenticate with an API key in the `X-API-Key` header:
 
-- **My API keys** (`/settings/my-api-keys`; open **My profile** from the account menu and pick it from the side navigation) — keys you own, for your own scripts and pipelines. Any `QA_ENGINEER` or above can create them. Choose a name, an optional expiry (1–365 days) and optional scopes (`stream:write`, `project:write`, `project:admin`; none means full access).
+- **My API keys** (`/settings/my-api-keys`; open **My profile** from the account menu and pick it from the side navigation) — keys you own, for your own scripts and pipelines. Any `QA_ENGINEER` or above can create them. Choose a name, an optional expiry (1–365 days) and optional scopes (`project:read` for reads only, `stream:write`, `project:write`, `project:admin`; none means full access).
 - **Streaming API keys** (**Admin → Project → Streaming API keys**) — keys bound to one project, limited to streaming results (`stream:write`), with a 90-day expiry by default. Only an administrator can generate them; QA leads can see their own.
 - Or `POST /api/v1/keys`.
 

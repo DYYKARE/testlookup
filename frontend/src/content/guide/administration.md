@@ -48,7 +48,7 @@ These are your defaults for every project. **View notification history** lists r
 
 There are two kinds, each with its own page:
 
-- **My API keys** (`/settings/my-api-keys`, `QA_ENGINEER` and above): keys you own, for your own scripts and pipelines. **Generate key**: a name, an optional expiry (1–365 days; blank never expires) and optional scopes (`stream:write`, `project:write`, `project:admin`; none means full access).
+- **My API keys** (`/settings/my-api-keys`, `QA_ENGINEER` and above): keys you own, for your own scripts and pipelines. **Generate key**: a name, an optional expiry (1–365 days; blank never expires) and optional scopes (`project:read` for reads only, `stream:write`, `project:write`, `project:admin`; none means full access).
 - **Streaming API keys** (**Project → Streaming API keys**, one project selected): keys bound to the project for CI result streaming, limited to `stream:write`, expiring after 90 days by default. Only an **administrator** can generate them; an administrator sees every key bound to the project, anyone else sees their own.
 
 A key carries the permissions of the user who created it, narrowed by its scopes, and is shown **once**. Revoke it immediately on suspicion of exposure: you can revoke the keys you own. API keys are never asked for a second factor, so treat issuing one as a sensitive grant.
