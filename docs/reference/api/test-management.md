@@ -3243,6 +3243,8 @@ Direct handler error branches (dependency/service errors can add others):
 
 ```python
 HTTPException(status_code=400, detail=NO_APPROVED_CASES)
+HTTPException(status_code=status.HTTP_409_CONFLICT, detail=no_model)
+HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=AI_PLAN_NO_ANSWER)
 ```
 
 ### Declared wire contract
@@ -3316,7 +3318,7 @@ Ai Create Plan Async
 
 
 
-Source: [backend/app/routers/test_management_plans.py:279](../../../backend/app/routers/test_management_plans.py#L279).
+Source: [backend/app/routers/test_management_plans.py:295](../../../backend/app/routers/test_management_plans.py#L295).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 

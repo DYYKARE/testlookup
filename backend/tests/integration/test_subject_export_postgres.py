@@ -409,6 +409,8 @@ def _values_for(location: Any, person: Any, now: datetime) -> dict[str, Any]:
         values.update({"retired_at": now, "public_key_pem": _public_pem()})
     if location.table == "secret_refs":
         values.update({"scope": "zqxw_w31_test", "encrypted_value": "zqxwCIPHERsentinel"})
+    if location.key == "users.sponsor_user_id":               # ck_users_principal_type: only an agent has one (E01)
+        values.update({"principal_type": "agent", "role": "AGENT"})
     if location.key == "run_cadences.paused_by_id":           # ck: the three pause fields together
         values.update({"paused_at": now, "paused_until": now + timedelta(days=1), "paused_reason": "zqxw pause"})
     if location.key == "workflow_definitions.eval_regression_accepted_by":   # ck: an accepted regression is a fail

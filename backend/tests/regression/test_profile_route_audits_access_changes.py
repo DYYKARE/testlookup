@@ -40,6 +40,13 @@ class _Result:
     def first(self):
         return None
 
+    def scalars(self):
+        # Enterprise roles E01: deactivating someone lists the AI agents they sponsor -- none here.
+        return self
+
+    def all(self):
+        return []
+
 
 def _world(monkeypatch, **user_fields):
     target = SimpleNamespace(

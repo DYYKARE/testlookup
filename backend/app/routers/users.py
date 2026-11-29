@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.agent_principals import PRINCIPAL_AGENT, is_agent
 from app.core.deps import get_current_active_user, require_project_access, require_role
 from app.core.security import get_password_hash
 from app.db.postgres import get_db
@@ -42,6 +43,7 @@ from app.models.schemas import (
     UpdateUserStatusRequest,
     UserListResponse,
 )
+from app.services import agent_principal_service
 from app.services.access_audit_service import log_access_change
 from app.services.account_links_service import (
     INVITATION_LIFETIME,
@@ -101,6 +103,22 @@ def _refuse_extras_for_agent(primary: UserRole | str, extras: list[str]) -> None
 
 def _stored_extras(value) -> list[str]:
     return [role.value for role in job_roles_in(value)]
+
+
+AGENT_ACCOUNT_DETAIL = "This is an AI agent: manage it under Settings > AI agents"
+
+
+def _refuse_agent_account(user: User) -> None:
+    """E01: an agent's identity, grants and keys change only through ``/api/v1/agent-principals``."""
+    if is_agent(user):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AGENT_ACCOUNT_DETAIL)
+
+
+async def _deactivate_sponsored_agents(db: AsyncSession, sponsor: User, actor: User) -> list:
+    """E01-S02 AC4: a deactivated sponsor takes their agents and every agent key with them (same transaction)."""
+    return await agent_principal_service.deactivate_agents_of_sponsor(
+        db, sponsor, actor=actor, reason="sponsor deactivated"
+    )
 
 
 async def _granter_project_roles(
@@ -262,7 +280,8 @@ async def list_users(
     The body stays a bare list (other callers read it); the number of users
     matching the filters, across every page, is the ``X-Total-Count`` header.
     """
-    filters = []
+    # AI agents are managed under Settings > AI agents (enterprise roles E01), not in the user directory.
+    filters = [User.principal_type != PRINCIPAL_AGENT]
     if is_active is not None:
         filters.append(User.is_active == is_active)
     if role is not None:
@@ -329,6 +348,7 @@ async def update_user_role(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     refuse_erased(user)  # W31: an erased account is never changed or restored (409, string detail)
+    _refuse_agent_account(user)
     if user.id == current_user.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot change your own role")
     _refuse_agent_role(payload.role)
@@ -360,6 +380,7 @@ async def update_user_status(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     refuse_erased(user)  # W31: an erased account cannot be re-activated
+    _refuse_agent_account(user)
     if user.id == current_user.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot deactivate your own account")
     # Last-admin guard: refuse to deactivate the only other active admin.
@@ -369,7 +390,9 @@ async def update_user_status(
     user.is_active = payload.is_active
     await log_access_change(db, "status_changed", current_user, target_user_id=user_id,
                             before_value={"is_active": old_active}, after_value={"is_active": payload.is_active})
+    revoked_agent_keys = await _deactivate_sponsored_agents(db, user, current_user) if payload.is_active is False else []
     await db.commit()
+    await agent_principal_service.forget_revoked_keys(revoked_agent_keys)
     if payload.is_active is False:
         # A live session the user opened is authorised by its session token
         # alone: end those sessions now (best effort, never raises).
@@ -392,6 +415,7 @@ async def update_user_profile(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     refuse_erased(user)  # W31: an erased account is never changed or restored
+    _refuse_agent_account(user)
     # W31 (E-4): the pseudonym space "erased-…" is reserved — checked only for a value that CHANGES
     refuse_reserved_username(
         username=payload.username if payload.username not in (None, user.username) else None,
@@ -473,7 +497,9 @@ async def update_user_profile(
     for action, before_value, after_value in access_changes:
         await log_access_change(db, action, current_user, target_user_id=user_id,
                                 before_value=before_value, after_value=after_value)
+    revoked_agent_keys = await _deactivate_sponsored_agents(db, user, current_user) if payload.is_active is False else []
     await db.commit()
+    await agent_principal_service.forget_revoked_keys(revoked_agent_keys)
     if payload.is_active is False:
         # Same as update_user_status: end the live sessions this user opened.
         from app.services import stream_service
@@ -770,6 +796,7 @@ async def issue_password_reset_link(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     refuse_erased(user)  # W31: before the deactivated check — an erased account is never restored
+    _refuse_agent_account(user)
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The account is deactivated; activate it first")
 
@@ -882,6 +909,7 @@ async def add_project_member(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     refuse_erased(user)  # W31: an erased account never regains a membership
+    _refuse_agent_account(user)  # E01: an agent's projects come from its registration only
 
     # Privilege-escalation guard: a non-admin cannot grant a project role (or an
     # extra role) above their own, nor add themselves above their current standing.
@@ -950,6 +978,7 @@ async def update_project_member_role(
 
     member, user = row
     refuse_erased(user)  # W31 (an erased account's memberships are deleted; defence in depth)
+    _refuse_agent_account(user)
     # Extra roles: omitted keeps them (re-cleaned against the new primary role). Only a NEWLY added extra
     # role passes the ceiling -- removing one lowers access and keeping one an admin gave is not a grant.
     previous_extras = _stored_extras(getattr(member, "additional_roles", None))
@@ -1012,6 +1041,9 @@ async def remove_project_member(
     member = result.scalar_one_or_none()
     if not member:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project membership not found")
+    if str(getattr(member.role, "value", member.role)) == UserRole.AGENT.value:
+        # E01: only agent registration gives (and its PATCH takes away) an AGENT membership.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AGENT_ACCOUNT_DETAIL)
     # Read the role off the row before it is deleted -- afterwards there is
     # nothing left to say WHAT was revoked, only that something was.
     revoked_role = member.role

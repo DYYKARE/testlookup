@@ -339,9 +339,12 @@ async def get_run_summary_by_mode(
         result = await get_run_mode_summary(run_id, mode, db, mongo)
         source = "fallback" if result.get("fallback_used") else "llm"
         summary_requests_total.labels(mode=mode, source=source).inc()
-        # A fallback summary is built deterministically: not AI-generated.
+        # A fallback summary is built deterministically: not AI-generated,
+        # unless its report quotes a model-written root cause.
+        quotes_model_text = bool(result.pop("fallback_quotes_model_text", False))
         return await _with_review(
-            db, response, run_id, result, ai_generated=not bool(result.get("fallback_used"))
+            db, response, run_id, result,
+            ai_generated=not bool(result.get("fallback_used")) or quotes_model_text,
         )
     except ValueError as exc:
         summary_requests_total.labels(mode=mode, source="error").inc()

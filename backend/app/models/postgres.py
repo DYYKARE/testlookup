@@ -188,6 +188,19 @@ class User(Base):
     __table_args__ = (
         # W31 STRAT-12 (migration 0253): the read-side "Erased user" projection's lookup
         Index("ix_users_erased_at", "erased_at", postgresql_where=text("erased_at IS NOT NULL")),
+        # Enterprise roles E01-S01 (migration 0267): "this sponsor's agents" and the FK's RESTRICT check.
+        Index(
+            "ix_users_sponsor_user_id", "sponsor_user_id",
+            postgresql_where=text("sponsor_user_id IS NOT NULL"),
+            sqlite_where=text("sponsor_user_id IS NOT NULL"),
+        ),
+        # A human has no sponsor; an agent has a sponsor and the role AGENT (twin of migration 0267).
+        CheckConstraint(
+            "principal_type IN ('human', 'agent') AND ("
+            "(principal_type = 'human' AND sponsor_user_id IS NULL) OR "
+            "(principal_type = 'agent' AND sponsor_user_id IS NOT NULL AND COALESCE(role, '') = 'AGENT'))",
+            name="ck_users_principal_type",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -246,6 +259,42 @@ class User(Base):
     # (RELEASE_MANAGER, PROJECT_MANAGER, PRODUCT_MANAGER, DEVELOPER only). ``role`` alone gives the rank;
     # these only add permissions (app/core/permissions.py). NULL = none.
     additional_roles: Mapped[Optional[list]] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), nullable=True)
+    # Enterprise roles E01-S01 (migration 0267): an AI agent is a ``users`` row with ``principal_type='agent'``,
+    # the role AGENT and a human sponsor accountable for it (``ON DELETE RESTRICT``). It never signs in; it uses
+    # project-bound, scoped, expiring keys, and may do only what its grants AND its sponsor allow
+    # (``app/core/agent_principals.py``). After ``agent_expires_at`` it gets 401.
+    principal_type: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="human", server_default=text("'human'")
+    )
+    sponsor_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_users_sponsor_user_id"),
+        nullable=True,
+    )
+    agent_purpose: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    agent_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentPermissionGrant(Base):
+    """What an AI agent is registered to do in one project (enterprise roles E01-S02, migration 0267).
+
+    Effective = these grants ∩ the sponsor's effective permissions there ∖ ``AGENT_FORBIDDEN``
+    (``app/core/agent_principals.py``), so a grant never outlives the sponsor's own permission.
+    """
+    __tablename__ = "agent_permission_grants"
+    __table_args__ = (
+        UniqueConstraint("agent_user_id", "project_id", "permission", name="uq_agent_permission_grants"),
+        Index("ix_agent_permission_grants_project_id", "project_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    agent_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    permission: Mapped[str] = mapped_column(String(64), nullable=False)
+    granted_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class MfaRecoveryCode(Base):
@@ -5074,6 +5123,15 @@ class IdentityEventType(str, PyEnum):
     SCIM_DELETE_ACTION_UPDATED = "SCIM_DELETE_ACTION_UPDATED"
     SCIM_ERASURE_REFUSED = "SCIM_ERASURE_REFUSED"
     SCIM_USER_ERASURE_STARTED = "SCIM_USER_ERASURE_STARTED"
+    # ── Enterprise roles E01: AI agent principals (``services/agent_principal_service.py``) ──
+    # ``user_id`` is the agent, ``actor_id`` who acted; ``detail`` carries the grants before and after
+    # (project id -> permissions), the reason of a revocation, or the key's hint, project and scopes.
+    AGENT_REGISTERED = "AGENT_REGISTERED"
+    AGENT_UPDATED = "AGENT_UPDATED"
+    AGENT_REVOKED = "AGENT_REVOKED"
+    AGENT_KEY_CREATED = "AGENT_KEY_CREATED"
+    # The agent was revoked because its sponsor was deactivated or erased (same transaction).
+    AGENT_SPONSOR_DEACTIVATED = "AGENT_SPONSOR_DEACTIVATED"
 
 
 class SSOConfiguration(Base):
@@ -5168,7 +5226,7 @@ class SCIMGroup(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    # ``instance`` is the explicit owner for unbound provisioning and quarantines groups created before 0267.
+    # ``instance`` is the explicit owner for unbound provisioning and quarantines groups created before 0268.
     # A bound token uses ``sso:<configuration UUID>``; routers compare this key before exposing the row.
     authority_key: Mapped[str] = mapped_column(
         String(40), nullable=False, default="instance", server_default="instance"

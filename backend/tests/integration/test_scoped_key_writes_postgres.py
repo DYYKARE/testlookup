@@ -17,8 +17,10 @@ The rule now:
   (``takes_scoped_key_writes``): ``POST /api/v1/keys``, ``DELETE /api/v1/keys/{key_id}``;
 * the ingest routes authenticate through their own dependencies and never
   reach the rule;
-* ``POST /api/v1/keys`` refuses a scope outside ``stream:write``,
-  ``project:write``, ``project:admin`` with a 422.
+* ``POST /api/v1/keys`` refuses a scope outside ``project:read``,
+  ``stream:write``, ``project:write``, ``project:admin`` with a 422
+  (``project:read``, enterprise roles E01: "reads only" -- a scoped key without
+  a write scope, so every write is refused).
 
 Legacy (empty-scope) keys and JWTs are unchanged.
 
@@ -55,6 +57,7 @@ def _env(name: str) -> str:
 _KEYS = {
     "stream": (["stream:write"], True),
     "stream_unbound": (["stream:write"], False),
+    "reader": (["project:read"], True),
     "writer": (["project:write"], True),
     "writer_unbound": (["project:write"], False),
     "admin": (["project:admin"], True),
@@ -186,7 +189,7 @@ def test_every_non_safe_method_has_a_door():
     assert methods == {"POST", "PUT", "PATCH", "DELETE"}
 
 
-@pytest.mark.parametrize("key", ["stream", "stream_unbound"])
+@pytest.mark.parametrize("key", ["stream", "stream_unbound", "reader"])
 @pytest.mark.parametrize("door", _DOORS)
 async def test_a_key_without_a_write_scope_cannot_write(world, door, key):
     from app.core.deps import PROJECT_WRITE_SCOPE_DETAIL
@@ -352,7 +355,7 @@ async def test_an_unenforced_scope_name_is_refused(world, scopes, caller):
 
 
 @pytest.mark.parametrize("scopes", [
-    ["stream:write"], ["project:write"], ["project:admin"],
+    ["project:read"], ["stream:write"], ["project:write"], ["project:admin"],
     ["stream:write", "project:write"], [],
 ])
 async def test_every_enforced_scope_name_is_mintable(world, scopes):
@@ -364,7 +367,8 @@ async def test_every_enforced_scope_name_is_mintable(world, scopes):
     assert resp.json()["scopes"] == scopes
 
 
-async def test_the_vocabulary_is_the_three_enforced_scopes():
+async def test_the_vocabulary_is_the_four_enforced_scopes():
     from app.core.deps import API_KEY_SCOPES
 
-    assert list(API_KEY_SCOPES) == ["stream:write", "project:write", "project:admin"]
+    # E01 added project:read (an AI agent's usual key scope; it grants no write, see the cannot-write test).
+    assert list(API_KEY_SCOPES) == ["project:read", "stream:write", "project:write", "project:admin"]

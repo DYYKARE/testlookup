@@ -7091,6 +7091,69 @@ class ApiKeyCreatedResponse(ApiKeyResponse):
     raw_key: str
 
 
+# ── AI agent principals (enterprise roles E01-S02/S03) ───────────────────────
+
+
+class AgentPrincipalCreate(BaseModel):
+    """Register an AI agent for a human sponsor, limited to named projects and permissions."""
+    name: str = Field(..., min_length=1, max_length=100, description="Shown wherever the agent acts")
+    purpose: str = Field(..., min_length=1, max_length=2000, description="What the agent is for")
+    sponsor_user_id: uuid.UUID = Field(..., description="The human accountable for the agent")
+    project_ids: List[uuid.UUID] = Field(..., min_length=1, max_length=50)
+    permissions: List[str] = Field(
+        default_factory=list, max_length=60,
+        description="Permission grants, applied in every listed project (reads come with the AGENT role)",
+    )
+    expires_days: int = Field(90, ge=1, le=365, description="Days until the agent stops working (default 90)")
+
+
+class AgentPrincipalUpdate(BaseModel):
+    """Change an agent's grants, projects, purpose or expiry. Omitted fields stay as they are."""
+    purpose: Optional[str] = Field(None, min_length=1, max_length=2000)
+    project_ids: Optional[List[uuid.UUID]] = Field(None, min_length=1, max_length=50)
+    permissions: Optional[List[str]] = Field(None, max_length=60)
+    expires_days: Optional[int] = Field(None, ge=1, le=365, description="Days from now")
+
+
+class AgentPrincipalRevoke(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
+class AgentProjectGrant(BaseModel):
+    project_id: uuid.UUID
+    project_name: Optional[str] = None
+    permissions: List[str]
+
+
+class AgentPrincipalResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    username: str
+    purpose: Optional[str] = None
+    sponsor_user_id: uuid.UUID
+    sponsor_username: Optional[str] = None
+    sponsor_active: bool
+    is_active: bool
+    expires_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    projects: List[AgentProjectGrant]
+    active_key_count: int = 0
+    last_used_at: Optional[datetime] = None
+
+
+class AgentPrincipalRevokeAllResponse(BaseModel):
+    revoked_agents: int
+    revoked_keys: int
+
+
+class AgentKeyCreate(BaseModel):
+    """An agent key: always bound to one project, always scoped, always expiring."""
+    project_id: uuid.UUID
+    name: str = Field("agent key", min_length=1, max_length=100)
+    scopes: List[str] = Field(..., min_length=1, description="project:read, project:write and/or stream:write")
+    expires_days: int = Field(7, ge=1, le=30, description="Days until the key expires (default 7, at most 30)")
+
+
 # ── Release Council Schemas ──────────────────────────────────────────────────
 
 class OverrideAuditEntry(BaseModel):

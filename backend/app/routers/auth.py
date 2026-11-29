@@ -12,6 +12,7 @@ from limits import parse as parse_rate_limit
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.agent_principals import is_agent
 from app.core.config import settings
 from app.core.deps import get_current_active_user, oauth2_scheme, require_interactive_session
 from app.core.security import (
@@ -528,6 +529,9 @@ async def login(
     if user is not None and lock_expires is not None:
         logger.warning("Sign-in refused, account locked (user_id=%s)", user.id)
         raise _locked_response(lock_expires)
+    # Before the password branch: an agent's password is random and unusable, and a failure here must not
+    # count towards (or reveal) anything about the account.
+    _refuse_agent_sign_in(user)
 
     if not user or not password_ok:
         # W31 E-10: never the typed username / e-mail — the account id when there is one
@@ -675,6 +679,17 @@ _DEV_ROLE_DEFAULTS: dict[UserRole, dict] = {
 }
 
 
+def _refuse_agent_sign_in(user: User | None) -> None:
+    """E01-S03: an AI agent never signs in (no password, dev, demo, refresh or SSO session); it uses the
+    project-bound, scoped, expiring keys of ``POST /api/v1/agent-principals/{id}/keys``. One generic 401."""
+    if user is not None and is_agent(user):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 async def _get_or_create_dev_user(
     db: AsyncSession,
     target_role: UserRole,
@@ -772,6 +787,7 @@ async def dev_login(
     )
     await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     await db.refresh(user)
+    _refuse_agent_sign_in(user)
 
     # dev-login skips the password, so it would also skip the second factor.
     # It is already unreachable outside APP_ENV=development, but "the dev
@@ -844,6 +860,7 @@ async def demo_login(db: AsyncSession = Depends(get_db)):
     # issuer (tests/regression/test_auth_session_serialization.py).
     await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     await db.refresh(user)
+    _refuse_agent_sign_in(user)
 
     role = getattr(user.role, "value", user.role)
     if role == UserRole.ADMIN.value or user.is_service_account or user.mfa_enabled:
@@ -950,7 +967,7 @@ async def refresh_tokens(
     result = await db.execute(select(User).where(User.id == uid).with_for_update())
     user = result.scalar_one_or_none()
 
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or is_agent(user):
         raise credentials_exception
 
     # Re-evaluate MFA on every refresh. A password-only session that now needs a

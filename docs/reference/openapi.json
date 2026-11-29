@@ -4963,6 +4963,46 @@
         "title": "AgentInvokeRequest",
         "type": "object"
       },
+      "AgentKeyCreate": {
+        "description": "An agent key: always bound to one project, always scoped, always expiring.",
+        "properties": {
+          "expires_days": {
+            "default": 7,
+            "description": "Days until the key expires (default 7, at most 30)",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Expires Days",
+            "type": "integer"
+          },
+          "name": {
+            "default": "agent key",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "project:read, project:write and/or stream:write",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "scopes"
+        ],
+        "title": "AgentKeyCreate",
+        "type": "object"
+      },
       "AgentMemoryEntryResponse": {
         "description": "Single memory entry returned to the client.",
         "properties": {
@@ -5481,6 +5521,309 @@
           "issues"
         ],
         "title": "AgentPipelineStageQuality",
+        "type": "object"
+      },
+      "AgentPrincipalCreate": {
+        "description": "Register an AI agent for a human sponsor, limited to named projects and permissions.",
+        "properties": {
+          "expires_days": {
+            "default": 90,
+            "description": "Days until the agent stops working (default 90)",
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Expires Days",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Shown wherever the agent acts",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "permissions": {
+            "description": "Permission grants, applied in every listed project (reads come with the AGENT role)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "title": "Permissions",
+            "type": "array"
+          },
+          "project_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Project Ids",
+            "type": "array"
+          },
+          "purpose": {
+            "description": "What the agent is for",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "sponsor_user_id": {
+            "description": "The human accountable for the agent",
+            "format": "uuid",
+            "title": "Sponsor User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "purpose",
+          "sponsor_user_id",
+          "project_ids"
+        ],
+        "title": "AgentPrincipalCreate",
+        "type": "object"
+      },
+      "AgentPrincipalResponse": {
+        "properties": {
+          "active_key_count": {
+            "default": 0,
+            "title": "Active Key Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/AgentProjectGrant"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "sponsor_active": {
+            "title": "Sponsor Active",
+            "type": "boolean"
+          },
+          "sponsor_user_id": {
+            "format": "uuid",
+            "title": "Sponsor User Id",
+            "type": "string"
+          },
+          "sponsor_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sponsor Username"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "username",
+          "sponsor_user_id",
+          "sponsor_active",
+          "is_active",
+          "projects"
+        ],
+        "title": "AgentPrincipalResponse",
+        "type": "object"
+      },
+      "AgentPrincipalRevoke": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "AgentPrincipalRevoke",
+        "type": "object"
+      },
+      "AgentPrincipalRevokeAllResponse": {
+        "properties": {
+          "revoked_agents": {
+            "title": "Revoked Agents",
+            "type": "integer"
+          },
+          "revoked_keys": {
+            "title": "Revoked Keys",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revoked_agents",
+          "revoked_keys"
+        ],
+        "title": "AgentPrincipalRevokeAllResponse",
+        "type": "object"
+      },
+      "AgentPrincipalUpdate": {
+        "description": "Change an agent's grants, projects, purpose or expiry. Omitted fields stay as they are.",
+        "properties": {
+          "expires_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days from now",
+            "title": "Expires Days"
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 60,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permissions"
+          },
+          "project_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Ids"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          }
+        },
+        "title": "AgentPrincipalUpdate",
+        "type": "object"
+      },
+      "AgentProjectGrant": {
+        "properties": {
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          }
+        },
+        "required": [
+          "project_id",
+          "permissions"
+        ],
+        "title": "AgentProjectGrant",
         "type": "object"
       },
       "AgentRunSummaryResponse": {
@@ -20148,7 +20491,12 @@
           "API_KEY_REVOKED",
           "SCIM_DELETE_ACTION_UPDATED",
           "SCIM_ERASURE_REFUSED",
-          "SCIM_USER_ERASURE_STARTED"
+          "SCIM_USER_ERASURE_STARTED",
+          "AGENT_REGISTERED",
+          "AGENT_UPDATED",
+          "AGENT_REVOKED",
+          "AGENT_KEY_CREATED",
+          "AGENT_SPONSOR_DEACTIVATED"
         ],
         "title": "IdentityEventType",
         "type": "string"
@@ -55001,6 +55349,523 @@
         ]
       }
     },
+    "/api/v1/agent-principals": {
+      "get": {
+        "description": "Every agent (administrators), or the agents the caller sponsors (``mine=true``).",
+        "operationId": "list_agent_principals_api_v1_agent_principals_get",
+        "parameters": [
+          {
+            "description": "Only the agents I sponsor",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the agents I sponsor",
+              "title": "Mine",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Administrators: only this person's agents",
+            "in": "query",
+            "name": "sponsor_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Administrators: only this person's agents",
+              "title": "Sponsor User Id"
+            }
+          },
+          {
+            "description": "At most this many agents, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "At most this many agents, newest first",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentPrincipalResponse"
+                  },
+                  "title": "Response List Agent Principals Api V1 Agent Principals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "List Agent Principals",
+        "tags": [
+          "AI Agent Principals"
+        ]
+      },
+      "post": {
+        "description": "Register an agent for a sponsor: never more than the sponsor holds, never a forbidden permission.",
+        "operationId": "register_agent_principal_api_v1_agent_principals_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPrincipalCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPrincipalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Register Agent Principal",
+        "tags": [
+          "AI Agent Principals"
+        ]
+      }
+    },
+    "/api/v1/agent-principals/revoke-all": {
+      "post": {
+        "description": "Incident response: deactivate every agent and revoke every agent key.",
+        "operationId": "revoke_all_agent_principals_api_v1_agent_principals_revoke_all_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPrincipalRevoke"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPrincipalRevokeAllResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Revoke All Agent Principals",
+        "tags": [
+          "AI Agent Principals"
+        ]
+      }
+    },
+    "/api/v1/agent-principals/{agent_id}": {
+      "get": {
+        "operationId": "get_agent_principal_api_v1_agent_principals__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPrincipalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get Agent Principal",
+        "tags": [
+          "AI Agent Principals"
+        ]
+      },
+      "patch": {
+        "operationId": "update_agent_principal_api_v1_agent_principals__agent_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPrincipalUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPrincipalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Update Agent Principal",
+        "tags": [
+          "AI Agent Principals"
+        ]
+      }
+    },
+    "/api/v1/agent-principals/{agent_id}/keys": {
+      "post": {
+        "description": "Mint the agent a key bound to one of its projects, scoped and expiring. Shown once.",
+        "operationId": "create_agent_key_api_v1_agent_principals__agent_id__keys_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentKeyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyCreatedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Create Agent Key",
+        "tags": [
+          "AI Agent Principals"
+        ]
+      }
+    },
+    "/api/v1/agent-principals/{agent_id}/revoke": {
+      "post": {
+        "operationId": "revoke_agent_principal_api_v1_agent_principals__agent_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPrincipalRevoke"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPrincipalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Revoke Agent Principal",
+        "tags": [
+          "AI Agent Principals"
+        ]
+      }
+    },
     "/api/v1/agents/active-runs": {
       "get": {
         "description": "Get all currently monitored live test runs.\n\nEnriches each Redis-state row with ``run_seq`` (per-(project,\nprimary_suite_name) human-readable run number) by resolving each\nrun's canonical TestRun.id. ``run_seq`` is null when the run's\nTestRun row doesn't exist yet — the Phase 4.5 incremental drain\ncreates it within ~30s of the first event, so very-new active\nsessions fall through to the SDK ``build_number`` on the UI.\n\nTenant-scoped: a non-ADMIN caller only sees live runs whose project\nthey can access. ``RedisLiveRunState`` stores ``project_id`` on every\nstate row, so the filter is in-memory (no DB round trip). Without this,\nthe endpoint leaked every tenant's live run (slug, build number, counts,\ntiming) to any authenticated user — the ``/active-runs/{run_id}`` sibling\nalready gates on ``require_run_access`` but the list did not.",
@@ -78573,7 +79438,7 @@
     },
     "/api/v1/projects/{project_id}/default-qa-lead/reset-password": {
       "post": {
-        "description": "Reset the project's auto-provisioned QA-lead account password.\n\nA QA lead (or admin) of the project can call this — the account is a\nshared, per-project triage inbox, not a personal user, so rotating\nits password is a routine project-admin task. It is a QA_LEAD login,\nso nobody below that role may obtain it.\n\nIdempotently provisions the QA-lead user first if it doesn't exist\nyet (covers projects created before this feature shipped). Returns\nthe new password so the operator can hand it off; the response is\nnot persisted anywhere else.",
+        "description": "Reset the project's auto-provisioned QA-lead account password.\n\nAdministrators only (D-82). The account is a shared, per-project\ntriage inbox, not a personal user: its password is a QA_LEAD login\nwhose actions are recorded under the shared account rather than a\nperson, so giving one out is an admin decision.\n\nIdempotently provisions the QA-lead user first if it doesn't exist\nyet (covers projects created before this feature shipped). Returns\nthe new password so the operator can hand it off; the response is\nnot persisted anywhere else.",
         "operationId": "reset_default_qa_lead_password_endpoint_api_v1_projects__project_id__default_qa_lead_reset_password_post",
         "parameters": [
           {

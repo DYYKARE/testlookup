@@ -16,6 +16,7 @@ from app.routers import (
     agent_investigations,
     agent_invoke,
     agent_actions,
+    agent_principals,
     agent_memory,
     agents,
     ai_evaluation,
@@ -298,6 +299,7 @@ PROTECTED_ROUTERS: Sequence[APIRouter] = (
     defect_jira.router,                # PMF US-6.1/6.3: one-click Jira defects (project-scoped)
     agent_investigations.router,       # AI-1/AI-3: Investigator + agent policies + agent-runs ledger
     agent_actions.router,               # Generic typed action proposal review ledger
+    agent_principals.router,            # AI agents as governed principals (enterprise roles E01)
     reviews.router,                    # E8.2: human review gate for AI reports
     fixer.router,                      # AI-2: the Fixer — config + run + fix-attempts
     # W07 FAIL-10: /projects/{project_id}/classification-hints[/preview|/{hint_id}].

@@ -160,6 +160,28 @@ def test_deep_findings_displays_the_root_cause(mcp_request):
     assert "Unrendered tail." not in result
 
 
+def test_deep_findings_do_not_print_the_failed_explanation_note_as_a_cause(mcp_request):
+    """Homelab scratch run (2026-11-28): "Category: FLAKY | Confidence: 95%" above
+    "Root Cause: AI analysis could not complete ... (invalid_json)"."""
+    note = ("AI analysis could not complete. Reason: Could not parse structured output from agent "
+            "(invalid_json). Manual investigation required.")
+
+    def backend(request):
+        return httpx.Response(200, json=[
+            {"cluster_id": "cl_003", "root_cause": note, "failure_category": "FLAKY", "confidence_score": 95,
+             "origin": "pipeline"},
+            {"cluster_id": "cl_002", "root_cause": "The total is off by 3.", "failure_category": "PRODUCT_BUG",
+             "confidence_score": 80, "origin": "pipeline"},
+        ])
+
+    result = mcp_request(backend, "get_deep_findings", {"run_id": RUN})
+
+    assert "could not complete" not in result and "invalid_json" not in result
+    assert "not available: the explanation step failed" in result
+    assert "classifier's, not an explanation" in result
+    assert "The total is off by 3." in result and "Confidence:** 95%" in result
+
+
 def test_deep_clusters_returns_empty_or_bounded_evidence(mcp_request):
     error = "Checkout connection timed out. " * 8 + "Unrendered tail."
     clusters = []

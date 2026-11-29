@@ -192,6 +192,44 @@ sample of write routes and checks the answers match the file.
 (`useMyPermissions().can(...)`); the server stays the authority.
 
 
+### AI agents as principals (enterprise roles E01)
+
+An AI agent is a `users` row with `principal_type = 'agent'`, the role `AGENT`
+and a human **sponsor** (`users.sponsor_user_id`, `ON DELETE RESTRICT`;
+`ck_users_principal_type` keeps the three together; migration `0267`).
+`backend/app/core/agent_principals.py` decides what it may do:
+
+- **Authentication**: only an agent key, minted by
+  `POST /api/v1/agent-principals/{id}/keys` (an administrator or the sponsor):
+  bound to one of the agent's projects, scoped (`project:read` /
+  `project:write` / `stream:write`, never `project:admin`), expiring (at most
+  30 days, never after the agent). `_validate_api_key` refuses (401, one
+  generic message) an agent key that is unbound, unscoped or never-expiring,
+  an expired agent, an inactive or erased sponsor, and everything while the
+  `agent_principals` flag is off (the kill switch). Every sign-in path
+  (password, dev, demo, refresh, SSO, MFA) refuses an agent, and
+  `get_current_user` refuses a session token that names one. An agent cannot
+  mint keys (`POST /api/v1/keys` refuses it, and refuses to mint for it).
+- **Authorization**: rank VIEWER on every route. In its key's project its
+  permissions are `(AGENT base ∪ registered grants) ∩ the sponsor's effective
+  permissions there ∖ AGENT_FORBIDDEN`, computed once per request
+  (`permissions.agent_effective_grants`, `agent_permission_grants`); anywhere
+  else, nothing. `_instance_holds`, `_requirements_refusal`,
+  `_project_permission_held` and `GET /api/v1/me/permissions` take this path
+  whenever `principal_type` is `agent`, whatever the role string says.
+- **Registration** (`/api/v1/agent-principals`, an administrator, never a
+  project-bound key or an agent) refuses a grant in `AGENT_FORBIDDEN` and a
+  grant the sponsor lacks in any listed project. Deactivating or erasing the
+  sponsor revokes the agents and their keys in the same transaction (users
+  routes, SCIM, erasure); the runtime sponsor check covers any other path.
+  Every change writes an identity event (actor, grants before and after) and
+  a project activity event.
+
+`backend/tests/test_agent_principals.py` drives all of this through the real
+routes; `backend/tests/test_agent_effective_permissions_property.py` checks
+the intersection over random grants.
+
+
 ### The ratchet's blind spot — ids that don't arrive in the path
 
 `tests/test_architectural_authorization.py` matches routers whose **path**

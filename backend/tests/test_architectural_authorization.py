@@ -1493,7 +1493,7 @@ GLOBAL_PATH_PARAMS: dict[str, str] = {
         "project: get_eval_run checks get_accessible_project_ids and answers 404 otherwise; "
         "a run with no project is instance-level"
     ),
-    # W20 ADM-09: /scim/v2/Groups/{group_id}. A SCIM group has no project owner, but 0267 gives it a non-null
+    # W20 ADM-09: /scim/v2/Groups/{group_id}. A SCIM group has no project owner, but 0268 gives it a non-null
     # provisioning authority; every route combines the id with the authenticated token's directory authority.
     "group_id": "a directory-owned SCIM group, scoped by the authenticated SCIM token's authority",
     # W25a HYG-04: GET /admin/maintenance/suite-membership-parity/{parity_run_id}. Not ``run_id``: that

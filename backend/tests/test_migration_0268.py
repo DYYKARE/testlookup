@@ -1,11 +1,11 @@
-"""Migration 0267: scoped SCIM groups and fail-closed directory credential retirement."""
+"""Migration 0268: scoped SCIM groups and fail-closed directory credential retirement."""
 from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
 from unittest.mock import MagicMock
 
-M = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0267_scim_group_authorities.py"
+M = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0268_scim_group_authorities.py"
 
 
 def _load(name: str):
@@ -21,8 +21,8 @@ def _executed_sql(mod) -> str:
 
 
 def test_upgrade_quarantines_legacy_groups_and_scopes_names():
-    mod = _load("m0267_up")
-    assert (mod.revision, mod.down_revision) == ("0267", "0266")
+    mod = _load("m0268_up")
+    assert (mod.revision, mod.down_revision) == ("0268", "0267")
     mod.upgrade()
 
     (added,) = mod.op.add_column.call_args_list
@@ -50,7 +50,7 @@ def test_upgrade_quarantines_legacy_groups_and_scopes_names():
 
 
 def test_downgrade_keeps_authority_until_global_names_are_proven_unique():
-    mod = _load("m0267_down")
+    mod = _load("m0268_down")
     mod.downgrade()
 
     sql = _executed_sql(mod)

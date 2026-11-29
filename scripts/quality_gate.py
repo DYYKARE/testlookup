@@ -2660,8 +2660,15 @@ _AI_WORD_ALLOWED: dict[tuple[str, str], str] = {
         'governed agents such as the Investigator are model-only',
     ('frontend/src/pages/settings/AIAgentsPage.tsx', 'AI Agents'):
         "the AI Agents settings page's own name",
+    ('frontend/src/pages/settings/AIAgentsPage.tsx', 'AI agents'):
+        "the same page's tab bar label (enterprise roles E01): it names the page",
     ('frontend/src/pages/settings/AIConfigPage.tsx', 'LLM (AI Agent)'):
         'the LLM mode option, which is a model',
+    ('frontend/src/pages/settings/AIConfigPage.tsx',
+     'Machine Learning and Rules-Based change how failures are analysed and turn off Ask AI. '
+     'Buttons that write with a model, such as AI Create Plan and AI Generate Test Cases, still use '
+     'the configured model. To keep those on a local model, turn on offline mode.'):
+        'D-58: names Ask AI, AI Create Plan and AI Generate Test Cases by their labels; each runs only on a model',
     ('frontend/src/pages/settings/AIConfigPage.tsx', 'Could not load AI configuration'):
         "the AI settings page's own name",
     ('frontend/src/pages/settings/AIConfigPage.tsx', 'AI configuration saved'):

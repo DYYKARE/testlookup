@@ -25,14 +25,14 @@ During a rolling upgrade, old application replicas still load groups globally.
 The database default only stamps their new groups as instance-owned; every
 replica must be upgraded before operators rely on directory group isolation.
 
-Revision ID: 0267
-Revises: 0266
+Revision ID: 0268
+Revises: 0267
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0267"
-down_revision = "0266"
+revision = "0268"
+down_revision = "0267"
 branch_labels = None
 depends_on = None
 

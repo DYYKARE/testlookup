@@ -459,10 +459,10 @@ Reset Default Qa Lead Password Endpoint
 
 Reset the project's auto-provisioned QA-lead account password.
 
-A QA lead (or admin) of the project can call this — the account is a
-shared, per-project triage inbox, not a personal user, so rotating
-its password is a routine project-admin task. It is a QA_LEAD login,
-so nobody below that role may obtain it.
+Administrators only (D-82). The account is a shared, per-project
+triage inbox, not a personal user: its password is a QA_LEAD login
+whose actions are recorded under the shared account rather than a
+person, so giving one out is an admin decision.
 
 Idempotently provisions the QA-lead user first if it doesn't exist
 yet (covers projects created before this feature shipped). Returns
