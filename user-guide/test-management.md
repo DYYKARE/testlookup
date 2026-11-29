@@ -108,7 +108,7 @@ Every project gets a **default QA-lead** account automatically when it is create
 
 - Many unrouted failures sit on that synthetic account. QA leads' Inbox opens on the **team** scope for this reason.
 - Configure real suite owners and ownership rules to route future failures to people.
-- An administrator can choose a different default QA lead under **Members & access**; a QA lead can reset the synthetic account's password there if someone needs to sign in as it.
+- An administrator can choose a different default QA lead under **Members & access**; only an administrator can reset the synthetic account's password there (**Reset QA Lead password**), if someone needs to sign in as it. It is a shared login: what that person does is recorded under the shared account, not their own name.
 
 ## Recommended setup order
 

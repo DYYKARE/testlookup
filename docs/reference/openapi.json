@@ -78573,7 +78573,7 @@
     },
     "/api/v1/projects/{project_id}/default-qa-lead/reset-password": {
       "post": {
-        "description": "Reset the project's auto-provisioned QA-lead account password.\n\nA QA lead (or admin) of the project can call this — the account is a\nshared, per-project triage inbox, not a personal user, so rotating\nits password is a routine project-admin task. It is a QA_LEAD login,\nso nobody below that role may obtain it.\n\nIdempotently provisions the QA-lead user first if it doesn't exist\nyet (covers projects created before this feature shipped). Returns\nthe new password so the operator can hand it off; the response is\nnot persisted anywhere else.",
+        "description": "Reset the project's auto-provisioned QA-lead account password.\n\nAdministrators only (D-82). The account is a shared, per-project\ntriage inbox, not a personal user: its password is a QA_LEAD login\nwhose actions are recorded under the shared account rather than a\nperson, so giving one out is an admin decision.\n\nIdempotently provisions the QA-lead user first if it doesn't exist\nyet (covers projects created before this feature shipped). Returns\nthe new password so the operator can hand it off; the response is\nnot persisted anywhere else.",
         "operationId": "reset_default_qa_lead_password_endpoint_api_v1_projects__project_id__default_qa_lead_reset_password_post",
         "parameters": [
           {

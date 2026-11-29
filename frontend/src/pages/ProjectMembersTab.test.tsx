@@ -176,6 +176,28 @@ describe('ProjectMembersTab — Default QA Lead', () => {
     ).toBeInTheDocument()
   })
 
+  // D-82 (owner decision 2026-11-28): the shared QA-lead login is handed out by an admin only.
+  it('offers Reset QA Lead password to an admin only, and says it is a shared login', async () => {
+    await renderAndPickProject({
+      isAdmin: false,
+      project: makeProject({ default_qa_lead_user_id: QA_LEAD_ID }),
+      members: [makeMember('QA_LEAD')],
+    })
+    expect(await screen.findByText('The project’s shared QA-lead login is reset by an administrator.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reset QA Lead password' })).not.toBeInTheDocument()
+  })
+
+  it('tells an admin the reset creates a shared login recorded under the account, not a person', async () => {
+    await renderAndPickProject({
+      isAdmin: true,
+      project: makeProject({ default_qa_lead_user_id: QA_LEAD_ID }),
+      members: [makeMember('QA_LEAD')],
+    })
+    expect(await screen.findByRole('button', { name: 'Reset QA Lead password' })).toBeInTheDocument()
+    expect(screen.getByText(/This is a shared login\. Whoever has the password signs in as this project’s QA lead/)).toBeInTheDocument()
+    expect(screen.queryByText(/reset by an administrator/)).not.toBeInTheDocument()
+  })
+
   it('disables Save until the draft diverges from the persisted value', async () => {
     await renderAndPickProject({
       isAdmin: true,
@@ -266,7 +288,8 @@ describe('ProjectMembersTab in the page (W27b)', () => {
     fireEvent.click(trigger)
     expect(mockResetQaLead, 'the trigger sends nothing').not.toHaveBeenCalled()
     const strip = document.querySelector('[data-inline-confirm]') as HTMLElement
-    expect(trigger.parentElement?.nextElementSibling?.contains(strip), 'right under the footer row').toBe(true)
+    // D-82: the footer now holds the shared-login note under the button row.
+    expect(trigger.closest('[data-qa-lead-reset-footer]')?.nextElementSibling?.contains(strip), 'right under the footer').toBe(true)
     expect(strip.querySelector('p')?.textContent).toBe(
       'Reset the password of this project’s auto-provisioned QA Lead user? The new password will be displayed once — copy it before closing.',
     )
