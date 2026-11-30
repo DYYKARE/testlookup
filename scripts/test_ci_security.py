@@ -8,6 +8,7 @@ PR in silence, which is the state M23 found (no PR scanning at all).
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -1007,6 +1008,7 @@ _VERIFY_DOCS = (
     ".github/workflows/ci.yml",
     ".github/workflows/offline-bundle.yml",
 )
+_INSTALL_BOOTSTRAP = ROOT / "scripts/release/install-bootstrap.sh"
 _INSTALL_BOOTSTRAP_DOCS = (
     "README.md",
     "GETTING_STARTED.md",
@@ -1079,27 +1081,24 @@ def test_the_documented_attestation_checks_name_the_signing_workflow_and_main() 
 def test_the_documented_installer_is_authenticated_before_bash() -> None:
     """The primary paths select one eligible immutable release and perform both
     independent installer checks before Bash interprets downloaded bytes."""
-    for rel in _INSTALL_BOOTSTRAP_DOCS:
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        assert "raw.githubusercontent.com/test-intelligence/testlookup/main/install.sh |" not in text
-        assert "gh auth login" in text and "GH_TOKEN" in text
-        assert ".immutable == true" in text
-        assert 'index("install.sh")' in text
-        assert 'index("testlookup-offline-\\($tag | ltrimstr("v")).intoto.jsonl")' in text
-        assert 'releases/tags/${TL_INSTALLER_VERSION}' in text
-        assert 'gh api --paginate "repos/${TL_REPOSITORY}/releases?per_page=100"' in text
-        download = text.index('gh release download "$TL_INSTALLER_VERSION"')
-        release_verify = text.index('gh release verify-asset "$TL_INSTALLER_VERSION"', download)
-        provenance_verify = text.index('gh attestation verify "$TL_BOOTSTRAP/install.sh"', release_verify)
-        execute = text.index('bash "$TL_BOOTSTRAP/install.sh"', provenance_verify)
-        assert download < release_verify < provenance_verify < execute, rel
-        command = text[release_verify:execute + len('bash "$TL_BOOTSTRAP/install.sh"')]
-        assert 'verify-asset "$TL_INSTALLER_VERSION" "$TL_BOOTSTRAP/install.sh"' in command
-        assert "--repo test-intelligence/testlookup" in command
-        assert "--signer-workflow test-intelligence/testlookup/.github/workflows/offline-bundle.yml" in command
-        assert "--source-ref refs/heads/main" in command
-        assert 'TL_REF="$TL_INSTALLER_VERSION"' in command
-        assert 'TESTLOOKUP_VERSION="$TL_INSTALLER_VERSION"' in command
+    text = _INSTALL_BOOTSTRAP.read_text(encoding="utf-8")
+    assert ".immutable == true" in text
+    assert 'index("install.sh")' in text
+    assert 'index("testlookup-offline-\\($tag | ltrimstr("v")).intoto.jsonl")' in text
+    assert 'releases/tags/${TL_INSTALLER_VERSION}' in text
+    assert 'gh api --paginate "repos/${TL_REPOSITORY}/releases?per_page=100"' in text
+    download = text.index('gh release download "$TL_INSTALLER_VERSION"')
+    release_verify = text.index('gh release verify-asset "$TL_INSTALLER_VERSION"', download)
+    provenance_verify = text.index('gh attestation verify "$TL_BOOTSTRAP/install.sh"', release_verify)
+    execute = text.index('bash "$TL_BOOTSTRAP/install.sh"', provenance_verify)
+    assert download < release_verify < provenance_verify < execute
+    command = text[release_verify:execute + len('bash "$TL_BOOTSTRAP/install.sh"')]
+    assert 'verify-asset "$TL_INSTALLER_VERSION" "$TL_BOOTSTRAP/install.sh"' in command
+    assert "--repo test-intelligence/testlookup" in command
+    assert "--signer-workflow test-intelligence/testlookup/.github/workflows/offline-bundle.yml" in command
+    assert "--source-ref refs/heads/main" in command
+    assert 'TL_REF="$TL_INSTALLER_VERSION"' in command
+    assert 'TESTLOOKUP_VERSION="$TL_INSTALLER_VERSION"' in command
 
     for rel in (
         "docker-compose.release.yml",
@@ -1109,16 +1108,33 @@ def test_the_documented_installer_is_authenticated_before_bash() -> None:
         assert "raw.githubusercontent.com/test-intelligence/testlookup/main/install.sh |" not in text
 
 
-def _documented_installer_bootstrap() -> str:
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    marker = text.index("TL_RELEASE_FILTER=")
-    start = text.rfind("```bash\n", 0, marker) + len("```bash\n")
+def _documented_installer_command(path: str = "README.md") -> str:
+    text = (ROOT / path).read_text(encoding="utf-8")
+    marker = text.index("test-intelligence/testlookup/git/blobs/")
+    start = text.rindex("```bash\n", 0, marker) + len("```bash\n")
     end = text.index("\n```", marker)
     return text[start:end]
 
 
+def test_install_guides_pin_the_same_bootstrap_in_one_command() -> None:
+    data = _INSTALL_BOOTSTRAP.read_bytes()
+    blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+    fetch = (
+        "gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' "
+        f"repos/test-intelligence/testlookup/git/blobs/{blob}"
+    )
+    for rel in _INSTALL_BOOTSTRAP_DOCS:
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert "gh auth login" in text and "GH_TOKEN" in text
+        assert "raw.githubusercontent.com/test-intelligence/testlookup/main/install.sh |" not in text
+        profile = "" if rel == "docs/operations/deploy-compose.md" else "TL_PROFILE=demo "
+        assert _documented_installer_command(rel) == (
+            f'(installer="$({fetch})" && {profile}bash -c "$installer")'
+        )
+
+
 def _write_installer_bootstrap_stubs(directory: Path) -> Path:
-    """Provide deterministic gh and Bash boundaries for the documented block.
+    """Provide deterministic gh and Bash boundaries for the documented command.
 
     The gh API stub returns post-`--jq` output: v0.1.0 represents the current
     immutable release without installer assets, while v0.2.0 is eligible.
@@ -1131,6 +1147,13 @@ def _write_installer_bootstrap_stubs(directory: Path) -> Path:
 set -eu
 printf 'gh\t%s\n' "$*" >> "$GH_LOG"
 case "$1:$2" in
+  api:--hostname)
+    if [ "$GH_SCENARIO" = bootstrap_fetch_failure ]; then
+      printf '%s\n' 'printf "partial bootstrap executed\n" >> "$GH_LOG"'
+      exit 1
+    fi
+    cat "$TL_BOOTSTRAP_SOURCE"
+    ;;
   api:--paginate)
     case "$*" in
       *'.immutable == true'*'index("install.sh")'*'testlookup-offline-'*) ;;
@@ -1155,7 +1178,10 @@ case "$1:$2" in
       shift
     done
     mkdir -p "$destination"
-    printf '# installer fixture\n' > "$destination/install.sh"
+    cat > "$destination/install.sh" <<'INSTALLER'
+printf 'bash\tTL_REF=%s\tTESTLOOKUP_VERSION=%s\tTL_PROFILE=%s\t%s\n' \
+  "${TL_REF:-}" "${TESTLOOKUP_VERSION:-}" "${TL_PROFILE:-}" "$*" >> "$GH_LOG"
+INSTALLER
     : > "$destination/testlookup-offline-${tag#v}.intoto.jsonl"
     ;;
   release:verify-asset)
@@ -1170,14 +1196,6 @@ esac
         encoding="utf-8",
     )
     gh.chmod(0o755)
-    bash = bin_dir / "bash"
-    bash.write_text(
-        "#!/bin/sh\n"
-        "printf 'bash\\tTL_REF=%s\\tTESTLOOKUP_VERSION=%s\\tTL_PROFILE=%s\\t%s\\n' "
-        '"${TL_REF:-}" "${TESTLOOKUP_VERSION:-}" "${TL_PROFILE:-}" "$*" >> "$GH_LOG"\n',
-        encoding="utf-8",
-    )
-    bash.chmod(0o755)
     return bin_dir
 
 
@@ -1185,10 +1203,11 @@ def _run_documented_installer_bootstrap(
     directory: Path,
     scenario: str,
     version: str | None = None,
+    doc: str = "README.md",
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     directory.mkdir(parents=True, exist_ok=True)
     script = directory / "bootstrap.sh"
-    script.write_text(_documented_installer_bootstrap(), encoding="utf-8")
+    script.write_text(_documented_installer_command(doc), encoding="utf-8")
     log = directory / "commands.log"
     bin_dir = _write_installer_bootstrap_stubs(directory)
     env = os.environ.copy()
@@ -1196,7 +1215,9 @@ def _run_documented_installer_bootstrap(
         "PATH": f"{bin_dir}:{env['PATH']}",
         "GH_LOG": str(log),
         "GH_SCENARIO": scenario,
+        "TL_BOOTSTRAP_SOURCE": str(_INSTALL_BOOTSTRAP),
     })
+    env.pop("TL_PROFILE", None)
     if version is None:
         env.pop("TL_INSTALLER_VERSION", None)
     else:
@@ -1223,6 +1244,27 @@ def test_installer_bootstrap_skips_v010_without_assets(tmp_path: Path) -> None:
     assert "gh\trelease verify-asset v0.2.0" in commands
     assert "gh\tattestation verify" in commands
     assert "bash\tTL_REF=v0.2.0\tTESTLOOKUP_VERSION=v0.2.0\tTL_PROFILE=demo" in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_installer_command_stops_after_failed_bootstrap_fetch(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(tmp_path, "bootstrap_fetch_failure")
+
+    assert completed.returncode != 0
+    assert commands.startswith("gh\tapi --hostname github.com ")
+    assert len(commands.splitlines()) == 1
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_team_installer_uses_requested_version_without_demo(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "explicit", "v0.2.0", doc="docs/operations/deploy-compose.md"
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "gh\tapi repos/test-intelligence/testlookup/releases/tags/v0.2.0" in commands
+    assert "api --paginate" not in commands
+    assert "bash\tTL_REF=v0.2.0\tTESTLOOKUP_VERSION=v0.2.0\tTL_PROFILE=\t" in commands
 
 
 @_BASH_BOOTSTRAP_ONLY
