@@ -13,8 +13,8 @@ TEXT values escaped per §3.3.11, every content line folded at 75 OCTETS
 phases) is not on the calendar.
 
 CSV: one row per phase (a release without phases gets one row), UTF-8 with a
-BOM (Excel), CRLF rows, every cell neutralised against spreadsheet formula
-injection (OWASP: a leading ``= + - @ TAB CR`` is prefixed with ``'``). A
+BOM (Excel), CRLF rows, every spreadsheet-parsed segment neutralised against
+formula injection, including segments after locale-dependent separators. A
 cancelled release IS in the CSV, with its status: the spreadsheet is the
 record, the calendar is the plan.
 
@@ -44,6 +44,7 @@ from app.core.release_planning import (
     release_stage,
 )
 from app.models.postgres import Project, Release, ReleasePhase
+from app.services.csv_safe import neutralise_csv_value as csv_safe
 
 PRODID = "-//TestLookup//Release schedule//EN"
 CSV_HEADER = (
@@ -52,7 +53,6 @@ CSV_HEADER = (
     "actual_start", "actual_end",
 )
 ICS_LINE_OCTETS = 75
-_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
 
 
 class ScheduleTooLarge(ValueError):
@@ -350,16 +350,6 @@ def write_ics(releases: Sequence[ScheduleRelease], *, calendar_name: str, now: d
 
 
 # ── CSV ──────────────────────────────────────────────────────────────────────
-
-
-def csv_safe(value: object) -> str:
-    """A cell a spreadsheet will not run: a leading ``= + - @ TAB CR`` gets a ``'`` prefix."""
-    if value is None:
-        return ""
-    text = str(value)
-    if text and text[0] in _FORMULA_LEADS:
-        return "'" + text
-    return text
 
 
 def _iso(value: Optional[datetime]) -> str:

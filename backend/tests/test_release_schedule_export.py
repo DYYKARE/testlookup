@@ -204,12 +204,28 @@ def test_the_csv_is_one_row_per_phase_with_a_bom_and_crlf():
     assert rows[3][:2] == ["Checkout", "2026.12"] and rows[3][6:] == [""] * 8
 
 
-@pytest.mark.parametrize("value, expected", [
-    ("=SUM(A1)", "'=SUM(A1)"), ("+1", "'+1"), ("-1", "'-1"), ("@x", "'@x"),
-    ("\tx", "'\tx"), ("\rx", "'\rx"), ("a=b", "a=b"), ("", ""), (None, ""), (3, "3"),
+@pytest.mark.parametrize(("value", "expected"), [
+    ("=SUM(A1)", "'=SUM(A1)"), ("+1", "'+1"), ("-A1", "'-A1"), ("@x", "'@x"),
+    ("\tx", "'\tx"), ("\rx", "'\rx"), ("a=b", "a=b"), ("-1", "-1"),
+    ("", ""), (None, ""), (3, "3"),
 ])
 def test_cells_cannot_start_a_formula(value, expected):
     assert csv_safe(value) == expected
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("x;=1+1", "x;'=1+1"),
+    ("x\t=1+1", "x\t'=1+1"),
+    ("x\r=1+1", "x\r'=1+1"),
+    ("x\n=1+1", "x\n'=1+1"),
+    ("＝1+1", "'＝1+1"),
+    ('x;"=1+1', "x;'\"=1+1"),
+])
+def test_release_and_phase_names_neutralise_every_formula_segment(value, expected):
+    rel = _release(name=value, phases=[_phase(value)])
+    rows = list(csv.reader(io.StringIO(write_csv([rel]).decode("utf-8-sig"))))
+    assert rows[1][1] == expected
+    assert rows[1][7] == expected
 
 
 def test_a_hostile_release_name_is_text_in_the_csv():
