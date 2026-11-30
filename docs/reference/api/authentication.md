@@ -14,7 +14,7 @@ A wrong current password counts toward the same account lockout as a failed
 sign-in, and a locked account answers 429 whatever was typed. Without that,
 a stolen access token could be used to guess the password with no limit.
 
-Source: [backend/app/routers/auth.py:1192](../../../backend/app/routers/auth.py#L1192).
+Source: [backend/app/routers/auth.py:1216](../../../backend/app/routers/auth.py#L1216).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_interactive_session`.
 
@@ -565,7 +565,7 @@ so every access token already issued to the user stops working at once.
 Plain logout leaves the user's other access tokens to expire on their own
 (they cannot be refreshed).
 
-Source: [backend/app/routers/auth.py:1098](../../../backend/app/routers/auth.py#L1098).
+Source: [backend/app/routers/auth.py:1122](../../../backend/app/routers/auth.py#L1122).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_interactive_session`.
 
@@ -648,7 +648,7 @@ Get Me
 
 Return the authenticated user's profile.
 
-Source: [backend/app/routers/auth.py:1043](../../../backend/app/routers/auth.py#L1043).
+Source: [backend/app/routers/auth.py:1067](../../../backend/app/routers/auth.py#L1067).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -720,7 +720,7 @@ Update Me
 Self-service profile update — any authenticated user can update their own
 full_name and avatar_color.  Email and username are read-only here.
 
-Source: [backend/app/routers/auth.py:1080](../../../backend/app/routers/auth.py#L1080).
+Source: [backend/app/routers/auth.py:1104](../../../backend/app/routers/auth.py#L1104).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -802,7 +802,7 @@ List My Dismissals
 UI prompts this user has dismissed. Read-only; no project scope — a
 dismissal is a property of the person, not of a project.
 
-Source: [backend/app/routers/auth.py:1049](../../../backend/app/routers/auth.py#L1049).
+Source: [backend/app/routers/auth.py:1073](../../../backend/app/routers/auth.py#L1073).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -874,7 +874,7 @@ Dismiss Prompt
 Dismiss a UI prompt for this user. Idempotent — dismissing twice is a
 no-op and still returns 201 with the full list.
 
-Source: [backend/app/routers/auth.py:1060](../../../backend/app/routers/auth.py#L1060).
+Source: [backend/app/routers/auth.py:1084](../../../backend/app/routers/auth.py#L1084).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -1592,6 +1592,7 @@ Direct handler error branches (dependency/service errors can add others):
 
 ```python
 HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='Invalid or expired refresh token', headers={'WWW-Authenticate': 'Bearer'})
+HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='SSO is required for this account. Sign in again with SSO.', headers={'WWW-Authenticate': 'Bearer'})
 HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail, headers={'WWW-Authenticate': 'Bearer'})
 HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=mfa_service.SEED_UNREADABLE_DETAIL, headers={'X-Refresh-Retry-Safe': '1'})
 ```
@@ -1718,7 +1719,7 @@ Return active users for assignee dropdowns (bounded).
 Only the people the caller works with: users who share a project with
 them, and themselves. An admin sees everyone.
 
-Source: [backend/app/routers/auth.py:1163](../../../backend/app/routers/auth.py#L1163).
+Source: [backend/app/routers/auth.py:1187](../../../backend/app/routers/auth.py#L1187).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 

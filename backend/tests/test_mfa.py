@@ -55,6 +55,7 @@ from app.models.postgres import (  # noqa: E402
     MfaRecoveryCode,
     RefreshTokenRecord,
     SSOConfiguration,
+    SSOEnforcementMode,
     SecretRef,
     SettingsAuditLog,
     User,
@@ -530,6 +531,96 @@ class TestSsoExemption:
         user = await make_user(db, username="local")
         assert await mfa_service.is_sso_managed(db, user) is False
 
+    @pytest.mark.parametrize(
+        "assurance",
+        [AuthenticationAssurance.PASSWORD, AuthenticationAssurance.MFA, None],
+        ids=["password", "local-mfa", "legacy"],
+    )
+    async def test_local_session_cannot_refresh_after_sso_becomes_required(
+        self, db, client, monkeypatch, assurance
+    ):
+        monkeypatch.setattr(settings, "SSO_ENABLED", True)
+        assurance_name = assurance.value if assurance is not None else "legacy"
+        user = await make_user(db, username=f"sso-required-{assurance_name}")
+        cfg = await self._sso_config(db)
+        refresh_token = await issue_refresh_token(
+            db,
+            user.id,
+            authentication_assurance=assurance or AuthenticationAssurance.PASSWORD,
+        )
+        await db.commit()
+
+        if assurance is None:
+            claims = decode_token(refresh_token, expected_type="refresh")
+            del claims["auth_assurance"]
+            refresh_token = jwt.encode(
+                claims, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+            )
+
+        cfg.is_active = True
+        cfg.enforcement_mode = SSOEnforcementMode.SSO_REQUIRED
+        await db.commit()
+
+        resp = await client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": refresh_token}
+        )
+
+        assert resp.status_code == 401
+        assert "SSO" in resp.json()["detail"]
+        assert "access_token" not in resp.json()
+        records = (
+            await db.execute(
+                select(RefreshTokenRecord).where(RefreshTokenRecord.user_id == user.id)
+            )
+        ).scalars().all()
+        assert len(records) == 1
+        assert records[0].rotated_to_id is None
+
+    async def test_password_session_still_refreshes_when_sso_is_optional(
+        self, db, client, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "SSO_ENABLED", True)
+        user = await make_user(db, username="sso-optional")
+        cfg = await self._sso_config(db)
+        cfg.is_active = True
+        await db.commit()
+        refresh_token = await issue_refresh_token(db, user.id)
+        await db.commit()
+
+        resp = await client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": refresh_token}
+        )
+
+        assert resp.status_code == 200
+        rotated = decode_token(resp.json()["refresh_token"], expected_type="refresh")
+        assert rotated["auth_assurance"] == AuthenticationAssurance.PASSWORD.value
+
+    async def test_admin_password_session_respects_current_fallback(
+        self, db, client, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "SSO_ENABLED", True)
+        monkeypatch.setattr(settings, "SSO_ADMIN_FALLBACK_ENABLED", True)
+        user = await make_user(db, username="sso-admin-fallback", role=UserRole.ADMIN)
+        cfg = await self._sso_config(db)
+        cfg.is_active = True
+        cfg.enforcement_mode = SSOEnforcementMode.SSO_REQUIRED
+        await db.commit()
+        refresh_token = await issue_refresh_token(db, user.id)
+        await db.commit()
+
+        allowed = await client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": refresh_token}
+        )
+
+        assert allowed.status_code == 200
+        monkeypatch.setattr(settings, "SSO_ADMIN_FALLBACK_ENABLED", False)
+        rejected = await client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": allowed.json()["refresh_token"]},
+        )
+        assert rejected.status_code == 401
+        assert "access_token" not in rejected.json()
+
     async def test_linked_account_password_login_still_requires_enrollment(self, db, client):
         user = await make_user(db, username="fed2", role=UserRole.ADMIN)
         cfg = await self._sso_config(db)
@@ -572,9 +663,14 @@ class TestSsoExemption:
         assert resp.status_code == 401
         assert "access_token" not in resp.json()
 
-    async def test_sso_assured_session_refreshes_under_policy(self, db, client):
+    async def test_sso_assured_session_refreshes_under_policy(
+        self, db, client, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "SSO_ENABLED", True)
         user = await make_user(db, username="fed-sso-refresh", role=UserRole.ADMIN)
         cfg = await self._sso_config(db)
+        cfg.is_active = True
+        cfg.enforcement_mode = SSOEnforcementMode.SSO_REQUIRED
         db.add(
             FederatedIdentity(user_id=user.id, sso_config_id=cfg.id, external_id="ext-sso-refresh")
         )
