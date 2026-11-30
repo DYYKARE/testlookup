@@ -14,6 +14,7 @@
 #   K3S_NODE_USER   SSH user with sudo on every node
 #   K3S_LB_RANGE    MetalLB address range, e.g. 10.0.0.240-10.0.0.250
 #                   (not needed with --skip-prereqs)
+#   K3S_ARTIFACT_DIR and trusted SHA-256 values for the local bootstrap bundle
 #
 # Credentials (NEVER hardcoded):
 #   - First, the script tries SSH key auth (idempotent — re-runs are free).
@@ -147,7 +148,8 @@ nssh() {
               -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
               -o ConnectTimeout=10)
 
-  if ssh "${opts[@]}" "${NODE_USER}@${ip}" "true" 2>/dev/null; then
+  # Leave stdin for the actual command, which may transfer artifact bytes.
+  if ssh -n "${opts[@]}" "${NODE_USER}@${ip}" "true" 2>/dev/null; then
     ssh "${opts[@]}" "${NODE_USER}@${ip}" "$@"
     return $?
   fi
@@ -197,6 +199,123 @@ nscp() {
       "$src" "${NODE_USER}@${ip}:$dst"
   fi
 }
+
+# ── Authenticated local bootstrap artifacts ────────────────
+ARTIFACT_STAGE=""
+NODE_ARTIFACT_ARCH=()
+
+cleanup_artifacts() {
+  [ -n "$ARTIFACT_STAGE" ] || return 0
+  rm -f -- "$ARTIFACT_STAGE/"*
+  rmdir -- "$ARTIFACT_STAGE"
+}
+
+stage_artifact() {
+  local name="$1" digest_var="$2" expected hash
+  local source="$K3S_ARTIFACT_DIR/$name" target="$ARTIFACT_STAGE/$name"
+  expected="${!digest_var:-}"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || error "$digest_var must be a trusted lowercase SHA-256 digest."
+  [[ -f "$source" && ! -L "$source" && -r "$source" && -s "$source" ]] \
+    || error "Missing or invalid local artifact: $name."
+  # Verify the copy that will be used, not the mutable input path.
+  (umask 077; cat < "$source" > "$target") || error "Could not stage $name."
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash="$(sha256sum < "$target")" || error "Could not hash $name."
+  else
+    require_cmd shasum
+    hash="$(shasum -a 256 < "$target")" || error "Could not hash $name."
+  fi
+  [[ "${hash%% *}" = "$expected" ]] || error "SHA-256 mismatch for $name."
+}
+
+stage_bootstrap_artifacts() {
+  [[ -n "${K3S_ARTIFACT_DIR:-}" && -d "$K3S_ARTIFACT_DIR" ]] \
+    || error "K3S_ARTIFACT_DIR must point to a local bundle of authenticated artifacts."
+  ARTIFACT_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/testlookup-k3s.XXXXXXXXXX")" \
+    || error "Could not create a private artifact directory."
+  trap cleanup_artifacts EXIT
+  stage_artifact install.sh K3S_INSTALLER_SHA256
+  local arch digest_var name count=0
+  for arch in AMD64 ARM64 ARM S390X; do
+    digest_var="K3S_${arch}_SHA256"
+    name="k3s-$(printf '%s' "$arch" | tr '[:upper:]' '[:lower:]')"
+    if [[ -n "${!digest_var:-}" || -e "$K3S_ARTIFACT_DIR/$name" ]]; then
+      stage_artifact "$name" "$digest_var"
+      count=$((count + 1))
+    fi
+  done
+  [ "$count" -gt 0 ] || error "Provide at least one K3s binary and its trusted SHA-256 digest."
+  if ! $SKIP_PREREQS; then
+    stage_artifact metallb-native.yaml K3S_METALLB_SHA256
+    stage_artifact cert-manager.yaml K3S_CERT_MANAGER_SHA256
+  fi
+}
+
+select_node_artifacts() {
+  local idx machine arch digest_var
+  for idx in "${!NODES_IP[@]}"; do
+    machine="$(nssh "$idx" "uname -m")" || error "Could not determine the architecture of ${NODES_NAME[$idx]}."
+    case "$machine" in
+      x86_64|amd64) arch=AMD64 ;;
+      aarch64|arm64) arch=ARM64 ;;
+      arm*) arch=ARM ;;
+      s390x) arch=S390X ;;
+      *) error "Unsupported K3s architecture on ${NODES_NAME[$idx]}: $machine." ;;
+    esac
+    digest_var="K3S_${arch}_SHA256"
+    [ -n "${!digest_var:-}" ] || error "Missing verified K3s binary for ${NODES_NAME[$idx]} ($arch)."
+    NODE_ARTIFACT_ARCH[$idx]="$arch"
+  done
+}
+
+quote_remote_arg() {
+  printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+install_verified_k3s() (
+  local idx="$1" token="$2" url="$3"; shift 3
+  local arch="${NODE_ARTIFACT_ARCH[$idx]}" stage program arg command
+  local digest_var="K3S_${arch}_SHA256"
+  local binary="k3s-$(printf '%s' "$arch" | tr '[:upper:]' '[:lower:]')"
+  stage="$(nssh "$idx" "sudo -n mktemp -d /tmp/testlookup-k3s.XXXXXXXXXX")" \
+    || error "Could not stage artifacts on ${NODES_NAME[$idx]}."
+  [[ "$stage" =~ ^/tmp/testlookup-k3s\.[a-zA-Z0-9]{10}$ ]] \
+    || error "Unexpected artifact staging directory from ${NODES_NAME[$idx]}."
+  trap 'nssh "$idx" "sudo -n rm -f -- $stage/install.sh $stage/k3s && sudo -n rmdir -- $stage" </dev/null >/dev/null || true' EXIT
+
+  local upload="sudo -n sh -c 'umask 077; cat > \"\$1\"' sh"
+  nssh "$idx" "$upload '$stage/install.sh'" < "$ARTIFACT_STAGE/install.sh" || exit 1
+  nssh "$idx" "$upload '$stage/k3s'" < "$ARTIFACT_STAGE/$binary" || exit 1
+  program="$(cat <<'REMOTE'
+set -eu
+cd "$1"
+printf '%s  install.sh\n%s  k3s\n' "$2" "$3" | sha256sum -c -
+version="$4"
+url="$5"
+shift 5
+IFS= read -r token
+chmod 0700 ./k3s
+reported="$(./k3s --version)"
+case "$reported" in
+  "k3s version $version "*) ;;
+  *) printf '%s\n' "Authenticated K3s binary does not match the configured version." >&2; exit 1 ;;
+esac
+install -m 0755 ./k3s /usr/local/bin/k3s
+export INSTALL_K3S_VERSION="$version" INSTALL_K3S_BIN_DIR=/usr/local/bin
+export INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SKIP_SELINUX_RPM=true
+if [ -n "$url" ]; then
+  [ -n "$token" ]
+  export K3S_URL="$url" K3S_TOKEN="$token"
+fi
+exec sh ./install.sh "$@"
+REMOTE
+)"
+  command="sudo -n sh -c $(quote_remote_arg "$program") sh"
+  for arg in "$stage" "$K3S_INSTALLER_SHA256" "${!digest_var}" "$K3S_VERSION" "$url" "$@"; do
+    command+=" $(quote_remote_arg "$arg")"
+  done
+  printf '%s\n' "$token" | nssh "$idx" "$command"
+)
 
 # ── Preflight ───────────────────────────────────────────────
 # The cluster layout comes only from the site configuration: no node address,
@@ -393,12 +512,8 @@ k3s_install_server() {
   fi
 
   # --disable servicelb because we use MetalLB. Traefik stays.
-  # INSTALL_K3S_VERSION pins us to the same release as the existing
-  # cluster so we don't get a partial upgrade when re-running bootstrap.
-  nssh 0 "curl -sfL https://get.k3s.io | \
-    INSTALL_K3S_VERSION='${K3S_VERSION}' \
-    INSTALL_K3S_EXEC='server --disable=servicelb --node-name=${NODE1_NAME} --tls-san=${NODE1_IP}' \
-    sh -"
+  install_verified_k3s 0 "" "" server --disable=servicelb \
+    "--node-name=$NODE1_NAME" "--tls-san=$NODE1_IP"
 
   # Wait for API server.
   local attempts=0
@@ -413,7 +528,7 @@ k3s_install_server() {
 k3s_install_agents() {
   header "Joining workers to cluster"
   local token
-  token="$(nssh 0 "sudo cat /var/lib/rancher/k3s/server/node-token")"
+  token="$(nssh 0 "sudo -n cat /var/lib/rancher/k3s/server/agent-token")"
   [[ -n "$token" ]] || error "Could not read K3s join token from ${NODE1_NAME}"
 
   for i in ${AGENT_IDX[@]+"${AGENT_IDX[@]}"}; do
@@ -424,12 +539,7 @@ k3s_install_agents() {
       continue
     fi
     log "Installing K3s agent on ${name} ($ip)"
-    nssh "$i" "curl -sfL https://get.k3s.io | \
-      INSTALL_K3S_VERSION='${K3S_VERSION}' \
-      K3S_URL=https://${NODE1_IP}:6443 \
-      K3S_TOKEN='${token}' \
-      INSTALL_K3S_EXEC='agent --node-name=${name}' \
-      sh -"
+    install_verified_k3s "$i" "$token" "https://${NODE1_IP}:6443" agent "--node-name=$name"
   done
 
   log "Waiting 15s for agents to register..."
@@ -455,7 +565,7 @@ install_metallb() {
   if kubectl get ns metallb-system >/dev/null 2>&1; then
     log "metallb-system namespace already exists"
   else
-    kubectl apply -f "https://raw.githubusercontent.com/metallb/metallb/${METALLB_VERSION}/config/manifests/metallb-native.yaml"
+    kubectl apply -f - < "$ARTIFACT_STAGE/metallb-native.yaml"
   fi
 
   log "Waiting for MetalLB controller to be ready..."
@@ -771,7 +881,7 @@ install_cert_manager() {
     log "cert-manager namespace already exists"
     return
   fi
-  kubectl apply -f "https://github.com/cert-manager/cert-manager/releases/download/${CERT_MANAGER_VERSION}/cert-manager.yaml"
+  kubectl apply -f - < "$ARTIFACT_STAGE/cert-manager.yaml"
   kubectl -n cert-manager wait --for=condition=Available \
     deployment/cert-manager deployment/cert-manager-webhook deployment/cert-manager-cainjector \
     --timeout=240s
@@ -799,9 +909,11 @@ main() {
     exit 0
   fi
 
+  stage_bootstrap_artifacts
   preflight
   distribute_keys
   ensure_passwordless_sudo
+  select_node_artifacts
   k3s_install_server
   k3s_install_agents
   fetch_kubeconfig

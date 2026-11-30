@@ -62,40 +62,45 @@ first one runs the K3s server), `K3S_NODE_USER` and, unless you pass
 
 ## 2. The cluster
 
-**One node, installed by hand** (the shortest path):
+**One or more nodes over SSH.** Fill in `K3S_NODES`, `K3S_NODE_USER` and
+`K3S_LB_RANGE`. Set `K3S_ARTIFACT_DIR` to an absolute local path with the
+following files. Set the matching expected SHA-256 values in your site
+configuration as 64 lowercase hexadecimal characters.
 
-```bash
-# on the node
-curl -sfL https://get.k3s.io | sh -
-sudo mkdir -p /etc/rancher/k3s
-sudo tee /etc/rancher/k3s/registries.yaml >/dev/null <<'YAML'
-mirrors:
-  "registry.local:30500":
-    endpoint:
-      - "http://127.0.0.1:30500"
-YAML
-echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
-sudo systemctl restart k3s
-```
+| Local file | Trusted digest setting |
+|---|---|
+| `install.sh` for the selected K3s release | `K3S_INSTALLER_SHA256` |
+| `k3s-amd64`, `k3s-arm64`, `k3s-arm`, or `k3s-s390x` for each node architecture | `K3S_AMD64_SHA256`, `K3S_ARM64_SHA256`, `K3S_ARM_SHA256`, or `K3S_S390X_SHA256` |
+| `metallb-native.yaml` for MetalLB v0.14.8 | `K3S_METALLB_SHA256` |
+| `cert-manager.yaml` for cert-manager v1.16.1 | `K3S_CERT_MANAGER_SHA256` |
 
-Copy `/etc/rancher/k3s/k3s.yaml` to the build machine (replace `127.0.0.1`
-with the node's address) and point `KUBECONFIG` at it. The build machine must
-resolve `registry.local` to the node and trust `registry.local:30500` as an
-insecure registry (Docker: `insecure-registries` in `daemon.json`; Podman:
-`registries.conf`, or set `K3S_REGISTRY_FALLBACK=<node-ip>:30500`).
+Use a separately authenticated publisher record or an approved internal
+artifact catalog for the expected digests. For a reviewed artifact with no
+publisher digest, record the hash after authenticating and approving the
+artifact through your supply-chain process. Keep the expected digests under
+operator control, separate from the artifact files. A checksum copied from
+the same unverified download does not establish authenticity.
 
-**Several nodes, over SSH:** fill in `K3S_NODES`, `K3S_NODE_USER` and
-`K3S_LB_RANGE`, then
+Use the K3s version configured in `K3S_VERSION` (default
+`v1.34.6+k3s1`) for the installer and binaries. K3s executable downloads are
+disabled during bootstrap. On SELinux nodes, install the authenticated
+K3s SELinux package through your OS package process before bootstrap.
+`--skip-prereqs` skips both manifest requirements and installation.
+`--teardown` uses the existing node uninstall scripts and needs no bundle.
+
+Run the bootstrap when the bundle is ready:
 
 ```bash
 ./k3ssetup/bootstrap-k3s.sh            # cluster only
 ./k3ssetup/bootstrap-k3s.sh --deploy   # cluster + TestLookup
 ```
 
-It installs a pinned K3s release (`K3S_VERSION` overrides it), joins the
-agents, installs MetalLB and cert-manager, writes the registry mirror on every
-node and saves a kubeconfig (`K3S_KUBECONFIG_OUT`). It is idempotent; re-run it
-after adding a node.
+The script checks the local bundle before SSH and checks the installer and
+binary again on each node before use. It joins agents, applies the verified
+MetalLB and cert-manager files, writes the registry mirror and saves a
+kubeconfig (`K3S_KUBECONFIG_OUT`). Re-run it after adding a node. The build
+machine must resolve `registry.local` and trust its port `30500` as an
+insecure registry, or use `K3S_REGISTRY_FALLBACK=<node-ip>:30500`.
 
 ## 3. Deploy
 
