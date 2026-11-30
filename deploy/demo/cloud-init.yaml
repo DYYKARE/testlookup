@@ -16,14 +16,18 @@
 #   * 2 GB swap, a safety margin on the 4 GB plan;
 #   * fail2ban for SSH;
 #   * an unprivileged `demo` user that owns /opt/testlookup and runs Docker;
-#   * scripts/demo/harden-host.sh from the clone: SSH keys only, no
-#     forwarding, fail2ban jails, kernel settings, Docker no-new-privileges and
-#     live-restore, Docker CE in unattended upgrades.
+#   * SSH keys only, no forwarding, fail2ban jails, kernel settings, Docker
+#     no-new-privileges and live-restore, and Docker CE unattended upgrades.
+#
+# It deliberately does not clone or execute repository content. Install the
+# demo as `demo` with the authenticated release bootstrap in the runbook; that
+# path verifies the immutable release and image digests before writing here.
 #
 # It does NOT start the demo: that needs the Cloudflare tunnel token, which
 # never goes into user data. After the server is up:
-#   ssh root@<server>   then   sudo -iu demo   then   cd /opt/testlookup
-#   DEMO_IMAGES=pull scripts/demo/demo.sh setup   (or build: see the runbook)
+#   ssh root@<server>   then   sudo -iu demo   then follow the runbook's
+#   authenticated release install, then: cd /opt/testlookup
+#   scripts/demo/demo.sh setup
 #   scripts/demo/demo.sh token                    (stores the tunnel token)
 # ============================================================================
 package_update: true
@@ -31,7 +35,6 @@ package_upgrade: true
 packages:
   - ca-certificates
   - curl
-  - git
   - ufw
   - fail2ban
   - unattended-upgrades
@@ -55,28 +58,100 @@ write_files:
     content: |
       APT::Periodic::Update-Package-Lists "1";
       APT::Periodic::Unattended-Upgrade "1";
+  - path: /etc/apt/apt.conf.d/53testlookup-demo-docker
+    content: |
+      // TestLookup demo VM: include Docker CE security fixes.
+      Unattended-Upgrade::Origins-Pattern:: "origin=Docker,label=Docker CE";
+  - path: /etc/ssh/sshd_config.d/00-testlookup-demo.conf
+    permissions: '0644'
+    content: |
+      # TestLookup demo VM: keys only, no forwarding.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitEmptyPasswords no
+      PermitRootLogin prohibit-password
+      AllowUsers root
+      X11Forwarding no
+      AllowTcpForwarding no
+      AllowAgentForwarding no
+      AllowStreamLocalForwarding no
+      PermitTunnel no
+      GatewayPorts no
+      MaxAuthTries 4
+      MaxSessions 4
+      LoginGraceTime 20
+      ClientAliveInterval 300
+      ClientAliveCountMax 2
+  - path: /etc/fail2ban/jail.d/testlookup-demo.local
+    permissions: '0644'
+    content: |
+      [sshd]
+      enabled  = true
+      mode     = aggressive
+      maxretry = 3
+      findtime = 10m
+      bantime  = 1h
+
+      [recidive]
+      enabled  = true
+      maxretry = 3
+      findtime = 1d
+      bantime  = 1w
+  - path: /etc/sysctl.d/90-testlookup-demo.conf
+    permissions: '0644'
+    content: |
+      net.ipv4.conf.all.accept_redirects = 0
+      net.ipv4.conf.default.accept_redirects = 0
+      net.ipv6.conf.all.accept_redirects = 0
+      net.ipv6.conf.default.accept_redirects = 0
+      net.ipv4.conf.all.send_redirects = 0
+      net.ipv4.conf.default.send_redirects = 0
+      net.ipv4.conf.all.accept_source_route = 0
+      net.ipv6.conf.all.accept_source_route = 0
+      net.ipv4.conf.all.log_martians = 1
+      net.ipv4.icmp_echo_ignore_broadcasts = 1
+      fs.suid_dumpable = 0
+      kernel.kptr_restrict = 2
+      kernel.yama.ptrace_scope = 1
+  - path: /etc/docker/daemon.json
+    permissions: '0644'
+    content: |
+      {
+        "no-new-privileges": true,
+        "live-restore": true,
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "10m", "max-file": "3" }
+      }
 
 runcmd:
-  # Docker Engine + Compose plugin from Docker's apt repository.
+  # Docker Engine + Compose plugin and a current GitHub CLI come from their
+  # official authenticated apt channels. Ubuntu 24.04's gh 2.45 lacks the
+  # release-asset and attestation verification commands the bootstrap needs.
   - install -m 0755 -d /etc/apt/keyrings
   - curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
   - chmod a+r /etc/apt/keyrings/docker.asc
   - [sh, -c, 'echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list']
+  - curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  - chmod a+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  - [sh, -c, 'echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list']
   - apt-get update
-  - apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  - apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin gh
+  - gh release verify-asset --help
+  - gh attestation verify --help
   - systemctl enable --now docker
   - usermod -aG docker demo
+  - install -d -m 0755 -o demo -g demo /opt/testlookup
   # Firewall: SSH only. Restrict it further to your own address in the Hetzner
   # Cloud Firewall (it filters before traffic reaches the VM).
   - ufw default deny incoming
   - ufw default allow outgoing
   - ufw allow OpenSSH
+  - ufw limit OpenSSH
   - ufw --force enable
+  - sshd -t
+  - [sh, -c, 'systemctl reload ssh.service 2>/dev/null || true']
   - systemctl enable --now fail2ban
-  # The code. A shallow clone is enough; `demo.sh update` fast-forwards it.
-  - git clone --depth 1 https://github.com/test-intelligence/testlookup.git /opt/testlookup
-  - chown -R demo:demo /opt/testlookup
-  # Host hardening: SSH keys only and no forwarding, fail2ban, kernel
-  # settings, Docker defaults (no-new-privileges, live-restore). Idempotent;
-  # rerun it by hand after an upgrade: sudo /opt/testlookup/scripts/demo/harden-host.sh
-  - bash /opt/testlookup/scripts/demo/harden-host.sh
+  - systemctl restart fail2ban
+  - sysctl --system
+  - systemctl restart docker
+  - [sh, -c, 'for user in root demo; do if id "$user" >/dev/null 2>&1 && [ "$(passwd -S "$user" | awk "{print \$2}")" = P ]; then passwd -l "$user"; fi; done']

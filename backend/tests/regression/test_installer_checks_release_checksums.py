@@ -1,8 +1,8 @@
 """Installing a release authenticates its files and immutable application images.
 
-``install.sh`` downloaded the Compose file, the env template and two scripts
-and ran one of them with no integrity check, although every release publishes
-``SHA256SUMS`` for exactly those files (the "Installer checksums" step of
+``install.sh`` downloads the Compose and public-demo files and runs some of
+them, so every release publishes ``SHA256SUMS`` for exactly those files (the
+"Installer checksums" step of
 ``.github/workflows/offline-bundle.yml``, attached to the GitHub release).
 
 The rule: when the ref being installed is a release tag (``vX.Y.Z`` in
@@ -38,7 +38,21 @@ pytestmark = pytest.mark.regression
 ROOT = Path(__file__).resolve().parents[3]
 INSTALLER = ROOT / "install.sh"
 TAG = "v9.9.9"
-FILES = ("docker-compose.release.yml", ".env.example", "scripts/gen-dev-env.sh", "scripts/init-db.sql")
+FILES = (
+    "docker-compose.release.yml",
+    "docker-compose.demo.yml",
+    "deploy/demo/nginx-demo-edge.conf",
+    "deploy/demo/cloudflared-image.txt",
+    ".env.example",
+    "scripts/gen-dev-env.sh",
+    "scripts/init-db.sql",
+    "scripts/demo/demo.sh",
+    "scripts/demo/harden-host.sh",
+    "scripts/demo/watchdog.sh",
+    "scripts/release/install-bootstrap.sh",
+)
+RELEASE_FILES = ("docker-compose.demo-images.yml",)
+ALL_FILES = FILES + RELEASE_FILES
 SOURCE_SHA = "a" * 40
 APP_COMPONENTS = ("backend", "frontend", "mcp")
 INFRA_NAMES = {
@@ -52,6 +66,7 @@ INFRA_NAMES = {
 }
 COMPONENTS = APP_COMPONENTS + tuple(INFRA_NAMES)
 DIGESTS = {component: format(index, "x") * 64 for index, component in enumerate(COMPONENTS, start=1)}
+CLOUDFLARED_DIGEST = "b" * 64
 
 
 def _image(component: str) -> str:
@@ -94,14 +109,28 @@ def _release(tmp_path: Path, ref: str, *, sums: bool = True, tamper: str | None 
     for index, relative in enumerate(FILES):
         target = raw / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        body = FAKE_GENERATOR if relative.endswith("gen-dev-env.sh") else f"# released file {index}: {relative}\n"
+        if relative.endswith("gen-dev-env.sh"):
+            body = FAKE_GENERATOR
+        elif relative == "deploy/demo/cloudflared-image.txt":
+            body = "cloudflare/cloudflared:2026.10.7\n"
+        else:
+            body = f"# released file {index}: {relative}\n"
         target.write_bytes(body.encode())
         lines.append(f"{hashlib.sha256(body.encode()).hexdigest()}  {relative}\n")
         if tamper == relative:
             target.write_bytes(body.encode() + b"# changed after the release\n")
+    published = tmp_path / "served" / "releases" / ref
+    published.mkdir(parents=True)
+    demo_overlay = (
+        "services:\n"
+        "  cloudflared:\n"
+        f"    image: cloudflare/cloudflared:2026.10.7@sha256:{CLOUDFLARED_DIGEST}\n"
+    )
+    (published / "docker-compose.demo-images.yml").write_text(demo_overlay, encoding="utf-8")
     if sums:
-        published = tmp_path / "served" / "releases" / ref
-        published.mkdir(parents=True)
+        lines.append(
+            f"{hashlib.sha256(demo_overlay.encode()).hexdigest()}  docker-compose.demo-images.yml\n"
+        )
         (published / "SHA256SUMS").write_bytes("".join(lines).encode())
         manifest = {
             "schema_version": 2,
@@ -162,9 +191,11 @@ def test_a_release_install_checks_every_file_then_runs(tmp_path):
     env["TESTLOOKUP_VERSION"] = TAG
     result = _install(tmp_path, env)
     assert result.returncode == 0, result.stderr
-    assert f"Checked 4 downloaded files against the {TAG} SHA256SUMS" in result.stdout
+    assert f"Checked {len(ALL_FILES)} downloaded files against the {TAG} SHA256SUMS" in result.stdout
     installed = tmp_path / "install"
     for relative in FILES:
+        assert (installed / relative).is_file(), relative
+    for relative in RELEASE_FILES:
         assert (installed / relative).is_file(), relative
     assert "the-downloaded-script-ran" in (installed / ".env").read_text(encoding="utf-8")
     assert "docker compose -f docker-compose.release.yml -f docker-compose.images.yml" in result.stdout
@@ -199,6 +230,17 @@ def test_a_release_uses_only_authenticated_digest_refs_for_every_release_service
         assert override["services"][service]["image"] == _image(component)
     assert all("@sha256:" in service["image"] for service in override["services"].values())
 
+    demo_override = yaml.safe_load(
+        (tmp_path / "install" / "docker-compose.demo-images.yml").read_text(encoding="utf-8")
+    )
+    assert demo_override == {
+        "services": {
+            "cloudflared": {
+                "image": f"cloudflare/cloudflared:2026.10.7@sha256:{CLOUDFLARED_DIGEST}"
+            }
+        }
+    }
+
     checks = (tmp_path / "gh.log").read_text(encoding="utf-8")
     assert "attestation verify" in checks
     assert "SHA256SUMS" in checks and "release-manifest.json" in checks
@@ -217,6 +259,31 @@ def test_a_manifest_without_trusted_provenance_stops_before_installing_or_runnin
     assert not (tmp_path / "install" / ".env").exists()
     assert not (tmp_path / "install" / "scripts").exists()
     assert not (tmp_path / "install" / "docker-compose.images.yml").exists()
+
+
+def test_a_signed_tag_only_tunnel_overlay_stops_before_installing(tmp_path):
+    env = _release(tmp_path, TAG)
+    env["TL_REF"] = TAG
+    published = tmp_path / "served" / "releases" / TAG
+    overlay = published / "docker-compose.demo-images.yml"
+    tag_only = "services:\n  cloudflared:\n    image: cloudflare/cloudflared:2026.10.7\n"
+    overlay.write_text(tag_only, encoding="utf-8")
+    sums = published / "SHA256SUMS"
+    sums.write_text(
+        "\n".join(
+            f"{hashlib.sha256(tag_only.encode()).hexdigest()}  docker-compose.demo-images.yml"
+            if line.endswith("  docker-compose.demo-images.yml") else line
+            for line in sums.read_text(encoding="utf-8").splitlines()
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    result = _install(tmp_path, env)
+
+    assert result.returncode != 0
+    assert "does not pin the reviewed cloudflared source by sha256 digest" in result.stderr
+    assert not (tmp_path / "install" / "docker-compose.demo-images.yml").exists()
+    assert not (tmp_path / "install" / ".env").exists()
 
 
 def test_an_incomplete_signed_image_set_stops_before_installing_or_running(tmp_path):
@@ -263,6 +330,19 @@ def test_release_files_and_requested_image_release_must_match(tmp_path):
     assert result.returncode != 0
     assert "must match the release files" in result.stderr
     assert not (tmp_path / "install").exists()
+
+
+def test_an_unsupported_gh_stops_before_installing(tmp_path):
+    env = _release(tmp_path, TAG)
+    env["TL_REF"] = TAG
+    env["FAKE_GH_FAIL_ON"] = "release verify-asset --help"
+
+    result = _install(tmp_path, env)
+
+    assert result.returncode != 0
+    assert "stock gh 2.45 is unsupported" in result.stderr
+    assert not (tmp_path / "install").exists()
+    assert "attestation verify" not in (tmp_path / "gh.log").read_text(encoding="utf-8")
 
 
 def test_a_changed_file_stops_the_install_before_anything_runs(tmp_path):
@@ -318,7 +398,7 @@ def test_the_default_install_is_the_latest_release_checked_and_pinned(tmp_path):
     result = _install(tmp_path, env)
     assert result.returncode == 0, result.stderr
     assert f"Latest release: {TAG}" in result.stdout
-    assert f"Checked 4 downloaded files against the {TAG} SHA256SUMS" in result.stdout
+    assert f"Checked {len(ALL_FILES)} downloaded files against the {TAG} SHA256SUMS" in result.stdout
     assert "docker compose -f docker-compose.release.yml -f docker-compose.images.yml" in result.stdout
     assert f"TESTLOOKUP_VERSION={TAG} " not in result.stdout, "release startup must use digests, not the tag"
     assert "untagged ref" not in result.stderr
@@ -359,8 +439,13 @@ def test_the_installer_checks_the_files_the_release_publishes_checksums_for():
     sums_step = next(step["run"] for step in steps if "> dist/SHA256SUMS" in step.get("run", ""))
     for relative in FILES:
         assert relative in sums_step, f"the release does not publish a checksum for {relative}"
+    for relative in RELEASE_FILES:
+        assert relative in sums_step, f"the release does not publish a checksum for {relative}"
     script = INSTALLER.read_text(encoding="utf-8")
-    assert 'FILES=("$COMPOSE_FILE" ".env.example" "scripts/gen-dev-env.sh" "scripts/init-db.sql")' in script
+    for relative in FILES:
+        assert f'"{relative}"' in script, f"install.sh does not authenticate {relative}"
+    for relative in RELEASE_FILES:
+        assert f'"{relative}"' in script, f"install.sh does not authenticate {relative}"
     assert 'REF="${TL_REF:-}"' in script and 'REF="$(latest_release_tag)"' in script, (
         "the default ref is the latest published release, never a branch"
     )

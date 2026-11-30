@@ -4,8 +4,7 @@
 # Runbook: docs/operations/public-demo.md. Driven by scripts/demo/demo.sh,
 # which layers this file on docker-compose.release.yml:
 #
-#   docker compose -f docker-compose.release.yml -f docker-compose.demo.yml \
-#     --profile public up -d
+#   scripts/demo/demo.sh token
 #
 # What this override changes, and why:
 #   * DEMO_MODE on: every write is refused (403 demo_read_only) and visitors
@@ -39,9 +38,12 @@
 #     (deploy/demo/nginx-demo-edge.conf).
 #   * The MCP server is not started (profile "mcp").
 #
-# Images: built on the VM (scripts/demo/demo.sh build) or pulled from GHCR
-# (demo.sh pull), tagged testlookup-demo/*:local and selected by
-# TESTLOOKUP_IMAGE/TESTLOOKUP_VERSION in .env.
+# Images: authenticated releases use application repository@sha256 references
+# from docker-compose.images.yml and the independently authenticated
+# cloudflared digest from docker-compose.demo-images.yml. An explicit local
+# application build keeps the testlookup-demo/*:local names, but still uses the
+# authenticated tunnel image. There is deliberately no tag-only tunnel
+# fallback in this file.
 # ============================================================
 
 x-demo-logging: &demo-logging
@@ -232,7 +234,6 @@ services:
   # the Cloudflare dashboard. Profile "public" so a local trial of this stack
   # runs without a token.
   cloudflared:
-    image: cloudflare/cloudflared:2026.10.7
     container_name: testlookup_cloudflared
     profiles: ["public"]
     restart: unless-stopped
