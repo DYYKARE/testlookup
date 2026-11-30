@@ -1014,6 +1014,7 @@ _INSTALL_BOOTSTRAP_DOCS = (
     "GETTING_STARTED.md",
     "docs/operations/deploy-compose.md",
 )
+_PUBLIC_DEMO_GUIDE = "docs/operations/public-demo.md"
 _BASH_BOOTSTRAP_ONLY = pytest.mark.skipif(
     os.name == "nt",
     reason="installer bootstrap behavioral fixture requires /bin/bash and POSIX executable stubs",
@@ -1087,18 +1088,22 @@ def test_the_documented_installer_is_authenticated_before_bash() -> None:
     assert 'index("testlookup-offline-\\($tag | ltrimstr("v")).intoto.jsonl")' in text
     assert 'releases/tags/${TL_INSTALLER_VERSION}' in text
     assert 'gh api --paginate "repos/${TL_REPOSITORY}/releases?per_page=100"' in text
+    capabilities = text.index("require_gh_capabilities")
+    selection = text.index('if [ -n "${TL_INSTALLER_VERSION:-}" ]')
     download = text.index('gh release download "$TL_INSTALLER_VERSION"')
-    release_verify = text.index('gh release verify-asset "$TL_INSTALLER_VERSION"', download)
-    provenance_verify = text.index('gh attestation verify "$TL_BOOTSTRAP/install.sh"', release_verify)
+    release_verify = text.index("verify_release_asset install.sh", download)
+    provenance_verify = text.index("verify_attestation install.sh", release_verify)
     execute = text.index('bash "$TL_BOOTSTRAP/install.sh"', provenance_verify)
-    assert download < release_verify < provenance_verify < execute
-    command = text[release_verify:execute + len('bash "$TL_BOOTSTRAP/install.sh"')]
-    assert 'verify-asset "$TL_INSTALLER_VERSION" "$TL_BOOTSTRAP/install.sh"' in command
-    assert "--repo test-intelligence/testlookup" in command
-    assert "--signer-workflow test-intelligence/testlookup/.github/workflows/offline-bundle.yml" in command
-    assert "--source-ref refs/heads/main" in command
-    assert 'TL_REF="$TL_INSTALLER_VERSION"' in command
-    assert 'TESTLOOKUP_VERSION="$TL_INSTALLER_VERSION"' in command
+    assert capabilities < selection < download < release_verify < provenance_verify < execute
+    assert "gh release verify-asset --help" in text
+    assert "gh attestation verify --help" in text
+    assert 'gh release verify-asset "$TL_INSTALLER_VERSION" "$TL_BOOTSTRAP/$asset"' in text
+    assert 'gh attestation verify "$TL_BOOTSTRAP/$asset"' in text
+    assert '--repo "$TL_REPOSITORY"' in text
+    assert "--signer-workflow \"$TL_REPOSITORY/.github/workflows/offline-bundle.yml\"" in text
+    assert "--source-ref refs/heads/main" in text
+    assert 'TL_REF="$TL_INSTALLER_VERSION"' in text
+    assert 'TESTLOOKUP_VERSION="$TL_INSTALLER_VERSION"' in text
 
     for rel in (
         "docker-compose.release.yml",
@@ -1132,12 +1137,16 @@ def test_install_guides_pin_the_same_bootstrap_in_one_command() -> None:
             f'(installer="$({fetch})" && {profile}bash -c "$installer")'
         )
 
+    public_demo = (ROOT / _PUBLIC_DEMO_GUIDE).read_text(encoding="utf-8")
+    assert fetch in public_demo
+    assert 'TL_DEMO=1 TL_DIR=/opt/testlookup TL_NO_UP=1 bash -c "$installer"' in public_demo
+
 
 def _write_installer_bootstrap_stubs(directory: Path) -> Path:
     """Provide deterministic gh and Bash boundaries for the documented command.
 
-    The gh API stub returns post-`--jq` output: v0.1.0 represents the current
-    immutable release without installer assets, while v0.2.0 is eligible.
+    The gh API stub returns post-`--jq` output: v0.2.0 is a standard eligible
+    release, while v0.3.0 is the first release with signed demo capability.
     """
     bin_dir = directory / "bin"
     bin_dir.mkdir(parents=True)
@@ -1159,12 +1168,24 @@ case "$1:$2" in
       *'.immutable == true'*'index("install.sh")'*'testlookup-offline-'*) ;;
       *) exit 90 ;;
     esac
-    [ "$GH_SCENARIO" = no_candidates ] || printf '%s\n' v0.2.0
+    case "$*" in
+      *'testlookup-public-demo-v1'*)
+        [ "$GH_SCENARIO" = no_demo_candidates ] || printf '%s\n' v0.3.0
+        ;;
+      *)
+        [ "$GH_SCENARIO" = no_candidates ] || printf '%s\n' v0.2.0
+        ;;
+    esac
     ;;
   api:repos/*/releases/tags/*)
     tag=${2##*/}
     case "$tag" in
-      v0.2.0) printf '%s\n' "$tag" ;;
+      v0.3.0)
+        case "$*" in *'testlookup-public-demo-v1'*) printf '%s\n' "$tag" ;; esac
+        ;;
+      v0.2.0)
+        case "$*" in *'testlookup-public-demo-v1'*) : ;; *) printf '%s\n' "$tag" ;; esac
+        ;;
       v0.1.0) : ;; # Existing, but removed by --jq because both assets are absent.
       *) exit 1 ;;
     esac
@@ -1183,11 +1204,42 @@ printf 'bash\tTL_REF=%s\tTESTLOOKUP_VERSION=%s\tTL_PROFILE=%s\t%s\n' \
   "${TL_REF:-}" "${TESTLOOKUP_VERSION:-}" "${TL_PROFILE:-}" "$*" >> "$GH_LOG"
 INSTALLER
     : > "$destination/testlookup-offline-${tag#v}.intoto.jsonl"
+    if [ "$tag" = v0.3.0 ]; then
+      cat > "$destination/docker-compose.demo-images.yml" <<'DEMO_OVERLAY'
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.7@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+DEMO_OVERLAY
+      printf '%s\n' testlookup-public-demo-v1 > "$destination/testlookup-public-demo-v1"
+      : > "$destination/SHA256SUMS"
+      for path in \
+        docker-compose.demo.yml \
+        deploy/demo/nginx-demo-edge.conf \
+        deploy/demo/cloudflared-image.txt \
+        scripts/demo/demo.sh \
+        scripts/demo/harden-host.sh \
+        scripts/demo/watchdog.sh \
+        scripts/release/install-bootstrap.sh; do
+        printf '%064d  %s\n' 0 "$path" >> "$destination/SHA256SUMS"
+      done
+      for path in docker-compose.demo-images.yml testlookup-public-demo-v1; do
+        digest=$(sha256sum "$destination/$path" | cut -d' ' -f1)
+        printf '%s  %s\n' "$digest" "$path" >> "$destination/SHA256SUMS"
+      done
+    fi
     ;;
   release:verify-asset)
+    if [ "${3:-}" = --help ]; then
+      [ "$GH_SCENARIO" != unsupported_gh ]
+      exit
+    fi
     [ "$GH_SCENARIO" != asset_failure ]
     ;;
   attestation:verify)
+    if [ "${3:-}" = --help ]; then
+      [ "$GH_SCENARIO" != unsupported_attestation ]
+      exit
+    fi
     [ "$GH_SCENARIO" != provenance_failure ]
     ;;
   *) exit 91 ;;
@@ -1204,6 +1256,7 @@ def _run_documented_installer_bootstrap(
     scenario: str,
     version: str | None = None,
     doc: str = "README.md",
+    demo: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     directory.mkdir(parents=True, exist_ok=True)
     script = directory / "bootstrap.sh"
@@ -1218,6 +1271,10 @@ def _run_documented_installer_bootstrap(
         "TL_BOOTSTRAP_SOURCE": str(_INSTALL_BOOTSTRAP),
     })
     env.pop("TL_PROFILE", None)
+    if demo:
+        env["TL_DEMO"] = "1"
+    else:
+        env.pop("TL_DEMO", None)
     if version is None:
         env.pop("TL_INSTALLER_VERSION", None)
     else:
@@ -1268,6 +1325,45 @@ def test_team_installer_uses_requested_version_without_demo(tmp_path: Path) -> N
 
 
 @_BASH_BOOTSTRAP_ONLY
+def test_demo_bootstrap_skips_signed_pre_demo_release_and_installs_capable_release(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "demo_capable", demo=True
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert 'index("testlookup-public-demo-v1")' in commands
+    assert "gh\trelease download v0.3.0" in commands
+    assert "release download v0.2.0" not in commands
+    assert "release verify-asset v0.3.0" in commands
+    assert "docker-compose.demo-images.yml" in commands
+    assert "bash\tTL_REF=v0.3.0\tTESTLOOKUP_VERSION=v0.3.0" in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_demo_bootstrap_rejects_requested_pre_demo_release_before_download(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "explicit", "v0.2.0", demo=True
+    )
+
+    assert completed.returncode != 0
+    assert "authenticated public-demo-v1 assets and checksums" in completed.stderr
+    assert "gh\tapi repos/test-intelligence/testlookup/releases/tags/v0.2.0" in commands
+    assert "release download" not in commands
+    assert "bash\t" not in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_installer_bootstrap_rejects_unsupported_gh_before_release_selection(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(tmp_path, "unsupported_gh")
+
+    assert completed.returncode != 0
+    assert "stock gh 2.45 is unsupported" in completed.stderr
+    assert "gh\trelease verify-asset --help" in commands
+    assert "gh\tapi --paginate" not in commands
+    assert "gh\trelease download" not in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
 def test_installer_bootstrap_rejects_explicit_assetless_release(tmp_path: Path) -> None:
     completed, commands = _run_documented_installer_bootstrap(tmp_path, "explicit", "v0.1.0")
 
@@ -1303,13 +1399,13 @@ def test_installer_bootstrap_stops_before_bash_on_verification_failure(tmp_path:
     assert asset_result.returncode != 0
     assert "failed immutable release-asset verification" in asset_result.stderr
     assert "gh\trelease verify-asset v0.2.0" in asset_commands
-    assert "gh\tattestation verify" not in asset_commands
+    assert "--bundle" not in asset_commands
     assert "bash\t" not in asset_commands
 
     assert provenance_result.returncode != 0
     assert "failed trusted offline-bundle.yml/main provenance verification" in provenance_result.stderr
-    assert provenance_commands.index("gh\trelease verify-asset") < provenance_commands.index(
-        "gh\tattestation verify"
+    assert provenance_commands.index("gh\trelease verify-asset v0.2.0") < provenance_commands.index(
+        "gh\tattestation verify /"
     )
     assert "bash\t" not in provenance_commands
 
@@ -1361,6 +1457,8 @@ def test_a_release_bundle_run_attaches_signed_provenance() -> None:
         "dist/install.sh",
         "dist/SHA256SUMS",
         "dist/release-manifest.json",
+        "dist/docker-compose.demo-images.yml",
+        "dist/testlookup-public-demo-v1",
     ]
     [keep] = [s for s in steps if ".intoto.jsonl" in s.get("run", "")]
     assert keep["if"] == _RELEASE_BUNDLE_RUN
@@ -1369,9 +1467,26 @@ def test_a_release_bundle_run_attaches_signed_provenance() -> None:
     assert "dist/*.intoto.jsonl" in upload["with"]["path"]
     assert "dist/install.sh" in upload["with"]["path"]
     assert "dist/release-manifest.json" in upload["with"]["path"]
+    assert "dist/docker-compose.demo-images.yml" in upload["with"]["path"]
+    assert "dist/testlookup-public-demo-v1" in upload["with"]["path"]
     installer = next(i for i, s in enumerate(steps) if "git show HEAD:install.sh > dist/install.sh" in s.get("run", ""))
     sums = next(i for i, s in enumerate(steps) if "> dist/SHA256SUMS" in s.get("run", ""))
     assert installer == sums < steps.index(attest) < steps.index(keep) < steps.index(upload)
+
+
+def test_demo_release_overlay_carries_only_the_resolved_tunnel_digest() -> None:
+    steps = _workflow(OFFLINE_BUNDLE)["jobs"]["build-bundle"]["steps"]
+    pin = next(step["run"] for step in steps if step.get("name") == "Pin the public-demo tunnel image")
+    sums = next(step["run"] for step in steps if "> dist/SHA256SUMS" in step.get("run", ""))
+    [attest] = [step for step in steps if "attest-build-provenance" in step.get("uses", "")]
+
+    assert "deploy/demo/cloudflared-image.txt" in pin
+    assert "docker buildx imagetools inspect" in pin
+    assert "@$digest" in pin
+    assert "docker-compose.demo-images.yml" in sums
+    assert "testlookup-public-demo-v1" in sums
+    assert "dist/docker-compose.demo-images.yml" in attest["with"]["subject-path"]
+    assert "dist/testlookup-public-demo-v1" in attest["with"]["subject-path"]
 
 
 def test_the_online_manifest_contains_only_ci_attested_release_digests() -> None:

@@ -97,9 +97,22 @@ def test_every_llm_key_the_settings_know_is_blanked():
 def test_the_only_public_entry_is_the_tunnel_behind_a_profile(demo):
     tunnel = demo["cloudflared"]
     assert tunnel["profiles"] == ["public"]
-    assert re.fullmatch(r"cloudflare/cloudflared:\d{4}\.\d+\.\d+", tunnel["image"]), "pin cloudflared"
+    assert "image" not in tunnel, "the base demo file must not provide a tag-only tunnel fallback"
     assert "ports" not in tunnel
     assert demo["mcp"]["profiles"] == ["mcp"]
+
+
+def test_effective_public_profile_requires_the_authenticated_tunnel_digest():
+    compose = _function("compose")
+    validator = _function("require_demo_image")
+    source = (ROOT / "deploy" / "demo" / "cloudflared-image.txt").read_text(encoding="utf-8").strip()
+    installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+
+    assert re.fullmatch(r"cloudflare/cloudflared:\d{4}\.\d+\.\d+", source)
+    assert "require_demo_image" in compose
+    assert compose.index("docker-compose.demo.yml") < compose.index("docker-compose.demo-images.yml")
+    assert "@sha256:" in validator and '"${ref%@sha256:*}" = "$source"' in validator
+    assert "verify_demo_image_override" in installer
 
 
 @pytest.mark.parametrize(("service", "variable", "prefix"), [
@@ -291,24 +304,61 @@ def test_a_paste_without_a_token_changes_nothing(tmp_path):
     assert "TUNNEL-STARTED" not in result.stdout
 
 
-@needs_bash
-def test_pull_tags_the_published_images_with_the_names_the_stack_runs(tmp_path):
-    _write_env(tmp_path, "DEMO_IMAGES=pull\n")
-    calls = tmp_path / "docker-calls"
-    stub = f'docker() {{ echo "$*" >> "{calls.as_posix()}"; }}\n'
-    result = _run(tmp_path, stub + _function("env_value") + _function("cmd_pull") + "cmd_pull\n")
-    assert result.returncode == 0, result.stderr
-    made = calls.read_text(encoding="utf-8").splitlines()
+def test_pull_uses_only_the_authenticated_digest_override():
     text = DEMO_SCRIPT.read_text(encoding="utf-8")
-    for part in ("backend", "frontend"):
-        local = f"testlookup-demo/{part}:local"
-        assert f'{part.upper()}_IMAGE="{local}"' in text, "pull and build must produce the same image names"
-        assert f"pull ghcr.io/test-intelligence/testlookup/{part}:latest" in made
-        assert f"tag ghcr.io/test-intelligence/testlookup/{part}:latest {local}" in made
+    pull = _function("cmd_pull")
+    release_compose = _function("release_compose")
+    validator = _function("require_release_images")
+    assert "docker-compose.images.yml" in release_compose
+    assert "docker-compose.demo-images.yml" in release_compose
+    assert "require_release_images" in pull
+    assert "release_compose --profile demo --profile public pull" in pull
+    assert "@sha256:" in validator
+    assert "latest" not in pull
+    assert "docker tag" not in text
+
+
+def test_explicit_local_build_keeps_only_application_images_local():
+    build = _function("cmd_build")
+    compose = _function("compose")
+    assert "docker build --target production" in build
+    build_branch = compose.split("build)", 1)[1].split(";;", 1)[0]
+    assert "docker-compose.images.yml" not in build_branch
+    assert "docker-compose.demo-images.yml" in compose
+
+
+def test_update_uses_the_authenticated_release_bootstrap():
+    update = _function("cmd_update")
+    finish = _function("cmd_finish_update")
+    assert "git pull" not in update
+    assert "scripts/release/install-bootstrap.sh" in update
+    assert 'TL_DEMO=1 TL_DIR="$REPO" TL_NO_UP=1' in update
+    assert 'exec "$REPO/scripts/demo/demo.sh" _finish-update' in update
+    assert finish.index("cmd_pull") < finish.index("set_env DEMO_IMAGES pull")
+
+
+def test_new_vms_do_not_execute_a_source_checkout_as_root():
+    cloud_init = (ROOT / "deploy" / "demo" / "cloud-init.yaml").read_text(encoding="utf-8")
+    assert "git clone" not in cloud_init
+    assert "bash /opt/testlookup/scripts/demo/harden-host.sh" not in cloud_init
+    assert "PasswordAuthentication no" in cloud_init
+    assert '"no-new-privileges": true' in cloud_init
+
+
+def test_new_vms_install_a_capable_gh_from_its_scoped_official_channel():
+    cloud_init = (ROOT / "deploy" / "demo" / "cloud-init.yaml").read_text(encoding="utf-8")
+    packages = _load(ROOT / "deploy" / "demo" / "cloud-init.yaml")["packages"]
+    assert "gh" not in packages, "Ubuntu 24.04's stock gh 2.45 is unsupported"
+    assert "https://cli.github.com/packages/githubcli-archive-keyring.gpg" in cloud_init
+    assert "signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg" in cloud_init
+    install = cloud_init.index("apt-get install -y docker-ce")
+    release_asset = cloud_init.index("gh release verify-asset --help", install)
+    attestation = cloud_init.index("gh attestation verify --help", release_asset)
+    assert install < release_asset < attestation
 
 
 @needs_bash
-@pytest.mark.parametrize(("mode", "expected"), [("pull", "PULLED"), ("build", "BUILT"), ("", "BUILT")])
+@pytest.mark.parametrize(("mode", "expected"), [("pull", "PULLED"), ("build", "BUILT"), ("", "PULLED")])
 def test_demo_images_picks_how_setup_gets_the_images(tmp_path, mode, expected):
     _write_env(tmp_path, f"DEMO_IMAGES={mode}\n")
     stubs = "cmd_pull() { echo PULLED; }\ncmd_build() { echo BUILT; }\n"
@@ -428,7 +478,14 @@ def test_host_hardening_sets_docker_defaults():
 
 def test_new_vms_run_the_host_hardening():
     cloud_init = (ROOT / "deploy" / "demo" / "cloud-init.yaml").read_text(encoding="utf-8")
-    assert "bash /opt/testlookup/scripts/demo/harden-host.sh" in cloud_init
+    for setting in (
+        "PasswordAuthentication no",
+        "AllowTcpForwarding no",
+        "kernel.kptr_restrict = 2",
+        '"no-new-privileges": true',
+        'origin=Docker,label=Docker CE',
+    ):
+        assert setting in cloud_init
 
 
 def test_install_cron_schedules_the_watchdog_as_root():

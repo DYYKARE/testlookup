@@ -7,16 +7,16 @@ This walkthrough takes you from nothing to your own test results in TestLookup o
 - Docker Engine or Docker Desktop with Compose v2 (`docker compose version`), and Bash. On Windows, run every command from Git Bash or WSL.
 - About 8 GB of free memory for the core services; local models need more ([sizing](user-guide/sizing.md)).
 - Free ports 3000, 8000, 8002, 5433, 6379, 9000 and 27017. The Compose services use fixed container names, so only one copy of TestLookup runs on a machine; see [local development](docs/operations/development.md) if another checkout already runs one.
-- Option A also needs `curl` or `wget` and the [GitHub CLI](https://cli.github.com/) to authenticate the release manifest and images. Option B also needs Git and GNU Make, and its sample-upload step runs `curl` and `python3` on your machine.
+- Option A also needs `curl` or `wget` and a current [GitHub CLI](https://cli.github.com/) with `gh release verify-asset` and `gh attestation verify` to authenticate the release manifest and images. Ubuntu 24.04's stock `gh` 2.45 is too old. Option B also needs Git and GNU Make, and its sample-upload step runs `curl` and `python3` on your machine.
 
 ## 2. Start TestLookup
 
 Choose one option, not both.
 
-**Option A: authenticated release install (recommended for evaluation).** It requires a [GitHub CLI](https://cli.github.com/) version that provides `gh api`, `gh release download`, and `gh release verify-asset` plus artifact provenance verification; authenticate with `gh auth login` or set `GH_TOKEN` (a fine-grained token needs Contents and Attestations read access). It verifies the versioned installer before running it, uses the published images, builds nothing, and adds the demo projects:
+**Option A: authenticated release install (recommended for evaluation).** It requires a [GitHub CLI](https://cli.github.com/) version that provides `gh api`, `gh release download`, `gh release verify-asset`, and `gh attestation verify`; authenticate with `gh auth login` or set `GH_TOKEN` (a fine-grained token needs Contents and Attestations read access). It verifies the versioned installer before running it, uses the published images, builds nothing, and adds the demo projects:
 
 ```bash
-(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/ee0edf0249930da3bb82397d9ba8ae0a59290156)" && TL_PROFILE=demo bash -c "$installer")
+(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/0eabaab2f9d837cfdbfe9e994a178df0e9bbab94)" && TL_PROFILE=demo bash -c "$installer")
 ```
 
 The bootstrap skips mutable or asset-less releases, pins the installer and deployment files to the same eligible release, and fails rather than falling back when an explicit tag is ineligible. The installer downloads `docker-compose.release.yml` into `./testlookup`, authenticates the release's exact application-image digests, writes a production-mode `.env` with random secrets, and starts the images with `docker-compose.images.yml` layered on top. The images are about 1 GB to download (0.95 GB for linux/amd64, measured on 11 November 2026); on a 100 Mbit/s connection, expect about 5 minutes until the dashboard answers. The demo projects (three projects with history) load in the background after the database is ready: `docker compose -f docker-compose.release.yml -f docker-compose.images.yml logs -f seed-init`, run from `./testlookup`, shows progress. If no eligible release is available, use Option B. For a specific version or an install without demo data, see the [Compose guide](docs/operations/deploy-compose.md#release-images-without-a-clone).

@@ -23,7 +23,7 @@ visitor ──HTTPS──► Cloudflare (testlookup.app zone)
                          │  outbound-only tunnel: no inbound port on the VM
                          ▼
              VM (Hetzner CX33, Ubuntu 24.04) — firewall: SSH only
-               docker compose -f docker-compose.release.yml -f docker-compose.demo.yml
+               demo.sh: release + authenticated image + demo + authenticated tunnel overlays
                cloudflared ─► frontend (nginx: real IP + limit_req) ─► backend (DEMO_MODE)
                                                                   ├─ postgres, mongo, valkey, S3 store
                                                                   └─ worker, worker-children, beat
@@ -85,8 +85,9 @@ In the Hetzner Cloud console:
    IP address only. The demo needs no other inbound port.
 4. **Cloud config:** paste [`deploy/demo/cloud-init.yaml`](../../deploy/demo/cloud-init.yaml).
    It installs Docker, sets the host firewall, unattended upgrades, swap and
-   fail2ban, creates the `demo` user and clones this repository to
-   `/opt/testlookup`.
+   fail2ban, installs a current `gh` from GitHub's signed apt channel, creates
+   the `demo` user and an empty `/opt/testlookup`. It does not download or
+   execute repository code.
 5. **Backups:** off. The demo is rebuilt from code and seed data.
 
 ## 2. Create the Cloudflare tunnel
@@ -113,15 +114,45 @@ Networks → Tunnels):
 ```bash
 ssh root@<vm-address>
 sudo -iu demo
+gh auth login
+installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/0eabaab2f9d837cfdbfe9e994a178df0e9bbab94)"
+TL_DEMO=1 TL_DIR=/opt/testlookup TL_NO_UP=1 bash -c "$installer"
 cd /opt/testlookup
-DEMO_IMAGES=pull scripts/demo/demo.sh setup   # .env, images, seed, start
+scripts/demo/demo.sh setup                    # pinned images, seed, start
 scripts/demo/demo.sh token                    # paste the tunnel token; starts the tunnel
 exit
 sudo /opt/testlookup/scripts/demo/demo.sh install-cron   # nightly reset at 03:00, watchdog
 ```
 
-A VM created before the cloud config ran the host hardening needs
-`sudo /opt/testlookup/scripts/demo/harden-host.sh` once (see Security).
+The bootstrap is fetched by its immutable Git blob ID. Demo mode skips releases
+without the signed `public-demo-v1` capability, required demo assets, and
+matching signed checksums. It verifies all of that evidence before invoking
+the release's authenticated `install.sh`. The installer stages and checks every
+demo file, generates `docker-compose.images.yml` from the signed application
+manifest, and installs the release's checksum-verified
+`docker-compose.demo-images.yml`, which pins cloudflared by SHA-256. `gh` needs
+Contents and Attestations read access to the public repository.
+
+Ubuntu 24.04's stock `gh` 2.45 is too old: it does not provide the complete
+verification command set required here. New VMs use GitHub's official apt
+channel in cloud-init. On an existing VM created from an older version of this
+runbook, install or upgrade `gh` as root from that scoped, signed channel before
+setup or `demo.sh update` (leave the `demo` shell first if necessary):
+
+```bash
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
+chmod a+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list
+apt-get update && apt-get install -y gh
+gh release verify-asset --help >/dev/null && gh attestation verify --help >/dev/null
+```
+
+Then rerun the `TL_DEMO=1` bootstrap in step 3 to replace the old mutable update
+path; do not run an older checkout's `demo.sh update` before that migration.
+An older VM also needs
+`sudo /opt/testlookup/scripts/demo/harden-host.sh` once after the authenticated
+install (see Security).
 
 `setup` generates a production-mode `.env` with random secrets
 (`scripts/gen-dev-env.sh --release`) and binds every published port to
@@ -131,16 +162,14 @@ a small VM and declares the PostgreSQL connection total that goes with it
 (`PG_COMPOSE_REQUIRED_CONNECTIONS=19`): the stack's `db-budget-check` starts
 nothing unless the two agree.
 
-`DEMO_IMAGES` picks where the app images come from, and `setup` records it in
-`.env` for later updates:
-
-- `pull` takes the published images from GHCR (`latest`, which follows main)
-  and tags them `testlookup-demo/*:local`. About two minutes. Use it on a 4 GB
-  VM: building the frontend needs more memory than such a VM has spare. Set
-  `DEMO_PULL_TAG` in `.env` to pin a release. The published images are amd64
-  only, so build on an Arm VM.
-- `build` (the default) builds the images from this checkout, about ten
-  minutes on four vCPU.
+`setup` defaults `DEMO_IMAGES=pull` and pulls the exact application,
+infrastructure, and tunnel digests in the authenticated overrides. No `latest`
+or tag-only tunnel reference is resolved. The published application images are
+amd64 only. An explicit `DEMO_IMAGES=build` remains available when the
+authenticated release is installed over a separately obtained source checkout;
+it builds only the application images and still starts the tunnel by its
+authenticated digest. The public-VM install and `update` paths always pull the
+authenticated release overrides explicitly.
 
 `token` reads the token from a hidden prompt, so it never shows on screen or in
 the shell history, and stores it in `.env` (mode 600) only. Paste the bare
@@ -255,13 +284,14 @@ at least two independent controls.
 | Guessing or stealing SSH access | Keys only, root only, passwords locked. The Hetzner Cloud Firewall admits SSH from the administrator's address only. ufw rate-limits SSH; fail2ban bans after 3 failures and bans repeat offenders for a week |
 | An exposed database or admin port | Docker publishes no port from an internal network; published ports are also bound to `127.0.0.1`; ufw denies inbound; the Hetzner firewall allows port 22 only |
 | A stolen tunnel token | The token lives only in the VM's `.env` (mode 600). Rotate it in Cloudflare (tunnel → Refresh token), then `demo.sh token` |
-| A tampered image or repository | Images come from the project's own GHCR. Pin `DEMO_PULL_TAG` to a release once releases exist |
+| A tampered image or repository | The immutable release installer authenticates every demo file, the signed digest manifest and CI provenance for each application image, plus the checksum-verified cloudflared digest overlay, before setup or update |
 | A taken-over account | Owner: two-factor authentication on Hetzner, Cloudflare and GitHub |
 
 ### Host hardening
 
-`deploy/demo/cloud-init.yaml` runs [`scripts/demo/harden-host.sh`](../../scripts/demo/harden-host.sh)
-on a new VM. On an existing VM, run it once (it is idempotent):
+`deploy/demo/cloud-init.yaml` applies the host-hardening configuration directly
+on a new VM, without executing downloaded repository content. On an existing
+VM, run the authenticated release's equivalent script once (it is idempotent):
 
 ```bash
 sudo /opt/testlookup/scripts/demo/harden-host.sh
@@ -281,8 +311,10 @@ system; passwords are locked and the web console cannot log in.
 ### Container lockdown
 
 `docker-compose.demo.yml` makes `testlookup_net` internal and gives
-cloudflared alone a second network, `demo_egress`, to dial Cloudflare. The
-one-shot `db-budget-check` runs with no network. Every container gets
+cloudflared alone a second network, `demo_egress`, to dial Cloudflare. Every
+demo command layers the authenticated `docker-compose.demo-images.yml` after
+that file, so the public profile has no tag-only tunnel fallback. The one-shot
+`db-budget-check` runs with no network. Every container gets
 `no-new-privileges` and ceilings on memory, CPU (at most 1.5 vCPU each) and
 process count. The containers that run as a non-root user from the start (the
 backend image's services and cloudflared) drop every Linux capability.
@@ -336,8 +368,6 @@ are random per VM and shared with nothing else.
   images, and the app images already run unprivileged.
 - **Read-only root filesystems:** the app writes caches. With no route out,
   little is gained.
-- **Image signature checks:** add a `cosign verify` before tagging once release
-  images are signed.
 - **An intrusion-detection system:** the watchdog and the nightly rebuild cover
   the realistic threat to a disposable demo.
 
@@ -363,7 +393,7 @@ Fastest first:
 |---|---|
 | Nightly, automatic | `demo.sh reset` (cron, 03:00): wipe and re-seed, about a minute offline. An open demo tab shows "The live demo is refreshing" meanwhile, and its visitor signs in again afterwards (the demo account is re-created) |
 | Automatic | OS security updates; reboots at 04:30 when a kernel needs it |
-| Each release | `scripts/demo/demo.sh update`: pull the code, new images (`DEMO_IMAGES`), reset |
+| Each release | `scripts/demo/demo.sh update`: skip releases without signed demo capability, authenticate an immutable release and every image digest, install it, then reset |
 | Automatic, every 5 minutes | The watchdog (miners, sustained CPU, egress drift, unexpected ports) |
 | Monthly, 5 minutes | Glance at Cloudflare Security → Events, the reset and watchdog logs, and `sudo fail2ban-client status sshd` |
 

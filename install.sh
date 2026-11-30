@@ -52,11 +52,31 @@ DIR="${TL_DIR:-testlookup}"
 COMPOSE_FILE="docker-compose.release.yml"
 IMAGE_MANIFEST="release-manifest.json"
 IMAGE_OVERRIDE_FILE="docker-compose.images.yml"
+DEMO_IMAGE_OVERRIDE_FILE="docker-compose.demo-images.yml"
 ATTESTATION_REPOSITORY="test-intelligence/testlookup"
 RELEASE_SIGNER="test-intelligence/testlookup/.github/workflows/offline-bundle.yml"
 IMAGE_SIGNER="test-intelligence/testlookup/.github/workflows/ci.yml"
-# Every file this script downloads. The release's SHA256SUMS lists each one.
-FILES=("$COMPOSE_FILE" ".env.example" "scripts/gen-dev-env.sh" "scripts/init-db.sql")
+# Every file this script downloads. The release's signed SHA256SUMS lists each
+# one. The public-demo files are included so its host bootstrap and later
+# updates never need a source checkout or a moving branch.
+FILES=(
+  "$COMPOSE_FILE"
+  "docker-compose.demo.yml"
+  "deploy/demo/nginx-demo-edge.conf"
+  "deploy/demo/cloudflared-image.txt"
+  ".env.example"
+  "scripts/gen-dev-env.sh"
+  "scripts/init-db.sql"
+  "scripts/demo/demo.sh"
+  "scripts/demo/harden-host.sh"
+  "scripts/demo/watchdog.sh"
+  "scripts/release/install-bootstrap.sh"
+)
+# Generated release assets are downloaded from the immutable release rather
+# than raw.githubusercontent.com. They are covered by the same signed
+# SHA256SUMS as FILES before either set is copied into the install directory.
+RELEASE_FILES=("$DEMO_IMAGE_OVERRIDE_FILE")
+ALL_FILES=("${FILES[@]}" "${RELEASE_FILES[@]}")
 
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$1"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$1" >&2; }
@@ -76,6 +96,14 @@ fetch_release_asset() {  # fetch_release_asset <asset-name> <local-path>
 
 is_release_tag() {  # vX.Y.Z, the form the release workflow accepts
   [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+require_gh_verification_capabilities() {
+  command -v gh >/dev/null 2>&1 \
+    || die "GitHub CLI (gh) is required to authenticate a published release. Install a current version from https://cli.github.com/ and run this command again. Nothing was installed or run."
+  gh release verify-asset --help >/dev/null 2>&1 \
+    && gh attestation verify --help >/dev/null 2>&1 \
+    || die "the installed GitHub CLI lacks release asset or attestation verification. Ubuntu 24.04's stock gh 2.45 is unsupported; install a current gh from https://cli.github.com/ and run this command again. Nothing was installed or run."
 }
 
 # latest_release_tag -> the tag (vX.Y.Z) of the latest published release.
@@ -111,14 +139,19 @@ verify_release_files() {
   local path want got
   fetch_release_asset "SHA256SUMS" "$sums" \
     || die "could not download the checksums for $REF ($url). Nothing was installed or run. Check that $REF is a published release with a SHA256SUMS file; to install the unreleased tip without a checksum, set TL_REF=main."
-  for path in "${FILES[@]}"; do
-    want="$(tr -d '\r' < "$sums" | awk -v p="$path" '$2 == p || $2 == ("*" p) { print $1; exit }')"
-    [ -n "$want" ] || die "the checksums for $REF do not list $path. Nothing was installed or run."
+  for path in "${ALL_FILES[@]}"; do
+    want="$(tr -d '\r' < "$sums" | awk -v p="$path" '
+      $2 == p || $2 == ("*" p) { count += 1; digest = $1 }
+      END {
+        if (count != 1 || length(digest) != 64 || digest ~ /[^0-9a-f]/) exit 1
+        print digest
+      }
+    ')" || die "the checksums for $REF do not uniquely list a lowercase SHA-256 for $path. Nothing was installed or run."
     got="$(sha256_of "$stage/$path")" \
       || die "need sha256sum, shasum or openssl to check the download. Nothing was installed or run."
     [ "$got" = "$want" ] || die "checksum mismatch for $path from $REF (expected $want, got $got). The download is not the released file. Nothing was installed or run."
   done
-  say "Checked ${#FILES[@]} downloaded files against the $REF SHA256SUMS"
+  say "Checked ${#ALL_FILES[@]} downloaded files against the $REF SHA256SUMS"
 }
 
 # Read one scalar from the canonical JSON emitted by release_manifest.py.
@@ -283,6 +316,28 @@ services:
 EOF
 }
 
+verify_demo_image_override() {  # verify_demo_image_override <overlay> <source-ref-file>
+  local overlay="$1" source ref
+  source="$(tr -d '\r\n' < "$2")"
+  [[ "$source" =~ ^cloudflare/cloudflared:[0-9]{4}\.[0-9]+\.[0-9]+$ ]] \
+    || die "the authenticated cloudflared source identity is invalid. Nothing was installed or run."
+  ref="$(awk '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    $0 == "services:" { services += 1; next }
+    $0 == "  cloudflared:" { cloudflared += 1; inside = 1; next }
+    inside && $1 == "image:" && NF == 2 { images += 1; image = $2; next }
+    { invalid = 1 }
+    END {
+      if (services != 1 || cloudflared != 1 || images != 1 || invalid) exit 1
+      print image
+    }
+  ' "$overlay")" \
+    || die "the authenticated demo image override has an invalid shape. Nothing was installed or run."
+  [[ "$ref" =~ ^cloudflare/cloudflared:[0-9]{4}\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] \
+    && [ "${ref%@sha256:*}" = "$source" ] \
+    || die "the authenticated demo image override does not pin the reviewed cloudflared source by sha256 digest. Nothing was installed or run."
+}
+
 main() {
   # ── Preflight ──────────────────────────────────────────────────────────────
   command -v docker >/dev/null 2>&1 || die "docker is required but not found. Install Docker Desktop / Engine first: https://docs.docker.com/get-docker/"
@@ -329,8 +384,7 @@ main() {
   if is_release_tag "$REF"; then
     [ -z "${TESTLOOKUP_VERSION:-}" ] || [ "$TESTLOOKUP_VERSION" = "$REF" ] \
       || die "TESTLOOKUP_VERSION ($TESTLOOKUP_VERSION) must match the release files in TL_REF ($REF). Nothing was installed or run."
-    command -v gh >/dev/null 2>&1 \
-      || die "GitHub CLI (gh) is required to authenticate a published release. Install it from https://cli.github.com/ and run this command again. Nothing was installed or run."
+    require_gh_verification_capabilities
   fi
 
   # ── Download the release artifacts ─────────────────────────────────────────
@@ -347,8 +401,15 @@ main() {
     fetch "$path" "$STAGE/$path"
   done
   if is_release_tag "$REF"; then
+    for path in "${RELEASE_FILES[@]}"; do
+      fetch_release_asset "$path" "$STAGE/$path" \
+        || die "could not download the authenticated demo image override for $REF. Nothing was installed or run."
+    done
     verify_release_files "$STAGE"
     verify_release_provenance "$STAGE"
+    verify_demo_image_override \
+      "$STAGE/$DEMO_IMAGE_OVERRIDE_FILE" \
+      "$STAGE/deploy/demo/cloudflared-image.txt"
     write_release_image_override "$STAGE/$IMAGE_OVERRIDE_FILE"
   else
     warn "no checksum is available for an untagged ref ($REF): the downloaded files are not verified. Install a release with TL_REF=vX.Y.Z to check them against its SHA256SUMS."
@@ -361,9 +422,16 @@ main() {
   if is_release_tag "$REF"; then
     cp "$STAGE/$IMAGE_OVERRIDE_FILE" "$IMAGE_OVERRIDE_FILE" \
       || die "could not write $IMAGE_OVERRIDE_FILE"
+    cp "$STAGE/$DEMO_IMAGE_OVERRIDE_FILE" "$DEMO_IMAGE_OVERRIDE_FILE" \
+      || die "could not write $DEMO_IMAGE_OVERRIDE_FILE"
     IMAGE_OVERRIDE="$IMAGE_OVERRIDE_FILE"
   fi
-  chmod +x scripts/gen-dev-env.sh 2>/dev/null || true
+  chmod +x \
+    scripts/gen-dev-env.sh \
+    scripts/demo/demo.sh \
+    scripts/demo/harden-host.sh \
+    scripts/demo/watchdog.sh \
+    scripts/release/install-bootstrap.sh 2>/dev/null || true
 
   # ── Generate .env (random local secrets) ───────────────────────────────────
   if [ -f .env ]; then
