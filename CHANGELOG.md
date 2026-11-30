@@ -26,6 +26,7 @@ contain breaking changes; [UPGRADING.md](UPGRADING.md) lists them).
 
 ### Changed
 
+- The README and installation guides now use one command to install an eligible release. TestLookup verifies the installer against the immutable release and its signed build provenance before running it.
 - Operational metrics bound workflow stage, task and queue labels and remove per-project dimensions from case governance events. Detailed case and workflow state remains in the application. The durable Compose profile accepts an explicit API trace sampling ratio.
 - Weekly digest and nightly maintenance alerts follow durable delivery and execution state. They detect overdue work even when a worker never started the task or was replaced.
 - Celery queue depth reads all configured broker priority lists, including child work, and reports unknown counts when a list cannot be read.

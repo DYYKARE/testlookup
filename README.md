@@ -35,80 +35,16 @@ TestLookup collects the test reports your CI already produces, keeps their histo
 
 ## Install an authenticated release
 
-You need Docker with Compose v2, Bash (on Windows, Git Bash or WSL), and a [GitHub CLI](https://cli.github.com/) version that provides `gh api`, `gh release download`, and `gh release verify-asset` plus artifact provenance verification. Authenticate first with `gh auth login`, or set `GH_TOKEN`; a fine-grained token needs Contents and Attestations read access to this repository. This selects the newest eligible immutable release, verifies the installer before Bash interprets it, and installs the published images with demo projects:
+You need Docker with Compose v2, Bash (Git Bash or WSL on Windows), `curl` or `wget`, and a recent [GitHub CLI](https://cli.github.com/) with `gh release verify-asset` and artifact attestation support. Run `gh auth login` first or set `GH_TOKEN` with Contents and Attestations read access. Then run this command to install the latest eligible release with demo projects.
 
 ```bash
-(
-  set -euo pipefail
-  TL_REPOSITORY="test-intelligence/testlookup"
-  TL_RELEASE_FILTER='
-    .tag_name as $tag
-    | ([.assets[].name]) as $assets
-    | select(
-        .draft == false
-        and .prerelease == false
-        and .immutable == true
-        and ($tag | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
-        and (($assets | index("install.sh")) != null)
-        and (($assets | index("testlookup-offline-\($tag | ltrimstr("v")).intoto.jsonl")) != null)
-      )
-    | .tag_name
-  '
-  if [ -n "${TL_INSTALLER_VERSION:-}" ]; then
-    [[ "$TL_INSTALLER_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-      printf 'error: TL_INSTALLER_VERSION must be a vX.Y.Z release tag.\n' >&2
-      exit 1
-    }
-    TL_SELECTED="$(gh api "repos/${TL_REPOSITORY}/releases/tags/${TL_INSTALLER_VERSION}" \
-      --jq "$TL_RELEASE_FILTER")" || {
-      printf 'error: could not inspect %s; run gh auth login or set GH_TOKEN.\n' "$TL_INSTALLER_VERSION" >&2
-      exit 1
-    }
-    [ "$TL_SELECTED" = "$TL_INSTALLER_VERSION" ] || {
-      printf 'error: %s is not an eligible immutable installer release with install.sh and its version-matched provenance bundle.\n' "$TL_INSTALLER_VERSION" >&2
-      exit 1
-    }
-  else
-    TL_CANDIDATES="$(gh api --paginate "repos/${TL_REPOSITORY}/releases?per_page=100" \
-      --jq ".[] | ${TL_RELEASE_FILTER}")" || {
-      printf 'error: could not inspect TestLookup releases; run gh auth login or set GH_TOKEN.\n' >&2
-      exit 1
-    }
-    TL_INSTALLER_VERSION="${TL_CANDIDATES%%$'\n'*}"
-    [ -n "$TL_INSTALLER_VERSION" ] || {
-      printf 'error: no eligible immutable TestLookup release includes install.sh and its version-matched provenance bundle; use a source clone until one is published.\n' >&2
-      exit 1
-    }
-  fi
-  TL_BUNDLE="testlookup-offline-${TL_INSTALLER_VERSION#v}.intoto.jsonl"
-  TL_BOOTSTRAP="$(mktemp -d)"
-  trap 'rm -rf "$TL_BOOTSTRAP"' EXIT
-  gh release download "$TL_INSTALLER_VERSION" --repo test-intelligence/testlookup \
-    --pattern install.sh --pattern "$TL_BUNDLE" --dir "$TL_BOOTSTRAP" || {
-      printf 'error: failed to download the authenticated installer assets for %s.\n' "$TL_INSTALLER_VERSION" >&2
-      exit 1
-    }
-  gh release verify-asset "$TL_INSTALLER_VERSION" "$TL_BOOTSTRAP/install.sh" \
-    --repo test-intelligence/testlookup || {
-      printf 'error: install.sh failed immutable release-asset verification for %s.\n' "$TL_INSTALLER_VERSION" >&2
-      exit 1
-    }
-  gh attestation verify "$TL_BOOTSTRAP/install.sh" \
-    --repo test-intelligence/testlookup \
-    --signer-workflow test-intelligence/testlookup/.github/workflows/offline-bundle.yml \
-    --source-ref refs/heads/main \
-    --bundle "$TL_BOOTSTRAP/$TL_BUNDLE" || {
-      printf 'error: install.sh failed trusted offline-bundle.yml/main provenance verification for %s.\n' "$TL_INSTALLER_VERSION" >&2
-      exit 1
-    }
-  TL_REF="$TL_INSTALLER_VERSION" TESTLOOKUP_VERSION="$TL_INSTALLER_VERSION" \
-    TL_PROFILE=demo bash "$TL_BOOTSTRAP/install.sh"
-)
+(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/ee0edf0249930da3bb82397d9ba8ae0a59290156)" && TL_PROFILE=demo bash -c "$installer")
 ```
 
 - **Time and size:** the images are about 1 GB to download (0.95 GB for linux/amd64, measured on 11 November 2026). On a 100 Mbit/s connection, expect about 5 minutes from the command to a working dashboard. Leave about 8 GB of memory free for the services.
 - **Then:** open [localhost:3000](http://localhost:3000) and sign in as `admin`. The installer never prints the password: it is in `testlookup/.env` as `INITIAL_ADMIN_PASSWORD` (readable by you only; `grep '^INITIAL_ADMIN_PASSWORD=' testlookup/.env` shows it), and you choose a new one at the first sign-in. The demo projects load in the background after the database is ready.
-- **What it does:** skips releases that are mutable or lack either required installer asset, checks the downloaded `install.sh` against the selected immutable release and the fixed release workflow on `main`, downloads the matching release Compose file into `./testlookup`, authenticates the release's exact image digests, writes a `.env` with random secrets in production mode (no passwordless login), and starts the stack with those digests. Set `TL_INSTALLER_VERSION=vX.Y.Z` before the block to choose an eligible release; an ineligible explicit tag fails without falling back. Leave out `TL_PROFILE=demo` on the final command to start with an empty instance for your team. The existing `v0.1.0` release predates the required installer assets, so use the source-clone option below until a newer eligible release is published.
+
+The [bootstrap](scripts/release/install-bootstrap.sh) verifies the installer against the immutable release and its signed build provenance before running it. For a specific release or a team install without demo data, see the [Compose guide](docs/operations/deploy-compose.md#release-images-without-a-clone). If no eligible release is available, use the [source-clone quick start](#option-b-build-from-a-clone-development).
 
 Nothing to install? Replay real screens in the browser with the [guided tours](https://testlookup.app/demo/) (first run, failure triage, release review), or [open a Codespace](https://codespaces.new/test-intelligence/testlookup?quickstart=1) that starts the full app with demo data on your GitHub account's Codespaces allowance.
 
@@ -178,7 +114,7 @@ The website's [quick start](https://testlookup.app/docs/next/quickstart/) uses t
 
 ### Option A: authenticated release install (published images)
 
-The [commands above](#install-an-authenticated-release). They pull `ghcr.io/test-intelligence/testlookup` images by the authenticated release digests and build nothing. Sign-in is always `admin`, with the password from `.env` (`INITIAL_ADMIN_PASSWORD`). Other settings (`TL_PROFILE=local-llm` for local models, `TL_DIR`, `TL_NO_UP`) are in the [Compose guide](docs/operations/deploy-compose.md#release-images-without-a-clone). Explicit `TL_REF=main` installs remain available for unreleased evaluation builds after authenticating a release installer; they warn that the subsequently downloaded files are unverified and use the moving `latest` tag.
+The [install command above](#install-an-authenticated-release) pulls `ghcr.io/test-intelligence/testlookup` images by the authenticated release digests and builds nothing. Sign-in is always `admin`, with the password from `.env` (`INITIAL_ADMIN_PASSWORD`). Other settings (`TL_PROFILE=local-llm` for local models, `TL_DIR`, `TL_NO_UP`) are in the [Compose guide](docs/operations/deploy-compose.md#release-images-without-a-clone). Explicit `TL_REF=main` installs remain available for unreleased evaluation builds after authenticating a release installer; they warn that the subsequently downloaded files are unverified and use the moving `latest` tag.
 
 #### Check a release before you run it
 
