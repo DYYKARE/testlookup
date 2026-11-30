@@ -970,6 +970,30 @@ async def refresh_tokens(
     if user is None or not user.is_active or is_agent(user):
         raise credentials_exception
 
+    # Re-evaluate SSO on every refresh just as password login does.  A token
+    # issued before SSO became mandatory must not rotate into a fresh session;
+    # only IdP-established sessions and the explicit admin fallback remain
+    # renewable.  Legacy tokens have already been classified as PASSWORD
+    # assurance above, so they fail this check as well.
+    if (
+        settings.SSO_ENABLED
+        and authentication_assurance is not AuthenticationAssurance.SSO
+    ):
+        from app.services.sso_service import is_sso_enforced
+
+        if await is_sso_enforced(db):
+            is_admin = user.role == UserRole.ADMIN or str(user.role) == UserRole.ADMIN.value
+            if not (is_admin and settings.SSO_ADMIN_FALLBACK_ENABLED):
+                logger.info(
+                    "Refresh rejected — SSO reauthentication required: user_id=%s",
+                    user.id,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="SSO is required for this account. Sign in again with SSO.",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
     # Re-evaluate MFA on every refresh. A password-only session that now needs a
     # second factor must return to sign-in to enroll or verify its authenticator.
     policy = await mfa_service.load_policy(db)
