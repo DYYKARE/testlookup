@@ -146,6 +146,15 @@ def run_matrix(root: Path, *, source_sha: str | None = None, profiles: list[str]
                 command = [str(docker), "compose", "--env-file", str(envfile), "--project-directory", str(root), "--profile", "*"]
                 for file in files:
                     command.extend(["--file", str(root / file)])
+                if profile == "compose-demo":
+                    # Reproduce the release's tunnel overlay without resolving an image.
+                    override = scratch / "docker-compose.demo-images.yml"
+                    override.write_text(
+                        "services:\n  cloudflared:\n"
+                        f"    image: registry.invalid/policy-fixture/cloudflared@sha256:{'0' * 64}\n",
+                        encoding="utf-8",
+                    )
+                    command.extend(["--file", str(override)])
                 # Per-service env_file entries are not read. The global envfile
                 # above is synthetic, so neither form reads the local .env.
                 command.extend(["config", "--format", "json", "--no-env-resolution"])

@@ -265,12 +265,22 @@ def test_reference_renderer_uses_only_local_config_commands_and_synthetic_enviro
             assert "config" in command and "--no-env-resolution" in command
             envfile = Path(command[command.index("--env-file") + 1])
             assert envfile.name == "synthetic.env" and "private-fixture-text" not in envfile.read_text()
+            files = [Path(command[i + 1]) for i, argument in enumerate(command) if argument == "--file"]
+            if any(path.name == "docker-compose.demo.yml" for path in files):
+                override = files[-1]
+                assert override == envfile.with_name("docker-compose.demo-images.yml")
+                image = f"registry.invalid/policy-fixture/cloudflared@sha256:{'0' * 64}"
+                assert yaml.safe_load(override.read_text()) == {"services": {"cloudflared": {"image": image}}}
+            else:
+                assert files == [root / "docker-compose.release.yml"]
             return json.dumps(compose()).encode()
         assert command[:2] == ["kustomize", "build"]
         return yaml.safe_dump_all(kubernetes()).encode()
     monkeypatch.setattr(renderer, "_run", run)
-    report = renderer.run_matrix(renderer.ROOT, profiles=["compose-release", "kubernetes-prod"], source_sha="b" * 40)
-    assert report["passed"] and len(calls) == 2
+    report = renderer.run_matrix(
+        renderer.ROOT, profiles=["compose-demo", "compose-release", "kubernetes-prod"], source_sha="b" * 40,
+    )
+    assert report["passed"] and len(calls) == 3
     assert all(all(p["defensive_controls"].values()) for p in report["profiles"])
 
 
