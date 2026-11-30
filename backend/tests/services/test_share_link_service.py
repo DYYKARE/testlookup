@@ -4,7 +4,8 @@ Covers the security contract of report share tokens:
 
   - Raw token is generated via ``secrets.token_urlsafe(48)`` and never persisted.
   - Only the SHA-256 digest of the token lives in the DB.
-  - ``validate_share_link`` rejects unknown / revoked / expired tokens.
+  - ``validate_share_link`` rejects unknown / revoked / expired tokens and
+    links whose project is missing or archived.
   - On valid use it bumps ``access_count`` and ``last_accessed_at``.
   - ``revoke_share_link`` flips ``is_revoked`` (and raises if missing).
   - ``list_share_links`` returns metadata only (no raw tokens).
@@ -21,6 +22,7 @@ import pytest
 pytest.importorskip("asyncpg")
 
 from app.core.security import hash_token  # noqa: E402
+from app.models.postgres import Project  # noqa: E402
 from app.services.share_link_service import (  # noqa: E402
     create_share_link,
     list_share_links,
@@ -48,7 +50,13 @@ def _make_db(*execute_returns):
     db.add = MagicMock()
     # The link's creator: an active ADMIN, so the creator-access re-check
     # (E2E 2026-10-10, see test_e2e_2026_10_10_role_gates) passes.
-    db.get = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4(), is_active=True, role="ADMIN"))
+    creator = SimpleNamespace(id=uuid.uuid4(), is_active=True, role="ADMIN")
+    project = SimpleNamespace(id=uuid.uuid4(), is_active=True)
+
+    async def _get(model, _row_id):
+        return project if model is Project else creator
+
+    db.get = AsyncMock(side_effect=_get)
     return db
 
 
@@ -171,6 +179,21 @@ async def test_validate_expired_token_raises():
     db = _make_db({"scalar_value": link})
     with pytest.raises(ValueError, match="expired"):
         await validate_share_link(db, "irrelevant")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("project", [None, SimpleNamespace(is_active=False)])
+async def test_validate_rejects_missing_or_archived_project(project):
+    link = _link()
+    db = _make_db({"scalar_value": link})
+    db.get = AsyncMock(return_value=project)
+
+    with pytest.raises(ValueError, match="no longer valid"):
+        await validate_share_link(db, "irrelevant")
+
+    db.get.assert_awaited_once_with(Project, link.project_id)
+    assert link.access_count == 0
+    assert link.last_accessed_at is None
 
 
 @pytest.mark.asyncio

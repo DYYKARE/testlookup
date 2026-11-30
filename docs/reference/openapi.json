@@ -76724,7 +76724,7 @@
     },
     "/api/v1/projects/{project_id}": {
       "delete": {
-        "description": "Soft-delete a project and revoke everything that grants access to it.\n\nThe soft delete used to be the whole handler, which meant \"deleted\"\nrevoked nothing: the auto-provisioned QA-lead account stayed live, and\nany API key bound to the project kept authenticating and kept accepting\ningestion. See ``project_access_revocation_service`` for the measurements.",
+        "description": "Soft-delete a project and revoke everything that grants access to it.\n\nThe soft delete used to be the whole handler, which meant \"deleted\"\nrevoked nothing: the auto-provisioned QA-lead account stayed live, and\nAPI keys and anonymous report share links stayed usable. See\n``project_access_revocation_service`` for the revocation contract.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
         "parameters": [
           {
@@ -84181,7 +84181,7 @@
     },
     "/api/v1/projects/{project_id}/restore": {
       "post": {
-        "description": "Bring an archived project back (W17 ADM-04). ADMIN only.\n\nArchive revoked the project's API keys and its default QA-lead account on\npurpose; restoring does NOT bring them back (new keys are one click; the\nQA lead is re-enabled by resetting its password from Members). Members\nkeep their memberships; runs and history are untouched. 409 when the\nproject is not archived.",
+        "description": "Bring an archived project back (W17 ADM-04). ADMIN only.\n\nArchive revoked the project's API keys, report share links and default\nQA-lead account on purpose; restoring does NOT bring them back (new keys\nand links can be created; the QA lead is re-enabled by resetting its\npassword from Members). Members keep their memberships; runs and history\nare untouched. 409 when the project is not archived.",
         "operationId": "restore_project_api_v1_projects__project_id__restore_post",
         "parameters": [
           {
