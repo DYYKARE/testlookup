@@ -192,8 +192,8 @@ Soft-delete a project and revoke everything that grants access to it.
 
 The soft delete used to be the whole handler, which meant "deleted"
 revoked nothing: the auto-provisioned QA-lead account stayed live, and
-any API key bound to the project kept authenticating and kept accepting
-ingestion. See ``project_access_revocation_service`` for the measurements.
+API keys and anonymous report share links stayed usable. See
+``project_access_revocation_service`` for the revocation contract.
 
 Source: [backend/app/routers/projects.py:285](../../../backend/app/routers/projects.py#L285).
 
@@ -684,11 +684,11 @@ Restore Project
 
 Bring an archived project back (W17 ADM-04). ADMIN only.
 
-Archive revoked the project's API keys and its default QA-lead account on
-purpose; restoring does NOT bring them back (new keys are one click; the
-QA lead is re-enabled by resetting its password from Members). Members
-keep their memberships; runs and history are untouched. 409 when the
-project is not archived.
+Archive revoked the project's API keys, report share links and default
+QA-lead account on purpose; restoring does NOT bring them back (new keys
+and links can be created; the QA lead is re-enabled by resetting its
+password from Members). Members keep their memberships; runs and history
+are untouched. 409 when the project is not archived.
 
 Source: [backend/app/routers/projects.py:338](../../../backend/app/routers/projects.py#L338).
 
