@@ -178,7 +178,8 @@ async def test_a_share_link_lasts_only_as_long_as_its_creators_access(creator, a
     )
     db = AsyncMock()
     db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=link)))
-    db.get = AsyncMock(return_value=creator)
+    project = SimpleNamespace(id=P, is_active=True)
+    db.get = AsyncMock(side_effect=[project] + ([] if creator is None else [creator]))
     with patch("app.core.deps.get_accessible_project_ids", AsyncMock(return_value=accessible)):
         if ok:
             assert await share_link_service.validate_share_link(db, "tok") is link

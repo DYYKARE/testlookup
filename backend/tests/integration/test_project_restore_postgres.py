@@ -1,12 +1,13 @@
 """ADM-04: an archived project can be found and restored.
 
 Archive (``DELETE /projects/{id}``) hid a project, revoked its API keys and its
-default QA-lead account, and nothing could bring it back. Archive now stamps
-``archived_at`` / ``archived_by_user_id`` (migration 0232) and records
-``project.archived``; ``GET /projects?include_archived=true`` (ADMIN) lists it
-with the archiver's name; ``POST /projects/{id}/restore`` (ADMIN) makes it
-active again, clears the stamp, records ``project.restored`` and leaves the
-keys revoked (it says how many). Memberships are untouched throughout.
+default QA-lead account and report share links, and nothing could bring it
+back. Archive now stamps ``archived_at`` / ``archived_by_user_id`` (migration
+0232) and records ``project.archived``; ``GET
+/projects?include_archived=true`` (ADMIN) lists it with the archiver's name;
+``POST /projects/{id}/restore`` (ADMIN) makes it active again, clears the
+stamp, records ``project.restored`` and leaves credentials revoked (it says
+how many keys). Memberships are untouched throughout.
 
 Requires ``TESTLOOKUP_POSTGRES_TEST_DSN`` and a database migrated to head,
 skips otherwise. The routes commit, so the rows are deleted at the end.
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -36,7 +38,15 @@ def _dsn() -> str:
 
 @pytest.fixture
 async def world(monkeypatch):
-    from app.models.postgres import ApiKey, Project, ProjectMember, User, UserRole
+    from app.models.postgres import (
+        ApiKey,
+        Project,
+        ProjectMember,
+        ReportShareLink,
+        TestRun,
+        User,
+        UserRole,
+    )
     from app.services import cache_service
 
     async def _no_epoch(*a, **k):  # Redis is not part of this test
@@ -63,10 +73,35 @@ async def world(monkeypatch):
             for i in range(2)
         ]
         db.add_all(keys)
+        run = TestRun(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            build_number=f"restore-{marker}",
+            jenkins_job="restore",
+        )
+        db.add(run)
+        await db.flush()
+        share_link = ReportShareLink(
+            id=uuid.uuid4(),
+            run_id=run.id,
+            project_id=project.id,
+            token_hash=uuid.uuid4().hex + uuid.uuid4().hex,
+            created_by_id=admin.id,
+            created_by_name=admin.username,
+            expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+            is_revoked=False,
+        )
+        db.add(share_link)
         await db.commit()
     try:
         async with factory() as db:
-            yield {"db": db, "admin": admin, "member": member, "project": project}
+            yield {
+                "db": db,
+                "admin": admin,
+                "member": member,
+                "project": project,
+                "share_link": share_link,
+            }
     finally:
         async with factory() as db:  # the project's activity rows go with it (ON DELETE CASCADE)
             await db.execute(delete(ApiKey).where(ApiKey.project_id == project.id))
@@ -83,7 +118,13 @@ async def _reload(db, model, ident):
 
 
 async def test_archive_then_restore_round_trip(world):
-    from app.models.postgres import ApiKey, Project, ProjectActivityEvent, ProjectMember
+    from app.models.postgres import (
+        ApiKey,
+        Project,
+        ProjectActivityEvent,
+        ProjectMember,
+        ReportShareLink,
+    )
     from app.routers.projects import delete_project, list_projects, restore_project
 
     db, admin, member, project = world["db"], world["admin"], world["member"], world["project"]
@@ -92,6 +133,8 @@ async def test_archive_then_restore_round_trip(world):
     archived = await _reload(db, Project, project.id)
     assert archived.is_active is False
     assert archived.archived_by_user_id == admin.id and archived.archived_at is not None
+    archived_link = await _reload(db, ReportShareLink, world["share_link"].id)
+    assert archived_link.is_revoked is True
 
     # Hidden from the normal list, listed for an admin with include_archived.
     normal = {p.id for p in await list_projects(db=db, current_user=admin, include_archived=False)}
@@ -109,6 +152,8 @@ async def test_archive_then_restore_round_trip(world):
     # The keys stay revoked; the membership was never touched.
     keys = (await db.execute(select(ApiKey).where(ApiKey.project_id == project.id))).scalars().all()
     assert len(keys) == 2 and not any(k.is_active for k in keys)
+    restored_link = await _reload(db, ReportShareLink, world["share_link"].id)
+    assert restored_link.is_revoked is True
     members = (await db.execute(select(ProjectMember).where(ProjectMember.project_id == project.id))).scalars().all()
     assert [m.user_id for m in members] == [member.id]
     assert project.id in {p.id for p in await list_projects(db=db, current_user=admin, include_archived=False)}

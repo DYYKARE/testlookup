@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_token
-from app.models.postgres import ReportShareLink, User
+from app.models.postgres import Project, ReportShareLink, User
 
 logger = logging.getLogger("services.share_link")
 
@@ -73,14 +73,22 @@ async def _require_creator_still_has_access(db: AsyncSession, link: ReportShareL
         raise ValueError("This share link is no longer valid")
 
 
+async def _require_active_project(db: AsyncSession, link: ReportShareLink) -> None:
+    """An anonymous credential must stop at the project's archive boundary."""
+    project = await db.get(Project, link.project_id)
+    if project is None or project.is_active is not True:
+        raise ValueError("This share link is no longer valid")
+
+
 async def validate_share_link(
     db: AsyncSession,
     token: str,
 ) -> ReportShareLink:
     """
-    Look up token by its SHA-256 hash, check not revoked and not expired.
+    Look up token by its SHA-256 hash, then require an active project, a
+    still-authorized creator, and a link that is neither revoked nor expired.
     Increments access_count, updates last_accessed_at.
-    Raises ValueError if invalid/expired/revoked.
+    Raises ValueError if any validation condition fails.
     """
     token_hash = hash_token(token)
     result = await db.execute(
@@ -97,6 +105,7 @@ async def validate_share_link(
     if link.expires_at < datetime.now(timezone.utc):
         raise ValueError("This share link has expired")
 
+    await _require_active_project(db, link)
     await _require_creator_still_has_access(db, link)
 
     link.access_count = (link.access_count or 0) + 1

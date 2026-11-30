@@ -9,6 +9,9 @@ access to the project outlived the delete:
 * every API key scoped to the project kept authenticating, because
   ``_validate_api_key`` checks the key's own ``is_active``, its expiry and
   the owner's ``is_active`` — and never looks at the project it is bound to.
+* every report share link kept granting anonymous access until it expired,
+  because link validation trusted retained project membership without
+  checking whether the project itself was active.
 
 Measured on a real deployment: 107 soft-deleted projects had left behind 108
 live QA-lead accounts and 3 active API keys, two of which had a
@@ -22,11 +25,10 @@ toggles by hand, it blocks login (``get_current_active_user`` answers 403 on
 an inactive user, so existing tokens die with it — no separate revocation
 needed) and it blocks key auth, while leaving every foreign key intact.
 
-Deletion is one-way through the API: ``ProjectUpdate`` has no ``is_active``
-field and no router sets one back to ``True``. So there is no restore path
-to mirror. If a project is ever un-deleted by a direct database edit, its
-credentials stay off and have to be re-enabled deliberately — the right
-default for a credential.
+Restoring a project deliberately does not reactivate its credentials. API
+keys and report share links stay revoked and have to be replaced; the default
+QA-lead account has a separate administrator-controlled reset flow. That
+one-way credential lifecycle is the safe default for an archive operation.
 """
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.postgres import ApiKey, Project, User
+from app.models.postgres import ApiKey, Project, ReportShareLink, User
 
 logger = structlog.get_logger(__name__)
 
@@ -50,7 +52,7 @@ async def revoke_project_credentials(
     single-owner transaction rule: services stage and flush, the router
     commits.
     """
-    totals = {"qa_lead_accounts": 0, "api_keys": 0}
+    totals = {"qa_lead_accounts": 0, "api_keys": 0, "report_share_links": 0}
 
     lead_id = project.default_qa_lead_user_id
     if lead_id is not None:
@@ -85,13 +87,28 @@ async def revoke_project_credentials(
         key.is_active = False
     totals["api_keys"] = len(keys)
 
-    if totals["qa_lead_accounts"] or totals["api_keys"]:
+    share_links = (
+        await db.execute(
+            select(ReportShareLink).where(
+                ReportShareLink.project_id == project.id,
+                # The original migration left this column nullable, while
+                # validation treats NULL like False. Revoke both forms.
+                ReportShareLink.is_revoked.is_not(True),
+            )
+        )
+    ).scalars().all()
+    for link in share_links:
+        link.is_revoked = True
+    totals["report_share_links"] = len(share_links)
+
+    if any(totals.values()):
         await db.flush()
         logger.info(
             "project_credentials_revoked",
             project_id=str(project.id),
             qa_lead_accounts=totals["qa_lead_accounts"],
             api_keys=totals["api_keys"],
+            report_share_links=totals["report_share_links"],
         )
     return totals
 
@@ -107,7 +124,12 @@ async def reconcile_deleted_project_credentials(
     once it has caught up, and it also repairs a project deleted by a direct
     database edit that bypassed the endpoint.
     """
-    totals = {"projects": 0, "qa_lead_accounts": 0, "api_keys": 0}
+    totals = {
+        "projects": 0,
+        "qa_lead_accounts": 0,
+        "api_keys": 0,
+        "report_share_links": 0,
+    }
     projects = (
         await db.execute(
             select(Project).where(Project.is_active.is_(False))
@@ -115,8 +137,9 @@ async def reconcile_deleted_project_credentials(
     ).scalars().all()
     for project in projects:
         counts = await revoke_project_credentials(db, project)
-        if counts["qa_lead_accounts"] or counts["api_keys"]:
+        if any(counts.values()):
             totals["projects"] += 1
             totals["qa_lead_accounts"] += counts["qa_lead_accounts"]
             totals["api_keys"] += counts["api_keys"]
+            totals["report_share_links"] += counts["report_share_links"]
     return totals
