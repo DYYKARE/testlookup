@@ -6,19 +6,49 @@ links. An AI assistant can use these tools to answer "what's open for
 this project" and "which defects have the highest severity" without
 driving the UI.
 
-PMF US-14.1 adds ``create_defect`` — a thin wrapper over the one-click
-Jira endpoint (US-6.1/US-6.3). RBAC (QA_ENGINEER+ and project
-membership) is enforced server-side against the MCP login identity; the
-backend re-assembles the issue payload server-side and applies
-dedup-first semantics, so the tool can never file a client-tampered
-stack trace or a duplicate ticket.
+PMF US-14.1 adds ``create_defect``. MCP keeps that operation preview-only:
+the backend assembles the trusted preview and the tool returns a locator into
+the one-click TestLookup flow (US-6.1/US-6.3), where the signed-in person's
+independent browser session supplies authorization and the backend applies
+dedup-first semantics.
 """
 from __future__ import annotations
 
+import uuid
 from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import client as api  # type: ignore[import]
 import untrusted  # type: ignore[import]
+
+
+def _review_url(preview: object) -> Optional[str]:
+    """Turn the backend's trusted application deep link into its failure-review page.
+
+    The link is only a locator. It carries no proposal values, credentials, or
+    approval proof; the browser flow re-reads the preview and submits under the
+    signed-in person's independent application session.
+    """
+    raw = preview.get("deep_link") if isinstance(preview, dict) else None
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+
+    path = parsed.path.rstrip("/")
+    if "/runs/" in path:
+        base_path = path.split("/runs/", 1)[0]
+    elif path.endswith("/failures"):
+        base_path = path[: -len("/failures")]
+    else:
+        return None
+    return urlunsplit((parsed.scheme, parsed.netloc, f"{base_path}/failures", "", ""))
 
 
 def _signature_params(
@@ -125,54 +155,60 @@ def register(mcp) -> None:  # noqa: ANN001
         confirm_not_filed: bool = False,
     ) -> dict:
         """
-        SIDE EFFECT (dry_run=False): files a Jira issue (target="jira") or
-        emits a `defect.create_requested` outbound webhook (target="webhook")
-        for a failure signature, and links the resulting defect in TestLookup.
+        READ-ONLY from MCP: previews a Jira issue (target="jira") or outbound
+        webhook proposal (target="webhook") for a failure signature. It never
+        files, emits, links, or comments on a defect.
 
         ALWAYS call with dry_run=True first and show the human the returned
         preview (summary, description, dedup verdict) before creating
-        anything. dry_run=True has no side effects — it returns the exact
-        server-prefilled payload the create call would use.
+        anything. dry_run=True has no side effects. For compatibility,
+        dry_run=False returns the same server preview plus the normalized
+        proposal and a TestLookup review locator. A signed-in person must open
+        the application, review its freshly assembled proposal, and submit
+        there; MCP client feedback or forwarded credentials never approve it.
 
         Dedup-first: if an open defect is already linked to the same
-        signature, the backend posts a "recurred in build X" comment on the
-        existing ticket instead of filing a duplicate (`deduplicated: true`
-        in the result). Requires QA_ENGINEER+ and project membership —
-        both enforced server-side against the MCP login identity, and the
-        defect row records that user as creator.
+        signature, the preview identifies it. The direct TestLookup browser
+        flow applies the existing deduplication, authorization, routing, and
+        unknown-outcome confirmation controls when the person submits.
 
         Args:
             project_id: Project UUID.
             fingerprint: Test fingerprint identifying the failure. Provide
                 exactly one of `fingerprint` / `cluster_id`.
             cluster_id: Failure-cluster id (from get_failure_clusters).
-            target: "jira" files a real Jira issue; "webhook" emits the
-                defect.create_requested event to outbound-webhook
-                subscribers instead (for shops without Jira).
-            issue_type: Jira issue type (default "Bug").
-            jira_project_key: Jira project to file under. It must be the project's own Jira key
-                when it has one; without one only a QA lead or administrator may name a key
-                other than the default (a refused key answers 422 with the allowed one).
-            assignee: Jira accountId to assign the issue to.
-            extra_comment: Extra context appended to the issue description.
-            dry_run: True = return the server's preview payload only.
-            confirm_not_filed: Set True only after a 409 ``jira_outcome_unknown``
-                and only once the user has checked Jira and the issue is not
-                there: it tells the server to file it. Ignored otherwise.
+            target: Requested browser-flow target shown for comparison:
+                "jira" or "webhook". The person selects the actual target.
+            issue_type: Requested Jira issue type shown for comparison (default "Bug").
+            jira_project_key: Requested Jira project shown for comparison. The
+                application independently restricts the signed-in person to
+                keys allowed for this TestLookup project.
+            assignee: Requested Jira accountId shown for comparison.
+            extra_comment: Requested extra context shown for comparison.
+            dry_run: True = return only the server's preview payload. False =
+                return a pending human-review handoff; still no MCP write.
+            confirm_not_filed: Included in the normalized proposal for review,
+                but never acted on by MCP. Confirm unknown outcomes only in the
+                authenticated TestLookup application.
         """
         try:
             sig = _signature_params(fingerprint, cluster_id)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
+        try:
+            preview = await api.get(
+                api.path(
+                    "/api/v1/projects/{project_id}/defects/jira/preview",
+                    project_id=api.uuid_id(project_id),
+                ),
+                params=sig,
+            )
+            normalized_project_id = str(uuid.UUID(str(project_id).strip()))
+        except Exception as exc:
+            return api.error_payload(exc)
+
         if dry_run:
-            try:
-                preview = await api.get(
-                    api.path("/api/v1/projects/{project_id}/defects/jira/preview", project_id=api.uuid_id(project_id)),
-                    params=sig,
-                )
-            except Exception as exc:
-                return api.error_payload(exc)
             return {
                 "ok": True,
                 "dry_run": True,
@@ -181,7 +217,7 @@ def register(mcp) -> None:  # noqa: ANN001
                 "preview": preview,
                 "note": (
                     "No issue was created. Show this preview to the user; "
-                    "re-run with dry_run=False to file it."
+                    "re-run with dry_run=False to receive the TestLookup review handoff."
                 ),
             }
 
@@ -194,16 +230,27 @@ def register(mcp) -> None:  # noqa: ANN001
             "extra_comment": extra_comment,
             "confirm_not_filed": True if confirm_not_filed else None,
         }
-        try:
-            result = await api.post(
-                api.path("/api/v1/projects/{project_id}/defects/jira", project_id=api.uuid_id(project_id)),
-                json_body={k: v for k, v in body.items() if v is not None},
-            )
-        except Exception as exc:
-            return api.error_payload(exc)
-        result = result or {}
-        if target == "webhook" and result.get("subscriptions_notified") == 0:
-            # O-12: a 200 with nobody notified is not a delivery.
-            return {**result, "ok": False, "dry_run": False, "delivered": False,
-                    "detail": result.get("message") or "No enabled webhook subscription received the defect."}
-        return {"ok": True, "dry_run": False, **result}
+        normalized_body = {k: v for k, v in body.items() if v is not None}
+        return {
+            "ok": True,
+            "dry_run": True,
+            "submission_requested": True,
+            "write_performed": False,
+            "status": "pending_human_review",
+            "content_notice": untrusted.DATA_NOTICE,
+            "preview": preview,
+            "proposal": {"project_id": normalized_project_id, **normalized_body},
+            "review": {
+                "url": _review_url(preview),
+                "reference": {"project_id": normalized_project_id, **sig},
+                "instructions": (
+                    "Sign in to TestLookup, open the referenced failure or cluster, choose "
+                    "Create Jira issue, compare the application preview with this proposal, "
+                    "and submit there. The link is a locator, not approval."
+                ),
+            },
+            "note": (
+                "No issue or webhook was created. MCP defect creation is preview-only; "
+                "client elicitation or an automated acceptance cannot authorize the write."
+            ),
+        }

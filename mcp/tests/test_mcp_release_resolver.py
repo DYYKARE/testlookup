@@ -15,6 +15,7 @@ sys.path.insert(0, str(MCP_DIR))
 
 import client  # noqa: E402
 import release_resolver  # noqa: E402
+import untrusted  # noqa: E402
 from tools import analytics  # noqa: E402
 
 P1 = "11111111-1111-4111-8111-111111111111"
@@ -69,6 +70,18 @@ def test_an_ambiguous_name_is_an_error_listing_every_candidate(monkeypatch):
     body = asyncio.run(tool(group_by=["day"], release_id=["Sprint 12"]))
     assert body["ok"] is False and body["code"] == "unresolved_name"
     assert "2 releases are called 'Sprint 12'" in body["detail"] and R2 in body["detail"] and R3 in body["detail"]
+    assert "Checkout Service" in body["detail"], "the useful project disambiguator remains in the error"
+    assert body["content_notice"] == untrusted.DATA_NOTICE
+    assert not any(c[0] == "/api/v1/analytics/chart-data" for c in calls)
+
+
+def test_a_project_name_suggestion_is_marked_as_untrusted_by_a_registered_tool(monkeypatch):
+    calls, tool = _wire(monkeypatch)
+    body = asyncio.run(tool(group_by=["day"], project_id="Checkout Servic"))
+
+    assert body["ok"] is False and body["code"] == "unresolved_name" and body["status_code"] == 400
+    assert "Closest: Checkout Service" in body["detail"], "the useful closest-project suggestion remains"
+    assert body["content_notice"] == untrusted.DATA_NOTICE
     assert not any(c[0] == "/api/v1/analytics/chart-data" for c in calls)
 
 

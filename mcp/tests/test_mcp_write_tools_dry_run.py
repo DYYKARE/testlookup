@@ -8,7 +8,8 @@ Here each write tool is registered on a fake MCP and called, with
 
 * ``promote_ready_quarantines`` by default sends NO write; ``dry_run=False``
   sends one release per ready row (exactly one for one row, at most 10);
-* ``create_defect`` with ``dry_run=True`` sends no write; without it, exactly one;
+* every ``create_defect`` call is read-only; a non-preview request returns the
+  normalized proposal and the trusted application review locator;
 * approve / reject / propose / release post once, to the right path, with the notes;
 * ``create_project`` drops ``None`` fields;
 * a 403 reaches the agent as ``status_code`` + ``detail`` where the tool
@@ -67,15 +68,22 @@ def api(monkeypatch):
     state = {
         "calls": [],
         "rows": [_row(i) for i in range(12)] + [_row(99, ready=False)],
+        "get_error": {},  # path -> exception
         "post_error": {},  # path -> exception
     }
 
     async def _get(path, params=None):
         state["calls"].append(("GET", path, params))
+        if path in state["get_error"]:
+            raise state["get_error"][path]
         if path == "/api/v1/quarantine":
             return state["rows"]
         if path.endswith("/defects/jira/preview"):
-            return {"summary": "Checkout total is wrong", "deduplicated": False}
+            return {
+                "summary": "Checkout total is wrong",
+                "deduplicated": False,
+                "deep_link": "https://testlookup.example.test/runs/22222222-2222-4222-8222-222222222222",
+            }
         raise AssertionError(f"unexpected GET {path}")
 
     async def _post(path, json_body=None, params=None, extra_headers=None):
@@ -215,33 +223,50 @@ def test_create_defect_dry_run_previews_and_sends_no_write(api):
     )
 
 
-def test_create_defect_without_dry_run_files_exactly_one_issue(api):
+@pytest.mark.parametrize("target", ["jira", "webhook"])
+def test_create_defect_returns_the_exact_proposal_but_never_writes(api, target):
     result = _call(
         api,
         "create_defect",
         project_id=PROJECT_ID,
         cluster_id="cluster-7",
+        target=target,
         extra_comment="seen twice",
     )
 
-    assert _writes(api) == [
+    assert _writes(api) == []
+    assert api["calls"] == [
         (
-            f"/api/v1/projects/{PROJECT_ID}/defects/jira",
-            {
-                "cluster_id": "cluster-7",
-                "target": "jira",
-                "issue_type": "Bug",
-                "extra_comment": "seen twice",
-            },
+            "GET",
+            f"/api/v1/projects/{PROJECT_ID}/defects/jira/preview",
+            {"cluster_id": "cluster-7"},
         )
     ]
-    assert result == {
-        "ok": True,
-        "dry_run": False,
-        "defect_id": "def-1",
-        "issue_key": "PAY-1",
-        "deduplicated": False,
+    assert result["proposal"] == {
+        "project_id": PROJECT_ID,
+        "cluster_id": "cluster-7",
+        "target": target,
+        "issue_type": "Bug",
+        "extra_comment": "seen twice",
     }
+    assert result["status"] == "pending_human_review"
+    assert result["write_performed"] is False and result["dry_run"] is True
+    assert result["review"]["url"] == "https://testlookup.example.test/failures"
+
+
+def test_create_defect_cannot_treat_an_automated_accept_as_write_authority(api):
+    result = _call(
+        api,
+        "create_defect",
+        project_id=PROJECT_ID,
+        fingerprint="abcd1234abcd1234",
+        target="webhook",
+    )
+
+    assert _writes(api) == []
+    assert result["status"] == "pending_human_review"
+    assert "elicitation or an automated acceptance cannot authorize" in result["note"]
+    assert "approval" not in result["review"]
 
 
 def test_create_defect_needs_exactly_one_signature_and_sends_nothing_otherwise(api):
@@ -368,11 +393,6 @@ def test_create_project_drops_none_fields(api):
             {"project_id": PROJECT_ID, "fingerprint": "f", "reason": "r"},
             "/api/v1/quarantine",
         ),
-        (
-            "create_defect",
-            {"project_id": PROJECT_ID, "fingerprint": "f"},
-            f"/api/v1/projects/{PROJECT_ID}/defects/jira",
-        ),
     ],
 )
 def test_a_403_surfaces_status_and_detail_through_error_payload(
@@ -385,6 +405,17 @@ def test_a_403_surfaces_status_and_detail_through_error_payload(
     assert result["ok"] is False
     assert result["status_code"] == 403
     assert result["detail"] == "QA_LEAD role required"
+
+
+def test_a_refused_defect_preview_surfaces_without_any_write(api):
+    path = f"/api/v1/projects/{PROJECT_ID}/defects/jira/preview"
+    api["get_error"][path] = _http_error(403, "Project access required")
+
+    result = _call(api, "create_defect", project_id=PROJECT_ID, fingerprint="f")
+
+    assert _writes(api) == []
+    assert result["ok"] is False and result["status_code"] == 403
+    assert result["detail"] == "Project access required"
 
 
 def test_a_403_from_a_tool_that_does_not_catch_is_raised_as_a_tool_error(api):

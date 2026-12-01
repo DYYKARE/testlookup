@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Optional
 
 import client as api  # type: ignore[import]
+import untrusted  # type: ignore[import]
 
 
 def _has_cap(value) -> bool:  # noqa: ANN001
@@ -56,7 +57,7 @@ def register(mcp) -> None:  # noqa: ANN001
                 util_str = f"{util:.0f}%" if util is not None else "—"
                 cap_str = f"${p['hard_cap_usd']:.2f}" if _has_cap(p.get("hard_cap_usd")) else "no cap"
                 lines.append(
-                    f"- **{p['project_name']}** · `{p['status']}` · "
+                    f"- **{untrusted.inline(p['project_name'])}** · `{p['status']}` · "
                     f"${p['current_cost_usd']:.4f} of {cap_str} ({util_str}) · "
                     f"cap hits: {p.get('cap_hits', 0)}"
                 )
@@ -70,12 +71,12 @@ def register(mcp) -> None:  # noqa: ANN001
             for p in ok[:20]:
                 cap_str = f" / ${p['hard_cap_usd']:.2f}" if _has_cap(p.get("hard_cap_usd")) else " (no cap)"
                 lines.append(
-                    f"- **{p['project_name']}** · "
+                    f"- **{untrusted.inline(p['project_name'])}** · "
                     f"${p['current_cost_usd']:.4f}{cap_str} · `{p['status']}`"
                 )
             if len(ok) > 20:
                 lines.append(f"- …and {len(ok) - 20} more")
-        return "\n".join(lines)
+        return "\n".join(untrusted.with_notice(lines))
 
     @mcp.tool()
     async def get_project_llm_usage(project_id: str) -> str:
