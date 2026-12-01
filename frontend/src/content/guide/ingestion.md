@@ -49,9 +49,11 @@ A key is shown **once**; store it in your CI secret store straight away. It carr
 
 An uploaded report arrives after the suite finishes. A **reporter SDK** instead streams each test result as it completes, so the run appears on [Runs → Live](/docs/live) while it is still executing and its partial results are visible straight away. SDKs exist for Python (pytest), Java (TestNG and JUnit 5), JavaScript/TypeScript (Jest and Mocha) and Go; download them from **Connect a test runner** on the Live page. When the suite finishes, the SDK closes the session and the run is finalised like any other.
 
-## Drop folder (object store)
+## Drop folder (external policy-capable object store)
 
-A CI job that can write to TestLookup's object store (the bundled S3 store, or your own S3 / MinIO) can hand results over without calling the API:
+The bundled S3 store has one root account and does **not** support direct CI uploads. Use the authenticated upload API or CLI there. With an external S3 / MinIO server, an operator can enable this path only after giving each project a separate write-only principal restricted to its own prefix, setting `DROP_FOLDER_PRINCIPAL_ISOLATION=true` on the workers, and enabling the `drop_folder_watcher` feature flag.
+
+A CI job holding that project-scoped credential can hand results over without calling the API:
 
 1. Write the results under `<project>/runs/<build>/` in the results bucket (`MINIO_BUCKET_NAME`, `test-telemetry` by default): Allure results as `allure/*-result.json`, TestNG reports as `testng/*.xml`. `<project>` is the project's id or its slug.
 2. Write `<project>/runs/<build>/upload_complete.json` **last**. It is a small JSON object: `build_number` (defaults to `<build>`), and optionally `jenkins_job`, `branch`, `commit_hash`, `trigger_source`, `release_name`, `ocp_pod_name`, `ocp_namespace`. The project always comes from the folder, never from the file.
@@ -61,10 +63,10 @@ The run appears on **Runs** within about two minutes. A background sweep (the *d
 - **Use a new build folder for every run.** A folder is picked up once; writing `upload_complete.json` again in the same folder does not process it again.
 - **Earlier folders are not processed.** Folders that already had `upload_complete.json` when the watcher first ran are recorded and skipped.
 - **A folder without `upload_complete.json` stops being checked after 24 hours.** Write it within a day of the first file.
-- The watcher runs in the beat and worker processes and is switched by the `drop_folder_watcher` feature flag (on by default, under **Settings → System → Feature flags**). The minimal `docker-compose.dev-lite.yml` stack has no beat process, so the drop folder does nothing there.
+- The watcher runs in the beat and worker processes. It refuses storage access unless `DROP_FOLDER_PRINCIPAL_ISOLATION=true`, and the `drop_folder_watcher` feature flag is off by default under **Settings → System → Feature flags**. The minimal `docker-compose.dev-lite.yml` stack has no beat process, so the drop folder does nothing there.
 - An external MinIO can also notify `POST /webhooks/minio` for an immediate pick-up.
 
-Anyone who can write to the bucket can file a run in any project, because the folder names the project: give each CI job credentials that can write only under its own project's prefix.
+Anyone who can write to another prefix can file a run in that project, because the folder names the project. Never give CI the bundled `MINIO_ACCESS_KEY`; use the authenticated API there.
 
 ## Capturing HTTP exchanges
 

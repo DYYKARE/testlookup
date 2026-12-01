@@ -216,6 +216,10 @@ class Settings(BaseSettings):
     MINIO_SECRET_KEY: str = ""  # Must be set via .env — no default
     MINIO_BUCKET_NAME: str = "test-telemetry"
     MINIO_USE_SSL: bool = False
+    # Hard deployment gate for direct-to-bucket polling. Set true only when
+    # every CI uploader has a distinct, project-prefix-scoped storage
+    # principal; the bundled single-root versitygw store cannot satisfy this.
+    DROP_FOLDER_PRINCIPAL_ISOLATION: bool = False
 
     # ── Retention export before delete (W22b ACT-03) ─────────
     # A criteria deletion may first build a verified archive. The byte cap is

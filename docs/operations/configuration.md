@@ -192,6 +192,7 @@ The backend talks to any S3-compatible endpoint through `aioboto3` (signature v4
 | `MINIO_ACCESS_KEY` | str | `testlookup_minio` | S3 access key. Environment only. **Secret.** |
 | `MINIO_SECRET_KEY` | str | empty | S3 secret key. Environment only. **Secret. Required.** |
 | `MINIO_BUCKET_NAME` | str | `test-telemetry` | Bucket for uploaded reports, run artifacts and sentinels. The app does not create buckets; the deployment's bucket job does. Other buckets the app writes: `KNOWLEDGE_DOCS_BUCKET`, `FINETUNE_EXPORT_BUCKET`, `pipeline-artifacts`, `compliance-packs`. |
+| `DROP_FOLDER_PRINCIPAL_ISOLATION` | bool | `false` | Hard gate for drop-folder polling. Set true only on an external store where every CI uploader is restricted to its own project prefix; bundled versitygw cannot satisfy this. |
 | `S3_MAX_POOL_CONNECTIONS` | int | `50` | botocore connection pool size. |
 | `INGESTION_S3_CONCURRENCY` | int | `10` | Parallel object fetches per ingestion run. |
 

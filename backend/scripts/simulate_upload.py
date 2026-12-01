@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """
-Simulate a Jenkins test run upload to the object store (a drop folder).
-Run inside the backend container:
-    docker compose exec backend python scripts/simulate_upload.py [project_id_or_slug] [build_number]
+Simulate a Jenkins test run upload to a policy-capable external object store.
+Do not use this with the bundled single-root store. Supply a dedicated uploader
+credential through DROP_FOLDER_UPLOAD_ACCESS_KEY / DROP_FOLDER_UPLOAD_SECRET_KEY;
+the script deliberately never falls back to the backend's MINIO credentials.
 
 The files go to <project>/runs/<build>/ and upload_complete.json is written
 last. Ingestion is then triggered one of two ways:
 
-* WEBHOOK_SECRET unset (the default; the bundled S3 store sends no bucket
-  notifications): nothing is called. The drop-folder watcher -- the beat task
-  watch_drop_folders, every minute, feature flag drop_folder_watcher -- finds
-  the new sentinel and queues the ingestion itself within about a minute. It
-  needs the beat and worker processes (docker-compose.dev-lite.yml has no beat).
+* WEBHOOK_SECRET unset: nothing is called. A server configured with
+  DROP_FOLDER_PRINCIPAL_ISOLATION=true and the drop_folder_watcher feature flag
+  enabled finds the new sentinel and queues ingestion within about a minute.
 * WEBHOOK_SECRET set (an external MinIO that sends notifications): the script
   also POSTs a real MinIO ObjectCreated event (Records[].s3.bucket.name +
   the URL-encoded Records[].s3.object.key) to /webhooks/minio, so the run is
@@ -36,10 +35,17 @@ BUCKET        = os.getenv("MINIO_BUCKET_NAME", "test-telemetry")
 PREFIX        = f"{PROJECT_ID}/runs/{BUILD_NUMBER}"
 
 MINIO_ENDPOINT   = os.getenv("MINIO_ENDPOINT", "minio:9000")
-MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "")
-MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "")
+UPLOAD_ACCESS_KEY = os.getenv("DROP_FOLDER_UPLOAD_ACCESS_KEY", "")
+UPLOAD_SECRET_KEY = os.getenv("DROP_FOLDER_UPLOAD_SECRET_KEY", "")
 WEBHOOK_SECRET   = os.getenv("WEBHOOK_SECRET", "")
 BACKEND_URL      = os.getenv("BACKEND_URL", "http://localhost:8000")
+
+if not UPLOAD_ACCESS_KEY or not UPLOAD_SECRET_KEY:
+    raise SystemExit(
+        "Refusing to use the backend/root S3 credential. Set dedicated "
+        "DROP_FOLDER_UPLOAD_ACCESS_KEY and DROP_FOLDER_UPLOAD_SECRET_KEY values "
+        "for a principal restricted to this project's prefix."
+    )
 
 print(f"🚀  Simulating upload  project={PROJECT_ID}  build={BUILD_NUMBER}")
 
@@ -47,21 +53,11 @@ print(f"🚀  Simulating upload  project={PROJECT_ID}  build={BUILD_NUMBER}")
 s3 = boto3.client(
     "s3",
     endpoint_url=f"http://{MINIO_ENDPOINT}",
-    aws_access_key_id=MINIO_ACCESS_KEY,
-    aws_secret_access_key=MINIO_SECRET_KEY,
+    aws_access_key_id=UPLOAD_ACCESS_KEY,
+    aws_secret_access_key=UPLOAD_SECRET_KEY,
     config=Config(signature_version="s3v4"),
     region_name="us-east-1",
 )
-
-# Create bucket if it doesn't exist
-try:
-    s3.create_bucket(Bucket=BUCKET)
-    print(f"   Created bucket: {BUCKET}")
-except s3.exceptions.BucketAlreadyOwnedByYou:
-    pass
-except Exception as e:
-    if "BucketAlreadyExists" not in str(e):
-        raise
 
 # ── Sample test result files ───────────────────────────────────────────────
 allure_pass = {
@@ -195,9 +191,9 @@ if WEBHOOK_SECRET:
     result = resp.json()
     print(f"   Response: {result}")
 else:
-    print("⏳  No webhook call (WEBHOOK_SECRET unset): the drop-folder watcher (beat task")
-    print("    watch_drop_folders, every minute, flag drop_folder_watcher) queues this build")
-    print("    within about a minute. It needs the beat and worker processes running.")
+    print("⏳  No webhook call (WEBHOOK_SECRET unset): an isolation-enabled watcher")
+    print("    with the drop_folder_watcher flag enabled queues this build within")
+    print("    about a minute. It needs the beat and worker processes running.")
 
 print()
 print("✅  Simulation complete!")

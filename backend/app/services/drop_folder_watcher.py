@@ -2,14 +2,17 @@
 
 A CI job that drops its results under ``<project>/runs/<build>/`` in the
 object store and writes ``<project>/runs/<build>/upload_complete.json`` last
-becomes a run with NO webhook: the bundled S3 store (versitygw) has no bucket
-notifications, so a beat task (``worker/tasks.py:watch_drop_folders``, every
-minute, queue ``default``) polls instead. ``POST /webhooks/minio`` stays, for
-an external MinIO that does send notifications.
+becomes a run with NO webhook: a beat task
+(``worker/tasks.py:watch_drop_folders``, every minute, queue ``default``) polls
+instead. This path is disabled unless the deployment declares that every
+uploader is isolated to one project prefix; bundled single-root versitygw does
+not qualify. ``POST /webhooks/minio`` stays for an external MinIO that sends
+notifications.
 
 One sweep, under a deployment-wide Redis lock (fail closed):
 
-1. the ``drop_folder_watcher`` flag (any scope) -- off, nothing else happens;
+1. ``DROP_FOLDER_PRINCIPAL_ISOLATION`` then the ``drop_folder_watcher`` flag
+   (any scope) -- either off, nothing else happens;
 2. ONE short session: the active projects (id + slug, each still asked the flag
    for ITS project), the baseline time (``app_settings``, written by the first
    sweep), ``pending`` rows seen 24 h ago -> ``abandoned``; committed, closed;
@@ -32,7 +35,9 @@ Rows are never deleted with runs: a deleted slug-prefixed run, whose objects
 stay in the bucket, must not come back. A terminal row is never HEADed again,
 so re-dropping the SAME build folder is not picked up -- use a new build
 number. Trust: the watcher trusts bucket writers exactly as the webhook does --
-the key's first segment is the project (``architecture/SECURITY.md`` 7a).
+the key's first segment is the project -- so the deployment gate requires the
+storage service to enforce per-project writer prefixes
+(``architecture/SECURITY.md`` 7a).
 
 This module stages only (no commit: the worker owns the transactions,
 ``tests/test_architectural_transaction_boundaries.py``).
@@ -46,7 +51,8 @@ from typing import Any, Iterable, Sequence
 
 from app.services.minio_sentinel import SENTINEL_NAME, sentinel_key_problem
 
-#: The switch (seeded ON by migration 0254). ``FEATURE_FLAG`` so the catalogue guard reads it.
+#: The switch (seeded ON by 0254, changed to OFF for untouched rows by 0269).
+#: ``FEATURE_FLAG`` so the catalogue guard reads it.
 FEATURE_FLAG = "drop_folder_watcher"
 #: One sweep at a time, deployment-wide (``tasks._claim_sweep_lock``); TTL above the task's hard limit.
 LOCK_KEY = "testlookup:lock:drop-folder-watcher"

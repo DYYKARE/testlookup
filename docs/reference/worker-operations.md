@@ -1734,16 +1734,17 @@ sweep_subject_rights_jobs()
 
 ## watch_drop_folders
 
-[backend/app/worker/tasks.py:9770](../../backend/app/worker/tasks.py#L9770)
+[backend/app/worker/tasks.py:9776](../../backend/app/worker/tasks.py#L9776)
 
 Scheduled task (beat, every minute): the drop-folder polling watcher (W34 STRAT-13).
 
 Lists ``<project id>/runs/`` and ``<slug>/runs/`` of each active project in
 the object store (folders only), HEADs ``<build>/upload_complete.json`` of a
 new or still-pending folder and queues a new sentinel through
-``ingest_test_run`` -- the webhook's own path -- so the bundled S3 store,
-which sends no notifications, still ingests drop folders. History present at
-the first sweep is never queued. See :func:`_drop_folder_watcher_sweep` and
+``ingest_test_run`` -- the webhook's own path. The deployment capability
+gate permits this only for a store with project-scoped uploader principals;
+the bundled single-root store is unsupported. History present at the first
+sweep is never queued. See :func:`_drop_folder_watcher_sweep` and
 ``services/drop_folder_watcher.py``.
 
 ```python
