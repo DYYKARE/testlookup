@@ -145,7 +145,7 @@ export default function RunAdvisoryPanel({
           <label className="block">
             Reviewer disposition
             <select
-              className="ml-2 rounded border border-[var(--color-border)] bg-[var(--color-surface)]"
+              className="ml-2 rounded border border-[var(--color-border)] bg-[var(--color-bg-input)]"
               value={disposition}
               disabled={pending}
               onChange={(event) => {
