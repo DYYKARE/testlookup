@@ -24,6 +24,7 @@ depends_on = None
 
 #: Named ``_FLAGS`` so the feature-flag catalogue guard reads the key.
 _FLAGS = ("drop_folder_watcher",)
+_FLAG_KEY = _FLAGS[0]
 
 SEED_DESCRIPTION = (
     "ON: a beat sweep polls <project>/runs/<build>/ in the object store every minute and queues each new "
@@ -42,13 +43,13 @@ UNTOUCHED_SEED = (
 UPGRADE_SQL = (
     "UPDATE feature_flags SET enabled_global = false, updated_at = now(), "
     f"description = COALESCE(description, '') || '{MARKER}' "
-    "WHERE key = 'drop_folder_watcher' AND " + UNTOUCHED_SEED
+    f"WHERE key = '{_FLAG_KEY}' AND " + UNTOUCHED_SEED
 )
 
 DOWNGRADE_SQL = (
     "UPDATE feature_flags SET enabled_global = true, updated_at = created_at, "
     f"description = REPLACE(description, '{MARKER}', '') "
-    "WHERE key = 'drop_folder_watcher' AND enabled_global = false AND updated_by_user_id IS NULL "
+    f"WHERE key = '{_FLAG_KEY}' AND enabled_global = false AND updated_by_user_id IS NULL "
     f"AND strpos(description, '{MARKER}') > 0"
 )
 
