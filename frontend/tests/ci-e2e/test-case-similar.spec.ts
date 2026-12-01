@@ -35,11 +35,11 @@ async function open(page: Page, path: string, world: ReturnType<typeof similarWo
   return openRollout(page, path, { handlers: world.handlers, ready })
 }
 
-test('a failed result: four tabs, nothing asked on load; opening Similar failures asks once and lists five links of the project', async ({ page }) => {
+test('a failed result: opening Similar failures asks once and lists five links of the project', async ({ page }) => {
   const { api, errors } = await open(page, TEST_CASE_PATH, similarWorld())
   await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true')
   const names = await tabs(page).getByRole('tab').allTextContents()
-  expect(names.map((n) => n.trim().replace(/\s*\d+$/, ''))).toEqual(['History', 'Steps', 'Details', 'HTTP exchanges', 'Similar failures'])
+  expect(names.map((n) => n.trim().replace(/\s*\d+$/, ''))).toEqual(['History', 'Steps', 'Details', 'HTTP exchanges', 'Similar failures', 'Triage evidence'])
   await networkQuiet(page, api)
   expect(requestsTo(api, SIMILAR), 'no similar read on load').toEqual([])
 

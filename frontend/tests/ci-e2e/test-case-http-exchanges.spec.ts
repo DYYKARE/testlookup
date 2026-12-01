@@ -111,7 +111,7 @@ test('a 503: "Could not load the HTTP exchanges." and Retry, never the "none cap
   expect(errors).toEqual([])
 })
 
-test('the Run page\'s side panel keeps its tab strip: no HTTP exchanges tab, no exchanges read', async ({ page }) => {
+test('the Run page\'s side panel has no HTTP exchanges tab or read', async ({ page }) => {
   const world = runAnalysisWorld()
   const { api, errors } = await openRollout(page, `/runs/${RUN_ID}?tab=tests`, { handlers: world.handlers, ready: (p) => p.locator('[data-primary] table') })
   const first = world.tests.find((t) => t.status === 'FAILED' || t.status === 'BROKEN')
@@ -119,7 +119,7 @@ test('the Run page\'s side panel keeps its tab strip: no HTTP exchanges tab, no 
   const pane = opened(page, String(first?.test_name))
   await expect(pane.locator('[data-test-case-body]')).toHaveAttribute('data-compact', 'true')
   const names = await pane.getByRole('tablist', { name: 'Test case sections' }).getByRole('tab').allTextContents()
-  expect(names.map((n) => n.trim().replace(/\s*\d+$/, ''))).toEqual(['History', 'Steps', 'Details'])
+  expect(names.map((n) => n.trim().replace(/\s*\d+$/, ''))).toEqual(['History', 'Steps', 'Details', 'Triage evidence'])
   await networkQuiet(page, api)
   expect(requestsTo(api, /\/http-exchanges$/)).toEqual([])
   expect(api.unhandled).toEqual([])

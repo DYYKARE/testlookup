@@ -271,12 +271,6 @@ export default function RunComparePage() {
         <div className="space-y-4">
           <SummaryTiles compare={compare} />
           {compare.selection && <SelectionNotice compare={compare} />}
-          <RunAdvisoryPanel
-            key={JSON.stringify([activeProjectId, compare.left.id, compare.right.id, compare.suite_name])}
-            leftId={compare.left.id}
-            rightId={compare.right.id}
-            suiteName={compare.suite_name}
-          />
           {compare.ai_report && <AIReportPanel report={compare.ai_report} />}
           {/* D-0003: on a cache miss the server generates the paid report only for QA_ENGINEER and above. */}
           {!compare.ai_report && !canTriggerLlm && (
@@ -293,6 +287,12 @@ export default function RunComparePage() {
             sameProject={compare.left.project_id === compare.right.project_id}
             leftLabel={`Build #${compare.left.build_number || compare.left.id.slice(0, 8)}`}
             rightLabel={`Build #${compare.right.build_number || compare.right.id.slice(0, 8)}`}
+          />
+          <RunAdvisoryPanel
+            key={JSON.stringify([activeProjectId, compare.left.id, compare.right.id, compare.suite_name])}
+            leftId={compare.left.id}
+            rightId={compare.right.id}
+            suiteName={compare.suite_name}
           />
           {/* VIZ-507: the status flows; a click filters the table below to that flow's tests. */}
           <StatusFlowSection

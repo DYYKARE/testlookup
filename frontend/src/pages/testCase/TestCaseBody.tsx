@@ -18,7 +18,9 @@
  *             on the full page only — its nearest failed neighbours in the
  *             project's semantic index). Only the open tab is mounted, so
  *             Steps asks for the step tree, HTTP exchanges for its exchanges,
- *             and Similar failures for its neighbours, when opened.
+ *             and Similar failures for its neighbours, when opened. Triage
+ *             evidence is available on failed or broken results to users
+ *             permitted to review it.
  *
  * `compact` (a narrow container, e.g. the Run page's side panel): one column,
  * the full name above the chips (the panel's title carries only the short
@@ -50,7 +52,7 @@ import type { TestCaseDetailResponse } from '@/types/test-case-detail'
 import { formatDateTime, formatDuration } from '@/utils/formatters'
 import { normalizeTestCaseDetail } from '@/utils/testCaseDetail'
 
-type TabId = 'history' | 'steps' | 'details' | 'http' | 'similar'
+type TabId = 'history' | 'steps' | 'details' | 'http' | 'similar' | 'triage-evidence'
 const TAB_IDS: readonly TabId[] = ['history', 'steps', 'details']
 /** The full page also has the HTTP exchanges its reporter captured (W23d AGT-14, `?tab=http`). */
 const PAGE_TAB_IDS: readonly TabId[] = [...TAB_IDS, 'http']
@@ -68,20 +70,20 @@ export default function TestCaseBody({ runId, testId, compact = false }: TestCas
   const { data: tc, isLoading } = useTestCase(runId, testId)
   const project = useProjectStore(s => s.activeProject)
   const { canTriggerLlm } = usePermissions()
-  // Similar failures: the full page's FAILED / BROKEN results only; a
-  // `?tab=similar` anywhere else reads as History (the allow-list).
-  const withSimilar = !compact && hasSimilarFailures(tc?.status)
-  // HTTP exchanges: the full page only (the side panel `run-test-pane` keeps
-  // its tab strip); its one read is asked only while the tab is open.
+  const isFailed = hasSimilarFailures(tc?.status)
+  const withSimilar = !compact && isFailed
   const withHttp = !compact
+  const withTriageEvidence = isFailed && canTriggerLlm
+  const sectionIds = withSimilar ? FAILED_TAB_IDS : withHttp ? PAGE_TAB_IDS : TAB_IDS
   // Both are always called (hooks); `compact` picks one. On the full page the
   // tab is `?tab=`; in a side panel the host page's `?tab=` is not ours.
   const [urlTab, setUrlTab] = useTabParam<TabId>(
-    withSimilar ? FAILED_TAB_IDS : withHttp ? PAGE_TAB_IDS : TAB_IDS,
+    withTriageEvidence ? [...sectionIds, 'triage-evidence'] : sectionIds,
     'history',
   )
   const [localTab, setLocalTab] = useState<TabId>('history')
-  const tab = compact ? localTab : urlTab
+  const compactTab = localTab === 'triage-evidence' && !withTriageEvidence ? 'history' : localTab
+  const tab = compact ? compactTab : urlTab
   const setTab = compact ? setLocalTab : setUrlTab
 
   if (isLoading) return <div className="flex items-center justify-center h-64"><LoadingSpinner size="lg" /></div>
@@ -89,7 +91,6 @@ export default function TestCaseBody({ runId, testId, compact = false }: TestCas
 
   const detail = normalizeTestCaseDetail(tc)
   const execution = detail.execution
-  const isFailed = ['FAILED', 'BROKEN'].includes(String(tc.status).toUpperCase())
   const errorMessage = execution?.error?.message ?? execution?.error_message ?? tc.error_message ?? null
   const stackTrace = execution?.error?.trace ?? execution?.stack_trace ?? null
   const tags = tc.tags?.length ? tc.tags : (detail.classification?.tags ?? [])
@@ -104,6 +105,7 @@ export default function TestCaseBody({ runId, testId, compact = false }: TestCas
     { id: 'details', label: 'Details' },
     ...(withHttp ? [{ id: 'http' as const, label: 'HTTP exchanges' }] : []),
     ...(withSimilar ? [{ id: 'similar' as const, label: 'Similar failures' }] : []),
+    ...(withTriageEvidence ? [{ id: 'triage-evidence' as const, label: 'Triage evidence' }] : []),
   ]
 
   const answerProps = compact ? {} : { 'data-primary': '' }
@@ -181,9 +183,6 @@ export default function TestCaseBody({ runId, testId, compact = false }: TestCas
               <p className="text-sm">Analysis is only available for failed or broken tests</p>
             </div>
           )}
-          {isFailed && canTriggerLlm && (
-            <TriageEvidencePanel key={`${project?.id ?? ''}:${runId}:${tc.id}`} testCaseId={tc.id} />
-          )}
         </div>
       </section>
 
@@ -209,6 +208,9 @@ export default function TestCaseBody({ runId, testId, compact = false }: TestCas
         )}
         {tab === 'http' && withHttp && <HttpExchangesPanel runId={runId} testId={testId} />}
         {tab === 'similar' && withSimilar && <SimilarFailuresPanel testId={testId} />}
+        {tab === 'triage-evidence' && withTriageEvidence && (
+          <TriageEvidencePanel key={`${project?.id ?? ''}:${runId}:${tc.id}`} testCaseId={tc.id} />
+        )}
       </div>
     </div>
   )
