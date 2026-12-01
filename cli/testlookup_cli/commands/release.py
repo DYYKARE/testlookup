@@ -26,7 +26,7 @@ import typer
 from testlookup_cli import client, output, release_resolver
 from testlookup_cli.errors import EXIT_VALIDATION, CLIError, exit_code_for
 
-release_app = typer.Typer(name="release", help="Releases: the gate verdict as a CI exit code, and the list.")
+release_app = typer.Typer(name="release", help="Releases: the CI gate verdict, advisory evidence, and the list.")
 
 EXIT_PASS = 0
 EXIT_FAILING_VERDICT = 1
@@ -115,6 +115,43 @@ def gate(
     else:
         _render_gate(release, rid, body)
     raise typer.Exit(exit_code_for_verdict(body.get("verdict") if body else None, fail_on))
+
+
+@release_app.command("evidence")
+def evidence(
+    release: str = typer.Argument(..., help="Release id, name or version."),
+    project: str = typer.Option(..., "--project", "-p", help="Expected project id or name."),
+    commit: str = typer.Option(..., "--commit", help="Expected full Git commit hash."),
+    environment: str = typer.Option(..., "--environment", help="Exact execution environment."),
+    suites: list[str] = typer.Option(..., "--suite", help="Expected suite name. Repeat for each suite."),
+    max_age_hours: int = typer.Option(..., "--max-age-hours", min=1, max=8760, help="Evidence age limit."),
+    profile_name: str = typer.Option(None, "--profile"),
+):
+    """Print advisory build evidence as JSON. Exit 0 means the read succeeded."""
+    async def _read():
+        project_id = await release_resolver.resolve_project(project, profile_name=profile_name)
+        release_id = await release_resolver.resolve_release(
+            release, project_id=project_id, profile_name=profile_name,
+        )
+        return await client.request(
+            "GET",
+            f"/api/v1/releases/{release_id}/gate/evidence",
+            params={
+                "project_id": project_id,
+                "commit": commit,
+                "environment": environment,
+                "suite": suites,
+                "max_age_hours": max_age_hours,
+            },
+            profile_name=profile_name,
+        )
+
+    try:
+        body = asyncio.run(_read())
+    except Exception as e:
+        output.print_error(str(e))
+        raise typer.Exit(exit_code_for(e))
+    output.print_json(body)
 
 
 @release_app.command("list")

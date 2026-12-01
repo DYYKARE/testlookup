@@ -55,6 +55,7 @@
  "GET /api/v1/ai-eval/shadow-pairs": {"role": "QA_LEAD"},
  "GET /api/v1/ai-eval/tier-comparison/runs": {"role": "QA_LEAD"},
  "GET /api/v1/analyze/{test_case_id}": {"role": "QA_ENGINEER"},
+ "GET /api/v1/analyze/{test_case_id}/triage-evidence": {"role": "QA_ENGINEER"},
  "GET /api/v1/audit-dashboard/categories": {"role": "QA_LEAD"},
  "GET /api/v1/audit-dashboard/events": {"role": "QA_LEAD"},
  "GET /api/v1/audit-dashboard/export": {"role": "ADMIN"},

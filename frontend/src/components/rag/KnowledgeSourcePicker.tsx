@@ -24,9 +24,10 @@ interface Props {
   onToggle: (id: string) => void
   onSync: (id: string) => void
   loading?: boolean
+  disabled?: boolean
 }
 
-export default function KnowledgeSourcePicker({ sources, selectedIds, onToggle, onSync, loading }: Props) {
+export default function KnowledgeSourcePicker({ sources, selectedIds, onToggle, onSync, loading, disabled }: Props) {
   if (loading) {
     return (
       <div className="flex items-center gap-2 text-sm text-[var(--color-text-muted)] py-4">
@@ -58,30 +59,38 @@ export default function KnowledgeSourcePicker({ sources, selectedIds, onToggle, 
           <div
             key={source.id}
             className={clsx(
-              'flex items-center gap-3 px-3 py-2 rounded-lg border cursor-pointer transition-colors',
+              'flex items-center gap-3 px-3 py-2 rounded-lg border transition-colors',
               isSelected
                 ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent-muted)]/10'
                 : 'border-[var(--color-border)] hover:border-[var(--color-border-light)]',
             )}
-            onClick={() => onToggle(source.id)}
           >
-            <div className={clsx(
-              'h-5 w-5 rounded border flex items-center justify-center flex-shrink-0',
-              isSelected ? 'bg-[var(--color-accent-muted)] border-[var(--color-accent)]' : 'border-[var(--color-border)]',
-            )}>
-              {/* W29a UIX-13: the box is the accent TINT, not a solid accent fill, so a white check was
-                  invisible on the light themes; the info ink is legible on its own tint in every theme. */}
-              {isSelected && <Check className="h-3 w-3 text-[var(--ui-info-ink)]" />}
-            </div>
-            <Icon className="h-4 w-4 text-[var(--color-text-muted)] flex-shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="text-sm text-[var(--color-text)] truncate">{source.title}</p>
-              <p className="text-xs text-[var(--color-text-faint)] truncate">{source.source_type.replace('_', ' ')}</p>
-            </div>
+            <button
+              type="button"
+              className="flex flex-1 min-w-0 items-center gap-3 text-left disabled:opacity-60"
+              aria-pressed={isSelected}
+              onClick={() => onToggle(source.id)}
+              disabled={disabled}
+            >
+              <span className={clsx(
+                'h-5 w-5 rounded border flex items-center justify-center flex-shrink-0',
+                isSelected ? 'bg-[var(--color-accent-muted)] border-[var(--color-accent)]' : 'border-[var(--color-border)]',
+              )} aria-hidden="true">
+                {/* W29a UIX-13: info ink stays legible against the selected tint. */}
+                {isSelected && <Check className="h-3 w-3 text-[var(--ui-info-ink)]" />}
+              </span>
+              <Icon className="h-4 w-4 text-[var(--color-text-muted)] flex-shrink-0" aria-hidden="true" />
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm text-[var(--color-text)] truncate">{source.title}</span>
+                <span className="block text-xs text-[var(--color-text-faint)] truncate">{source.source_type.replace('_', ' ')}</span>
+              </span>
+            </button>
             <span className={clsx('text-xs', syncColor)}>{source.sync_status}</span>
             {source.sync_status !== 'syncing' && (
               <button
-                onClick={e => { e.stopPropagation(); onSync(source.id) }}
+                type="button"
+                onClick={() => onSync(source.id)}
+                disabled={disabled}
                 className="p-1 rounded hover:bg-[var(--color-bg-secondary)] transition-colors"
                 title="Sync source"
               >

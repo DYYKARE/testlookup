@@ -82,7 +82,13 @@ envsubst < e2e-runner/job.yaml | kubectl set env --local -f - TL_TARGET=ephemera
   kubectl --context "$K3S_KUBE_CONTEXT" -n "$K3S_NAMESPACE" create -f -
 ```
 
-The Job writes its results to the named PVC. Run the Kubernetes upgrade drill in its own disposable namespace and use `merge_upgrade.py` with `--platform kubernetes` to combine both results for the same candidate.
+The Job writes its results to the named PVC. Run the Kubernetes upgrade drill
+in its own disposable namespace and use `merge_upgrade.py --platform kubernetes`
+to combine both results for the same candidate. Pass the Job container's actual
+exit code as `--suite-exit` and the operator's actual exit code as
+`--operator-exit`. The merge records an ordinary exit of 1 separately when the
+upgrade is the only pending obligation. Promotion still requires the verified
+upgrade result and the combined release verdict.
 
 ## Read the report
 
@@ -90,8 +96,114 @@ For stability measurements, add `--repeat 10` to the ephemeral regression comman
 
 Start with index.html or summary.md, then results.json. Compare observed_build.revision with the verified manifest and check manifest_hash. Review each priority's blocked and retry counts. A retry pass is FLAKY. Local Playwright HTML, JSON, JUnit, client JUnit and private logs retain diagnostic detail under the run directory. Keep raw outputs private. Publish only public summary artifacts; use release-junit.xml for a sanitized CI test display.
 
+## Prepare the pilot evidence packet
+
+Run the existing disposable regression or full release campaign against the
+verified candidate and verified previous release. Use its final merged
+`results.json`, including the `TL-DEPLOY-001` upgrade and rollback proof.
+Check the workflow provenance and archive the result with the immutable image
+manifest before creating the pilot receipts.
+
+Save a sanitized profile JSON object with `name`, `migration_head`,
+`fixture_version`, `dependency_mode`, `egress_mode` (`sealed` or `allowed`),
+boolean `flags` and `model_mode` (`disabled`, `local` or
+`hosted`). Match the profile to the measured deployment, including whether
+egress was sealed or allowed under the selected policy. If a model is enabled,
+also record `model_arm` (`baseline` or `candidate`), `model_workflow`,
+`model_config_sha256`, `model_corpus_sha256` and `model_rubric_sha256`.
+A local model also requires `model_artifact_sha256` for its weights. The
+selected arm's settings hash and source revision must identify the tested
+configuration and this candidate. Use the complete measured evaluator report.
+The pilot verifies held-out case counts, measurements against the recorded
+thresholds and reconciled serious-error counts for the selected arm. See the
+[AI evaluation guide](../architecture/AI_EVALUATION.md).
+
+Create a `receipts.json` object with integer `schema_version: 1` and a `checks`
+object. Each check has `status: "PASSED"`, `source_sha`, `manifest_sha256`,
+`profile_sha256` and `evidence_sha256`. Hash the original file bytes with
+`sha256sum` or `Get-FileHash -Algorithm SHA256` and store lowercase hex.
+
+| Check | Evidence |
+| --- | --- |
+| `release_profile` | The supplied merged `results.json` digest, recorded by the operator who checked the deployed profile. |
+| `disable_recovery` | A JSON file beside the receipts, named by `evidence_file`. Use the recovery record described below. |
+| `offline_boundary` | Required for sealed profiles. Set `evidence_file` to the operator's offline observation record beside the receipts. |
+| `model_evaluation` | Required for an enabled model. Set `evidence_file` to the measured evaluator report beside the receipts. |
+
+The recovery record is a JSON object with integer `schema_version: 1`,
+`evidence_kind: "operator_disable_recovery"`, `status: "PASSED"`, and the same
+`source_sha`, `manifest_sha256` and `profile_sha256` fields as its receipt.
+Record the operator-observed outcomes in its `outcomes` object. Each required
+boolean is true only after observing the corresponding result on this profile.
+
+| Outcome | Required observation |
+| --- | --- |
+| `new_work_refused` | Pause the chosen project-scoped entry points. For Jenkins, revoke only the pilot upload key. Confirm a fresh submission is refused. |
+| `authorized_readback_preserved` | Read the original receipt/run, any retained report and the saved Draft as an authorized project actor. |
+| `pending_work_reconciled` | Reconcile accepted receipt IDs and open work to a recorded terminal outcome or a supported retry with the original identity. |
+| `manual_and_legacy_readback_preserved` | Verify manual case creation and the applicable existing report and case readers on the paused profile. |
+
+In a sealed profile, use the same operator record format for
+`evidence_kind: "operator_offline_boundary"`. Record
+`allowed_storage_succeeded`, `denied_provider_contact_absent` and
+`sanitized_degraded_outcome_observed` after running the positive and negative
+controls in the [offline model pack runbook](../user-guide/offline-model-pack.md).
+Retain the applicable network observations for both API and worker.
+
+For the Jenkins pause control, **TL-CLI-005** creates its own scoped key and
+submits an upload before revoking the key. An independent project session checks
+the accepted receipt and the one resulting run. The receipt can finish before
+the test revokes the key. During the operator rehearsal, record a genuinely
+pending receipt before revocation and verify the same task and run IDs afterward.
+
+For grounded generation, hold the synthetic model response until the pause is
+effective for the pilot project. Confirm a fresh request is refused, then
+release the original response. Read the resulting Draft and its saved citations
+as an authorized project actor and check that the Draft still follows the
+normal review lifecycle. Use a separate request for readback.
+
+Pilot triage and advisory release evidence read existing records and create
+no report jobs. Verify those reads on the paused profile. If the profile
+also uses legacy report generation, identify its separate admission control
+and reconcile any unfinished report under its existing identity.
+
+Capture initial state, pause control, final state and stable IDs in private
+operator notes. Record the named project, accountable operator, enabled
+workflow and stop criteria in the owner's decision record. The local regression
+tests exercise these transitions with synthetic collaborators. Candidate receipts
+require observations on the exact disposable build and deployment profile.
+
+```bash
+python e2e-runner/pilot_readiness.py \
+  --manifest release-manifest.json --results results.json \
+  --profile pilot-profile.json --receipts receipts.json
+```
+
+`READY_FOR_OWNER_REVIEW` means the criteria recorded in the supplied artifacts
+match the build and profile. The verifier checks the full release inventory,
+including role and format expansions, first-attempt browser results and
+build and role negative controls. For Kubernetes, it also checks the
+observed application image digests against the verified candidate. It
+includes the outcome counts and test lane in the packet. The receipts record
+operator observations, so
+review their provenance and supporting evidence before signing off. The
+existing release campaign determines release eligibility. The pilot owner records
+the project scope, evidence dispositions and enablement decision in the
+[pilot owner decision record](pilot-decision-template.md). Re-run affected
+checks whenever the build, profile, fixtures, relevant flags or model settings
+change.
+
 ## Add a test
 
 Give the case a stable TL ID, priority, journey, area, role, tier and environment eligibility. Add the expected case to the run registry before execution. A new Playwright case uses frontend/tests/release. A Python client case goes in e2e-runner/live. Match its JUnit name in run.py. Register disposable-only Python cases under the ephemeral marker. Keep fixture production separate from the app parser and compare the positive data created in the run. Add a negative control on the disposable stack. Update the catalogue, README and changelog along with the case.
+
+**TL-CLI-004** runs a failing producer with synthetic Jenkins context. It verifies the original producer status, same-key upload replay, conflicting replay refusal, and persisted CI metadata and test counts on the disposable stack. See [Jenkins upload and receipt handling](../cli/README.md#jenkins-pilot-upload).
+
+**TL-GATE-003** checks advisory release evidence against a stored decision. **TL-AI-002** checks the scoped failure evidence read and confirms it does not create analysis.
+**TL-TCM-002** checks the paused grounded-generation boundary with authorized
+manual case readback and review. Successful generation still needs a supported
+semantic search and inference fixture or a measured approved model lane.
+**TL-FLAKY-002** checks that stored runs produce a sourced advisory skip and
+that an incompatible comparison returns insufficient evidence.
 
 The sample XML fixture comes from actual pytest output. Recreate it with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest e2e-runner/fixtures/producer.py --junitxml=e2e-runner/fixtures/pytest-junit.xml`. The producer intentionally returns exit 1 with a failing leaf. That failure is input to TestLookup. It is separate from the release test's own pass or fail.

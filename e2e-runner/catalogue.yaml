@@ -328,6 +328,58 @@
     "oracle": "Each advertised native format has its own required result. The waited receipt resolves to the owned project and build with exact leaf names and statuses."
   },
   {
+    "id": "TL-CLI-004",
+    "title": "Jenkins-context CLI upload keeps producer failure separate from receipt replay",
+    "journey": "J02",
+    "priority": "P0",
+    "role": "QA_LEAD",
+    "area": "ingestion",
+    "layer": "CLI + API",
+    "use_case": "UC-002",
+    "eligibility": "ephemeral-only",
+    "status": "implemented",
+    "oracle": "The failing producer writes a JUnit report. Exact replay returns the same receipt and run. Changed commit with the same key is refused. One scoped run retains Jenkins context and one passed, failed and skipped test."
+  },
+  {
+    "id": "TL-FLAKY-002",
+    "title": "Run comparison returns scoped advisory evidence for a new skip",
+    "journey": "J07",
+    "priority": "P1",
+    "role": "QA_LEAD + VIEWER",
+    "area": "Flakiness and quarantine",
+    "layer": "API",
+    "use_case": "UC-007",
+    "eligibility": "ephemeral-only",
+    "status": "implemented",
+    "oracle": "Two scoped runs report a new target skip with source result IDs. A missing baseline or environment mismatch gives an explicit insufficient outcome."
+  },
+  {
+    "id": "TL-TCM-002",
+    "title": "Paused grounded generation preserves the existing manual case path",
+    "journey": "J09",
+    "priority": "P0",
+    "role": "QA_ENGINEER + QA_LEAD",
+    "area": "test-management",
+    "layer": "API",
+    "use_case": "UC-009",
+    "eligibility": "ephemeral-only",
+    "status": "implemented",
+    "oracle": "A scoped Draft request is refused while generation is paused. Authorized authors and reviewers can still read and review a persisted manual case."
+  },
+  {
+    "id": "TL-CLI-005",
+    "title": "Revoked Jenkins writer leaves its accepted upload recoverable",
+    "journey": "J02",
+    "priority": "P0",
+    "role": "QA_LEAD",
+    "area": "ingestion",
+    "layer": "API",
+    "use_case": "UC-002",
+    "eligibility": "ephemeral-only",
+    "status": "implemented",
+    "oracle": "Revocation denies a new upload through that project key. The authorized project reader follows an accepted receipt to the original persisted run."
+  },
+  {
     "id": "TL-MCP-002",
     "title": "Candidate stdio health tool agrees with backend",
     "journey": "J13",
@@ -338,6 +390,32 @@
     "use_case": "UC-013",
     "eligibility": "k3s-safe",
     "status": "implemented"
+  },
+  {
+    "id": "TL-AI-002",
+    "title": "Failure evidence is scoped and reads a persisted result without invoking analysis",
+    "journey": "J04",
+    "priority": "P1",
+    "role": "QA_ENGINEER",
+    "area": "analysis",
+    "layer": "API",
+    "use_case": "UC-004",
+    "eligibility": "ephemeral-only",
+    "status": "implemented",
+    "oracle": "A failed run remains readable by its authorized project user. Same-named results from another project and lower-role reads are denied, and no analysis is created by the evidence read."
+  },
+  {
+    "id": "TL-GATE-003",
+    "title": "Advisory release evidence distinguishes stored and mismatched scopes",
+    "journey": "J06",
+    "priority": "P1",
+    "role": "QA_LEAD",
+    "area": "release",
+    "layer": "API",
+    "use_case": "UC-006",
+    "eligibility": "ephemeral-only",
+    "status": "implemented",
+    "oracle": "The release evidence read distinguishes never evaluated, insufficient, matching, stale, missing suite and mismatched project, commit and environment without recording a new decision."
   },
   {
     "id": "TL-GATE-002",

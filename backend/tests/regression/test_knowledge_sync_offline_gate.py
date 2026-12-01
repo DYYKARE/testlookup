@@ -14,18 +14,21 @@ mode it was a way to reach a public host.
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from structlog.testing import capture_logs
 
 pytest.importorskip("sqlalchemy")
 
 from app.core.config import settings  # noqa: E402
+from app.db import storage  # noqa: E402
 from app.models.postgres import KnowledgeSourceType  # noqa: E402
 from app.services import knowledge_sync_service as svc  # noqa: E402
-from app.services.connectors.base import ConnectorFetchError  # noqa: E402
+from app.services.connectors.base import ConnectorFetchError, FetchedContent  # noqa: E402
 
 
 def _source(source_type: str) -> SimpleNamespace:
@@ -57,23 +60,92 @@ async def test_offline_skips_external_fetch_without_connector(stype):
     db.commit.assert_not_awaited()  # no state mutation persisted
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("stype", [
-    KnowledgeSourceType.UPLOADED_DOC.value,
-])
-async def test_offline_allows_uploaded(stype):
-    # Read from the deployment's own storage → the offline gate must NOT short-circuit.
-    # Stub the connector to fail fast so we only assert the gate let it through.
-    conn = MagicMock()
-    conn.fetch_content = AsyncMock(side_effect=ConnectorFetchError("stop", retryable=False))
+@pytest.fixture
+def sealed_uploaded_source(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "AI_OFFLINE_MODE", True)
+    monkeypatch.setattr(settings, "LOCAL_STORAGE_PATH", str(tmp_path))
+    local = storage.LocalStorageProvider()
+    monkeypatch.setattr(storage, "get_storage_provider", lambda: local)
+
+    source = _source(KnowledgeSourceType.UPLOADED_DOC.value)
+    source.canonical_url = f"{source.project_id}/knowledge.txt"
     db = AsyncMock()
     db.add = MagicMock()
-    with patch.object(settings, "AI_OFFLINE_MODE", True), \
-         patch.object(svc, "get_connector", MagicMock(return_value=conn)) as gc:
-        result = await svc.run_sync(db, _source(stype), trigger="manual")
+    return source, local, db
 
-    gc.assert_called_once()       # gate did not short-circuit → fetch attempted
-    assert result["status"] == "failed"
+
+@pytest.mark.asyncio
+async def test_offline_worker_reads_the_uploaded_document_from_platform_storage(sealed_uploaded_source):
+    source, local, db = sealed_uploaded_source
+    body = "Fixture document for the sealed profile"
+    await local.put_object(
+        key=source.canonical_url, content=body.encode(), bucket=settings.KNOWLEDGE_DOCS_BUCKET,
+    )
+    source.content_hash = FetchedContent.compute_hash(body)
+
+    result = await svc.run_sync(db, source, trigger="manual")
+
+    # A hash match proves the connector read the source and used the normal sync path.
+    assert result["status"] == "skipped"
+    assert "reason" not in result
+    assert source.sync_status == "synced"
+    assert source.last_synced_at is not None
+    db.add.assert_called_once()
+    event = db.add.call_args.args[0]
+    assert event.status == "skipped"
+    assert event.content_hash == source.content_hash
+    assert db.commit.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "message", "retryable"), [
+    ("missing", "Document not found in storage", False),
+    ("unavailable", "Failed to download document from storage", True),
+    ("timeout", "Knowledge document storage read timed out", True),
+])
+async def test_offline_worker_records_safe_storage_failure_before_indexing(
+    monkeypatch, sealed_uploaded_source, failure, message, retryable,
+):
+    source, local, db = sealed_uploaded_source
+    marker = "fixture-worker-storage-diagnostic-marker"
+    source.canonical_url = f"{source.project_id}/{marker}.txt"
+    if failure == "unavailable":
+        monkeypatch.setattr(local, "get_object_content", AsyncMock(side_effect=OSError(marker)))
+    elif failure == "timeout":
+        async def stalled_read(*, key, bucket):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(local, "get_object_content", stalled_read)
+        monkeypatch.setattr(settings, "KNOWLEDGE_SYNC_TIMEOUT_SECONDS", 0)
+    no_write = AsyncMock(side_effect=AssertionError("must not store raw content after read failure"))
+    monkeypatch.setattr(svc, "store_raw_content", no_write)
+
+    with capture_logs() as logs:
+        sync = svc.run_sync(db, source, trigger="manual")
+        if retryable:
+            with pytest.raises(ConnectorFetchError) as error:
+                await asyncio.wait_for(sync, timeout=2)
+            assert error.value.retryable is True
+            assert error.value.__suppress_context__ is True
+            assert str(error.value) == message
+        else:
+            result = await sync
+            assert result["status"] == "failed"
+            assert result["error"] == message
+
+    assert marker not in repr(logs)
+    assert source.sync_status == "failed"
+    assert source.sync_error == message
+    assert source.content_hash == "h"
+    assert source.storage_path is None
+    db.add.assert_called_once()
+    event = db.add.call_args.args[0]
+    assert event.status == "failed"
+    assert event.error_message == source.sync_error
+    assert event.content_changed is False
+    assert db.commit.await_count == 2
+    db.execute.assert_not_awaited()
+    no_write.assert_not_awaited()
 
 
 @pytest.mark.asyncio

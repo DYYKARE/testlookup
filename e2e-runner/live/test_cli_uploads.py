@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
+import httpx
 import pytest
 
 pytestmark = [pytest.mark.live, pytest.mark.ephemeral]
@@ -70,22 +72,36 @@ def run_upload(project, role_client, tmp_path):
     )
     key = created.json()
 
-    def invoke(arguments):
+    def invoke(arguments, *, ci_environment=None, conflict=False):
+        child_environment = {
+            **os.environ,
+            "TESTLOOKUP_URL": os.environ["TL_API"],
+            "TESTLOOKUP_API_KEY": key["raw_key"],
+            "XDG_CONFIG_HOME": str(tmp_path),
+            "PYTHONUTF8": "1",
+        }
+        if ci_environment is not None:
+            # The release runner may itself be in GitHub Actions.
+            for name in ("GITHUB_ACTIONS", "GITLAB_CI"):
+                child_environment.pop(name, None)
+            for name in tuple(child_environment):
+                if not name.startswith("TESTLOOKUP_CI_"):
+                    continue
+                child_environment.pop(name)
+            child_environment.update(ci_environment)
         result = subprocess.run(
             [str(executable), "upload", "file", *arguments],
-            env={
-                **os.environ,
-                "TESTLOOKUP_URL": os.environ["TL_API"],
-                "TESTLOOKUP_API_KEY": key["raw_key"],
-                "XDG_CONFIG_HOME": str(tmp_path),
-                "PYTHONUTF8": "1",
-            },
+            env=child_environment,
             cwd=tmp_path,
             capture_output=True,
             timeout=180,
         )
         # Never include raw subprocess output or the API key in release evidence.
         exit_code = result.returncode
+        if conflict:
+            has_conflict = b"Server error (409)" in result.stderr
+            assert exit_code == 1 and has_conflict, "Changed replay intent must return HTTP 409"
+            return None
         assert exit_code == 0, f"CLI upload --wait exited {exit_code}"
         return json.loads(result.stdout)
 
@@ -153,3 +169,115 @@ def test_cli_upload_native(project, run_upload, fmt):
     assert sorted(
         (row["test_name"], row["status"], row["test_run_id"]) for row in rows["items"]
     ) == sorted((name, status, run_id) for name, status in expected.items())
+
+
+
+def test_jenkins_upload_receipt_replay(project, run_upload, tmp_path):
+    """A failed upstream suite can ingest successfully and replay to one run."""
+    client, project_id, build = project
+    report = tmp_path / "jenkins-results.xml"
+    upstream = subprocess.run(
+        [
+            sys.executable, "-m", "pytest", "-q", str(FIXTURES / "producer.py"),
+            f"--junitxml={report}",
+        ],
+        env={**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_ADDOPTS": ""},
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=60,
+    )
+    assert upstream.returncode == 1 and report.is_file()
+
+    environment = {
+        "JENKINS_URL": "https://jenkins.example.test/",
+        "BUILD_URL": f"https://jenkins.example.test/job/pilot/{build}/",
+        "GIT_URL": "https://git.example.test/pilot/checkout.git",
+    }
+    arguments = [
+        str(report), "--project", project_id, "--build", build,
+        "--commit", "a" * 40, "--environment", "pilot",
+        "--format", "junit", "--no-ai", "--no-commit-range", "--no-run-context",
+        "--wait", "--wait-timeout", "90", "--profile", build, "--output", "json",
+        "--idempotency-key", f"jenkins:{project_id}:{build}",
+    ]
+    original = run_upload(arguments, ci_environment=environment)
+    replay = run_upload(arguments, ci_environment=environment)
+    assert original["state"] == replay["state"] == "succeeded"
+    assert replay["task_id"] == original["task_id"]
+    assert replay["run_id"] == original["run_id"]
+    changed = arguments.copy()
+    changed[changed.index("--commit") + 1] = "b" * 40
+    run_upload(changed, ci_environment=environment, conflict=True)
+
+    run_response = client.get(f'runs/{original["run_id"]}')
+    assert run_response.status_code == 200
+    run = run_response.json()
+    assert run["project_id"] == project_id and run["build_number"] == build
+    assert run["commit_hash"] == "a" * 40 and run["environment"] == "pilot"
+    assert run["ci_provider"] == "jenkins" and run["ci_repo"] == "pilot/checkout"
+    assert run["ci_run_url"] == environment["BUILD_URL"]
+    assert (
+        run["total_tests"], run["passed_tests"], run["failed_tests"], run["skipped_tests"],
+    ) == (3, 1, 1, 1)
+    listed = client.get("runs", params={"project_id": project_id})
+    assert listed.status_code == 200
+    assert [row["id"] for row in listed.json()["items"]] == [original["run_id"]]
+
+def test_revoked_jenkins_writer_preserves_accepted_receipt(project, role_client):
+    """Revoking one project writer stops new work and lets an accepted upload settle."""
+    owner, project_id, build = project
+    admin, _ = role_client("ADMIN")
+    identity = owner.get("auth/me")
+    assert identity.status_code == 200
+    created = admin.post(
+        "keys",
+        json={
+            "name": build,
+            "project_id": project_id,
+            "target_user_id": identity.json()["id"],
+            "expires_days": 1,
+            "scopes": ["project:write"],
+        },
+    )
+    assert created.status_code == 201
+    credentials = created.json()
+    key_path = "keys/" + credentials["id"]
+    revoked = False
+    try:
+        with httpx.Client(base_url=owner.base_url, timeout=30) as writer:
+            writer.headers["X-API-Key"] = credentials["raw_key"]
+            report = ("pytest-junit.xml", (FIXTURES / "pytest-junit.xml").read_bytes())
+            data = {
+                "project_id": project_id, "build_number": build,
+                "format": "junit", "run_ai": "false", "ci_provider": "jenkins",
+            }
+            accepted = writer.post("ingest/file", data=data, files={"file": report})
+            assert accepted.status_code == 202
+            task = accepted.json()
+            assert admin.delete(key_path).status_code == 204
+            revoked = True
+            refused = writer.post(
+                "ingest/file", data={**data, "build_number": build + "-paused"},
+                files={"file": report},
+            )
+            assert refused.status_code == 401
+
+        deadline = time.monotonic() + 90
+        while True:
+            status = owner.get(f'ingest/uploads/{task["task_id"]}')
+            assert status.status_code == 200
+            receipt = status.json()
+            if receipt["state"] == "succeeded":
+                break
+            assert receipt["state"] in {"pending", "parsing", "ingesting"}
+            assert time.monotonic() < deadline, "Accepted upload did not settle within 90 seconds"
+            time.sleep(1)
+        assert receipt["run_id"] == task["run_id"]
+        runs = owner.get("runs", params={"project_id": project_id})
+        assert runs.status_code == 200
+        assert [(run["id"], run["total_tests"]) for run in runs.json()["items"]] == [
+            (task["run_id"], 3)
+        ]
+    finally:
+        if not revoked:
+            assert admin.delete(key_path).status_code in (204, 404)

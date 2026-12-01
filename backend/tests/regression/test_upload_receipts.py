@@ -5,7 +5,7 @@ import asyncio
 import hashlib
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -15,10 +15,13 @@ from celery import Celery
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from app.core import deps
 from app.core.deps import get_api_key_context, get_db
-from app.models.postgres import UploadDispatchReceipt
-from app.routers import ingest
-from app.services import upload_receipts as service, upload_status
+from app.models.postgres import ApiKey, UploadDispatchReceipt, User
+from app.routers import api_keys, ingest
+from app.services import upload_receipts as service
+from app.services import ingestion_pipeline, upload_status
+from app.services.upload_status import set_status
 from app.worker import tasks, upload_dispatch, upload_receipts as boundary
 
 
@@ -189,28 +192,43 @@ async def test_ack_loss_repost_and_fresh_poll_keep_one_durable_identity(world, m
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["batch", "file"])
 async def test_timeout_late_publish_and_explicit_retry_keep_payload_and_task(world, monkeypatch, kind):
-    accepted, release, published = threading.Event(), threading.Event(), []
+    accepted, slot_reclaimed = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    published = []
+    loop = asyncio.get_running_loop()
+    release_slot = upload_dispatch._PUBLISH_SLOTS.release
+
+    def reclaim_publish_slot():
+        release_slot()
+        loop.call_soon_threadsafe(slot_reclaimed.set)
 
     def slow(**message):
         published.append(message)
-        accepted.set()
-        assert release.wait(2)
+        loop.call_soon_threadsafe(accepted.set)
+        release.wait()
+
+    def completed_submit(function, *args):
+        completed = Future()
+        completed.set_result(function(*args))
+        return completed
 
     task = tasks.ingest_uploaded_results if kind == "batch" else tasks.ingest_uploaded_file
+    monkeypatch.setattr(upload_dispatch._PUBLISH_SLOTS, "release", reclaim_publish_slot)
     monkeypatch.setattr(task, "apply_async", slow)
     try:
         response = await post(world, kind)
-        assert accepted.is_set() and response.status_code == 503
+        assert response.status_code == 503
+        await asyncio.wait_for(accepted.wait(), timeout=5)
         task_id = response.headers["X-Upload-Task-ID"]
         row = world.rows[task_id]
         assert row.storage_key in world.storage.objects
+        assert not slot_reclaimed.is_set()
     finally:
         release.set()
-    for _ in range(100):
-        if upload_dispatch._PUBLISH_SLOTS.acquire(blocking=False):
-            upload_dispatch._PUBLISH_SLOTS.release()
-            break
-        await asyncio.sleep(0.002)
+    await asyncio.wait_for(slot_reclaimed.wait(), timeout=5)
+    # The retry represents immediate broker confirmation. Run its publisher
+    # inline so the short HTTP test deadline does not measure thread latency.
+    monkeypatch.setattr(upload_dispatch, "_PUBLISH_EXECUTOR", SimpleNamespace(submit=completed_submit))
     monkeypatch.setattr(task, "apply_async", lambda **message: published.append(message))
     retried = await call(world, f"/api/v1/ingest/uploads/{task_id}/retry", "POST")
     assert retried.status_code == 202 and retried.json()["task_id"] == task_id
@@ -289,6 +307,138 @@ async def test_independent_manual_uploads_and_scoped_keys_remain_independent(wor
     world.auth_value[1] = None
     world.user.role = "VIEWER"
     assert (await call(world, f"/api/v1/ingest/uploads/{task_id}/retry", "POST")).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_paused_jenkins_writer_leaves_pending_upload_recoverable(world, monkeypatch):
+    raw_key = "synthetic-jenkins-upload-key"
+    key = ApiKey(
+        id=uuid.uuid4(), user_id=world.user.id, project_id=world.project_id,
+        key_hash=hashlib.sha256(raw_key.encode()).hexdigest(), name="Jenkins writer",
+        key_hint="synthetic", is_active=True, scopes=["project:write"],
+    )
+    reader = SimpleNamespace(**vars(world.user))
+    session = AsyncMock()
+
+    async def execute(statement):
+        column = statement.column_descriptions[0]
+        values = statement.compile().params.values()
+        if column["entity"] is User:
+            assert world.user.id in values
+            value = world.user
+        else:
+            assert column["entity"] is ApiKey
+            assert key.id in values or key.key_hash in values
+            value = key.user_id if column["name"] == "user_id" else key
+        return SimpleNamespace(scalar_one_or_none=lambda: value)
+
+    async def db():
+        yield session
+
+    async def bearer_user(_db, token):
+        assert token == "operator-session"
+        return reader
+
+    world.app.include_router(api_keys.router)
+    del world.app.dependency_overrides[get_api_key_context]
+    world.app.dependency_overrides[get_db] = db
+    session.execute.side_effect = execute
+    monkeypatch.setattr(deps, "_bearer_user_or_fall_through", bearer_user)
+    monkeypatch.setattr(api_keys, "_revoke_subtree", AsyncMock(return_value=[]))
+    monkeypatch.setattr(api_keys, "record_activity", AsyncMock())
+    monkeypatch.setattr(api_keys, "_record_revocation_identity_event", AsyncMock())
+    monkeypatch.setattr(api_keys, "forget_streaming_key_hash", AsyncMock())
+    monkeypatch.setattr("app.services.stream_service.revoke_session_tokens_for_api_key", AsyncMock())
+
+    task = tasks.ingest_uploaded_file
+    publish = AsyncMock()
+    # Capture delivery so the receipt is provably pending when the key is revoked.
+    monkeypatch.setattr(upload_dispatch, "publish_upload", publish)
+    writer = {"X-API-Key": raw_key}
+    operator = {"Authorization": "Bearer operator-session"}
+    form = {"project_id": str(world.project_id), "format": "junit", "ci_provider": "jenkins", "run_ai": "false"}
+    report = {"file": ("results.xml", b'<testsuite><testcase name="saved_test"/></testsuite>', "application/xml")}
+
+    async with AsyncClient(transport=ASGITransport(app=world.app), base_url="http://testserver") as client:
+        accepted = await client.post(
+            "/api/v1/ingest/file", headers=writer, data={**form, "build_number": "accepted"}, files=report,
+        )
+        assert accepted.status_code == 202, accepted.text
+        task_id, run_id = accepted.json()["task_id"], accepted.json()["run_id"]
+        receipt_path = f"/api/v1/ingest/uploads/{task_id}"
+        row = world.rows[task_id]
+        pending = await client.get(receipt_path, headers=writer)
+        assert pending.status_code == 200
+        assert pending.json()["state"] == "pending"
+        assert pending.json()["payload_state"] == "ready"
+        assert (pending.json()["task_id"], pending.json()["run_id"]) == (task_id, run_id)
+
+        revoked = await client.delete(f"/api/v1/keys/{key.id}", headers=operator)
+        assert revoked.status_code == 204, revoked.text
+        refused = await client.post(
+            "/api/v1/ingest/file", headers=writer, data={**form, "build_number": "refused"}, files=report,
+        )
+        assert refused.status_code == 401
+        assert refused.json()["detail"] == "API key is inactive"
+        assert (await client.get(receipt_path, headers=writer)).status_code == 401
+        assert list(world.rows) == [task_id]
+        assert list(world.storage.objects) == [row.storage_key]
+        still_pending = await client.get(receipt_path, headers=operator)
+        assert still_pending.status_code == 200
+        assert still_pending.json() == pending.json()
+
+        worker_db = AsyncMock()
+        worker_db.execute.return_value = SimpleNamespace(scalar_one=lambda: row)
+        worker_session = AsyncMock()
+        worker_session.__aenter__.return_value = worker_db
+        lock = boundary.acquire_upload_lock
+
+        async def acquire(task_id):
+            if not await lock(task_id):
+                return None
+            return SimpleNamespace(closed=False, invalidated=False, execute=AsyncMock(), rollback=AsyncMock())
+
+        monkeypatch.setattr("app.db.postgres.AsyncSessionLocal", lambda: worker_session)
+        monkeypatch.setattr(upload_status, "set_status", set_status)
+        monkeypatch.setattr("app.db.redis_client.get_redis", AsyncMock(side_effect=AssertionError("unexpected Redis status")))
+        monkeypatch.setattr(boundary, "acquire_upload_lock", acquire)
+        monkeypatch.setattr(boundary, "upload_project_active", AsyncMock(return_value=True))
+        monkeypatch.setattr(tasks, "_archive_raw_upload", AsyncMock(return_value=None))
+        monkeypatch.setattr(tasks.reindex_search, "apply_async", lambda **_options: None)
+        monkeypatch.setattr("app.services.cache_service.bump_analytics_epoch", AsyncMock())
+        run = SimpleNamespace(ingestion_attempted_tests=1, ingestion_rejected_tests=0)
+        create_run = AsyncMock(return_value=run)
+        ingest_results = AsyncMock(return_value=1)
+        finalize_run = AsyncMock()
+        monkeypatch.setattr(ingestion_pipeline, "create_run_from_payload", create_run)
+        monkeypatch.setattr(ingestion_pipeline, "ingest_test_results", ingest_results)
+        monkeypatch.setattr(ingestion_pipeline, "finalize_run", finalize_run)
+
+        publish.assert_awaited_once()
+        assert publish.await_args.args == (task,)
+        message = publish.await_args.kwargs
+        assert message["task_id"] == task_id
+        delivery = {"kwargs": message["kwargs"], "task_id": task_id, "throw": True}
+        await asyncio.to_thread(task.apply, **delivery)
+        completed = await client.get(receipt_path, headers=operator)
+        assert completed.status_code == 200
+        result = completed.json()
+        assert (result["task_id"], result["run_id"], result["state"]) == (task_id, run_id, "succeeded")
+        assert result["result"]["total"] == 1
+        assert result["accepted_at"] == pending.json()["accepted_at"]
+        assert result["completed_at"]
+        assert result["payload_state"] == "deleted"
+        assert world.storage.objects == {}
+
+        duplicate = await asyncio.to_thread(task.apply, **delivery)
+        assert duplicate.get() == {"duplicate": True, "task_id": task_id}
+        create_run.assert_awaited_once()
+        assert create_run.await_args.kwargs["run_id"] == run_id
+        assert create_run.await_args.kwargs["ci_provider"] == "jenkins"
+        ingest_results.assert_awaited_once()
+        assert [item["test_name"] for item in ingest_results.await_args.args[2]] == ["saved_test"]
+        finalize_run.assert_awaited_once()
+        assert finalize_run.await_args.kwargs["run_ai"] is False
 
 
 @pytest.mark.asyncio

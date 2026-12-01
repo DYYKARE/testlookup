@@ -53,6 +53,7 @@ from app.services import (
     gitlab_release_sync,
     release_lifecycle_service,
     jira_release_sync,
+    release_advisory_evidence,
     release_gate_reasons,
     release_gate_service,
     release_outcome_service,
@@ -452,6 +453,41 @@ async def get_release_gate(
             db, uuid.UUID(str(release_id)), reasons[: release_gate_service.GATE_DETAIL_REASON_CAP]
         )
     return gate
+
+
+@router.get("/{release_id}/gate/evidence")
+async def get_release_advisory_evidence(
+    response: Response,
+    release_id: uuid.UUID,
+    project_id: uuid.UUID,
+    commit: Annotated[str, Query(pattern=r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")],
+    environment: Annotated[str, Query(min_length=1, max_length=100, pattern=r"\S")],
+    suites: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=500, pattern=r"\S")]],
+        Query(alias="suite", min_length=1, max_length=100),
+    ],
+    max_age_hours: Annotated[int, Query(ge=1, le=8760)],
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_release_access()),
+) -> dict[str, Any]:
+    """Read advisory evidence for the specified release and build scope."""
+    owning_project = (
+        await db.execute(select(Release.project_id).where(Release.id == release_id))
+    ).scalar_one_or_none()
+    if owning_project is None:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if owning_project != project_id:
+        raise HTTPException(status_code=409, detail="Release is outside the requested project")
+    response.headers["Cache-Control"] = "private, no-store"
+    return await release_advisory_evidence.advisory_evidence(
+        db,
+        release_id=release_id,
+        project_id=project_id,
+        commit=commit,
+        environment=environment,
+        suites=suites,
+        max_age_hours=max_age_hours,
+    )
 
 
 @router.get("/{release_id}/gate/baseline")

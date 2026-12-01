@@ -117,7 +117,10 @@ class URLConnector(KnowledgeConnectorBase):
             "success": True,
             "latency_ms": 0,
             "error": None,
-            "detail": "URL connector ready — connectivity verified per URL during sync",
+            "detail": (
+                "URL fetches are disabled in offline mode" if settings.AI_OFFLINE_MODE else
+                "URL connector ready — connectivity verified per URL during sync"
+            ),
         }
 
     async def fetch_content(

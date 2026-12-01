@@ -1,8 +1,9 @@
 """AI triage analysis endpoint."""
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +14,7 @@ from app.core.deps import (
 )
 from app.db.mongo import get_mongo_db
 from app.db.postgres import get_db
-from app.models.postgres import AIAnalysis, FailureCategory, User, UserRole
+from app.models.postgres import AIAnalysis, FailureCategory, TestCase, TestRun, TestStatus, User, UserRole
 from app.models.schemas import (
     AnalysisProvenance,
     AnalysisResponse,
@@ -22,10 +23,12 @@ from app.models.schemas import (
     RoleActions,
     ThresholdCheck,
 )
+from app.models.triage_evidence_schemas import TriageEvidenceResponse
 from app.services import analysis_router
 from app.services.ai_history_service import snapshot_from_orm, stage_analysis_version
 from app.services.confidence_validation import validate_confidence
 from app.services.failure_category_sync import apply_human_category, mirror_ai_category
+from app.services.triage_evidence_service import load_triage_evidence
 
 router = APIRouter(prefix="/api/v1", tags=["AI Analysis"])
 logger = structlog.get_logger(__name__)
@@ -256,6 +259,28 @@ async def get_existing_analysis(
         confidence_gate_status=gate_status_value,
         confidence_gate=gate,
     )
+
+
+@router.get(
+    "/analyze/{test_case_id}/triage-evidence",
+    response_model=TriageEvidenceResponse,
+    dependencies=[Depends(require_role(UserRole.QA_ENGINEER))],
+    summary="Review retained evidence for a failed test without running analysis",
+)
+async def get_triage_evidence(
+    test_case_id: UUID,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> TriageEvidenceResponse:
+    """Keep triage evidence scoped to the same role and project as analysis."""
+    authorized = await resolve_authorized_test_case(db, current_user, test_case_id)
+    test_case = cast(TestCase, authorized.test_case)
+    if test_case.status not in (TestStatus.FAILED, TestStatus.BROKEN):
+        raise HTTPException(status_code=422, detail="Triage evidence is limited to failed or broken tests")
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return await load_triage_evidence(db, test_case, cast(TestRun, authorized.test_run))
 
 
 @router.post(

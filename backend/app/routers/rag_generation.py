@@ -12,6 +12,7 @@ from app.core.deps import (
 )
 from app.db.postgres import get_db
 from app.models.postgres import User, UserRole
+from app.services.rag_retrieval_service import RagRetrievalUnavailable, RagSourceSelectionUnavailable
 from app.models.schemas import (
     AcceptCaseRequest,
     BatchAcceptRequest,
@@ -63,13 +64,18 @@ async def rag_retrieve(
     # non-admin caller isn't a member) before retrieving its RAG chunks.
     await resolve_project_scope(db, current_user, str(payload.project_id))
     from app.services.rag_retrieval_service import retrieve_chunks
-    chunks = await retrieve_chunks(
-        db, payload.project_id, payload.query_text,
-        source_ids=payload.source_ids,
-        top_k=payload.top_k,
-        min_score=payload.min_score,
-        user=current_user,
-    )
+    try:
+        chunks = await retrieve_chunks(
+            db, payload.project_id, payload.query_text,
+            source_ids=payload.source_ids,
+            top_k=payload.top_k,
+            min_score=payload.min_score,
+            user=current_user,
+        )
+    except RagSourceSelectionUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RagRetrievalUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return RagRetrieveResponse(
         chunks=[RetrievedChunkSchema(
             vector_id=c.vector_id,
@@ -117,9 +123,11 @@ async def rag_generate(
             current_user=current_user,
             persist=payload.persist,
         )
+    except RagSourceSelectionUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RagEvidenceUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except RagGenerationUnavailable as exc:
+    except (RagGenerationUnavailable, RagRetrievalUnavailable) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return RagGenerateResponse(
         batch_id=result.batch_id,

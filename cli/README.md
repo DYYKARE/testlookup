@@ -294,6 +294,30 @@ but its pass-rate trend card reads `/metrics/trends`, which counts every run
 that touched a suite whole, so under `--suite` that card and these commands
 differ. The server allows 120 chart-data requests a minute per user.
 
+## Jenkins pilot upload
+
+Bind `TESTLOOKUP_URL` and a Jenkins-managed project-bound
+`TESTLOOKUP_API_KEY` in the upload step. Select a dedicated unsaved CLI profile,
+or an isolated job config directory, so a saved profile cannot override the
+job's endpoint and credential. Set `TL_CI_PROFILE` to the chosen unsaved name.
+Use a key unique to the job, build and report within the project, and retain
+the same key and original input bytes for an uncertain retry. For a
+human-initiated analysis pilot, pass `--no-ai` so this upload only intakes results.
+
+```bash
+testlookup upload file results.xml --project "$TL_PROJECT_ID" \
+  --build "$BUILD_NUMBER" --commit "$GIT_COMMIT" --environment "$TL_ENVIRONMENT" \
+  --idempotency-key "$TL_UPLOAD_KEY" --profile "$TL_CI_PROFILE" --wait --no-ai --output json
+```
+
+Run the upload after collecting the report, including when tests fail. Keep the
+producer result and the upload step result separate in Jenkins. A successful
+upload means TestLookup ingested the report. The stored release gate is read
+separately. With a pending receipt, poll the existing task. When the submission
+response was lost, a receipt-aware server can resume it with the same account,
+project, metadata, file and key. Record any unresolved upload alongside the
+original test result.
+
 ## Execution time
 
 ```bash

@@ -50,6 +50,8 @@ class _S3Stub:
     """
 
     def __init__(self) -> None:
+        self.buckets: set[str] = set()
+        self.bucket_requests: list[tuple[str, str, dict[str, str]]] = []
         self.objects: dict[tuple[str, str], bytes] = {}
         self.endpoint = ""
         self._runner: web.AppRunner | None = None
@@ -84,7 +86,9 @@ class _S3Stub:
 
     async def _handle_bucket(self, request: web.Request) -> web.Response:
         bucket = request.match_info["bucket"]
+        self.bucket_requests.append((request.method, bucket, dict(request.query)))
         if request.method == "PUT":  # CreateBucket
+            self.buckets.add(bucket)
             return web.Response(status=200)
         if request.method == "POST" and "delete" in request.query:  # DeleteObjects
             keys = re.findall("<Key>(.*?)</Key>", await request.text())
@@ -93,6 +97,8 @@ class _S3Stub:
             deleted = "".join("<Deleted><Key>{}</Key></Deleted>".format(k) for k in keys)
             return self._xml('<DeleteResult xmlns="{}">{}</DeleteResult>'.format(_S3_NS, deleted))
         if request.method == "GET":  # ListObjectsV2
+            if bucket not in self.buckets:
+                return self._error("NoSuchBucket", 404)
             prefix = request.query.get("prefix", "")
             rows = sorted(
                 (k, v) for (b, k), v in self.objects.items() if b == bucket and k.startswith(prefix)
@@ -116,6 +122,7 @@ class _S3Stub:
     async def _handle_object(self, request: web.Request) -> web.Response:
         bucket, key = request.match_info["bucket"], request.match_info["key"]
         if request.method == "PUT":
+            self.buckets.add(bucket)
             self.objects[(bucket, key)] = await request.read()
             return web.Response(status=200, headers={"ETag": '"stub"'})
         if request.method == "DELETE":
@@ -200,6 +207,42 @@ async def test_s3_stream_object_handles_chunk_boundaries(s3_provider, size):
 
     chunks = [chunk async for chunk in s3_provider.stream_object(key=key, bucket=bucket)]
     assert b"".join(chunks) == payload
+
+
+@pytest.mark.asyncio
+async def test_s3_bucket_probe_uses_metadata_only_and_rejects_missing_bucket(s3_stub, s3_provider):
+    from botocore.exceptions import ClientError
+
+    bucket = "knowledge-documents"
+    async with s3_provider.get_client_context() as s3:
+        await s3.create_bucket(Bucket=bucket)
+    s3_stub.bucket_requests.clear()
+
+    await s3_provider.probe_bucket(bucket)
+    with pytest.raises(ClientError) as error:
+        await s3_provider.probe_bucket("missing-knowledge-documents")
+
+    assert error.value.response["ResponseMetadata"]["HTTPStatusCode"] == 404
+    assert [(method, target) for method, target, _ in s3_stub.bucket_requests] == [
+        ("GET", bucket), ("GET", "missing-knowledge-documents"),
+    ]
+    for _, _, query in s3_stub.bucket_requests:
+        assert query["list-type"] == "2"
+        assert query["prefix"] == ""
+        assert query["max-keys"] == "1"
+        assert "continuation-token" not in query
+
+
+@pytest.mark.asyncio
+async def test_local_bucket_probe_accepts_a_lazy_bucket_and_rejects_a_file_at_its_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "LOCAL_STORAGE_PATH", str(tmp_path))
+    provider = LocalStorageProvider(default_bucket="knowledge-documents")
+    await provider.probe_bucket()
+    assert not (tmp_path / "knowledge-documents").exists()
+
+    (tmp_path / "knowledge-documents").write_text("fixture conflicts with bucket path")
+    with pytest.raises(NotADirectoryError):
+        await provider.probe_bucket()
 
 
 @pytest.mark.asyncio

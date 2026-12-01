@@ -1,5 +1,5 @@
 from policy import evaluate
-from run import client_evidence, main, security_evidence
+from run import CATALOGUE, client_evidence, main, security_evidence
 import pytest
 import json
 import sys
@@ -51,6 +51,9 @@ def test_unexecuted_native_cli_formats_are_independent_required_cases(
             "CLI",
         )
         assert "TL-INGEST-001 " + fmt in entries
+    for journey in ("TL-CLI-005", "TL-TCM-002", "TL-FLAKY-002"):
+        assert entries[journey]["status"] == "BLOCKED"
+        assert CATALOGUE[journey]["eligibility"] == "ephemeral-only"
 
 
 def test_infra_and_empty_evidence_block():

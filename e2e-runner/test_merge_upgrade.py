@@ -188,7 +188,8 @@ def test_verified_rehearsal_renders_public_reports(inputs):
     )
 
 
-def test_kubernetes_namespace_and_registry_child_image(inputs):
+@pytest.mark.parametrize("suite_exit", [0, 1])
+def test_kubernetes_namespace_and_registry_child_image(inputs, suite_exit):
     _, _, report, raw = inputs
     raw["target"] = report["execution_backend"] = "kubernetes"
     namespace = "testlookup-e2e-upgrade-" + "f" * 12
@@ -204,9 +205,25 @@ def test_kubernetes_namespace_and_registry_child_image(inputs):
     image = raw["steps"][11]["evidence"]["images"][0]
     image["running"] = "sha256:" + "f" * 64
     image["children"] = [image["running"]]
-    assert execute(inputs, platform="kubernetes")[0] == 0
+    code, merged = execute(inputs, platform="kubernetes", suite_exit=suite_exit)
+    assert code == 0 and merged["verdict"] == "GO" and merged["suite_exit"] == 0
+    if suite_exit:
+        assert merged["suite_process_exit"] == suite_exit
+        directory, manifest, _, _ = inputs
+        assert merger.merge(
+            directory, directory / "operator.json", manifest, directory, "kubernetes",
+            suite_exit=suite_exit,
+        ) == 0
+
     raw["cleanup"]["namespace_uid"] = "different-uid"
-    assert execute(inputs, platform="kubernetes")[0] != 0
+    assert execute(inputs, platform="kubernetes", suite_exit=suite_exit)[0] != 0
+    raw["cleanup"]["namespace_uid"] = "owned-uid"
+
+    failed = next(row for row in report["cases"] if row["id"] == "TL-TCM-001")
+    failed["status"] = "FAILED"
+    code, merged = execute(inputs, platform="kubernetes", suite_exit=1)
+    assert code != 0 and merged["verdict"] == "NO_GO"
+    assert merged["suite_exit"] == 1 and "suite_process_exit" not in merged
 
 
 def test_nonzero_ordinary_exit_preserves_the_measured_p1_defect(inputs):

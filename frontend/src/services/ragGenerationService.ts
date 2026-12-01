@@ -8,6 +8,7 @@ import type {
   RagGenerateResponse,
   GenerationBatch,
   RequirementCoverage,
+  SavedGenerationCitation,
   RagStatus,
 } from '@/types/rag-generation'
 
@@ -54,7 +55,7 @@ export const ragService = {
   }) =>
     api.post<RagRetrieveResponse>(
       '/api/v1/test-management/cases/rag-retrieve', data,
-      { timeout: 180_000 },  // 3 min — ChromaDB may be slow on first query
+      { timeout: 180_000, suppressToast: true },  // 3 min — ChromaDB may be slow on first query
     ).then(r => r.data),
 
   // ── RAG Generation (RAG-8) ────────────────────────────────────────────────
@@ -68,7 +69,7 @@ export const ragService = {
   }) =>
     api.post<RagGenerateResponse>(
       '/api/v1/test-management/cases/rag-generate', data,
-      { timeout: 180_000 },  // 3 min — LLM inference can be slow
+      { timeout: 180_000, suppressToast: true },  // 3 min — LLM inference can be slow
     ).then(r => r.data),
 
   // ── Batch Review (RAG-10) ─────────────────────────────────────────────────
@@ -93,7 +94,7 @@ export const ragService = {
   // ── Citations (RAG-11) ────────────────────────────────────────────────────
 
   getCaseCitations: (caseId: string) =>
-    getData<Record<string, unknown>[]>(`/api/v1/test-management/cases/${caseId}/citations`),
+    getData<SavedGenerationCitation[]>(`/api/v1/test-management/cases/${encodeURIComponent(caseId)}/citations`, { suppressToast: true }),
 
   // ── Stale Cases (RAG-12) ──────────────────────────────────────────────────
 

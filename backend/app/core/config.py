@@ -486,6 +486,7 @@ class Settings(BaseSettings):
     CHROMA_HOST: str = "localhost"
     CHROMA_PORT: int = 8001
     CHROMA_COLLECTION: str = "testlookup_embeddings"
+    KNOWLEDGE_RETRIEVAL_TIMEOUT_SECONDS: int = Field(default=30, ge=1)
     # Where a locally-available ONNX embedding model lives. ChromaDB's default
     # embedder is NOT bundled — on first use it fetches 79 MB from AWS S3, which
     # ``AI_OFFLINE_MODE`` must forbid (it governs weight acquisition, not just

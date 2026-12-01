@@ -65,12 +65,18 @@ LIVE_CLIENT_JOURNEYS = {
     "test_release_attribution_gate_and_hold": "TL-GATE-001",
     "test_failure_spine": "TL-SPINE-001",
     "test_flaky_quarantine_lifecycle": "TL-FLAKY-001",
+    "test_run_compare_advisory_keeps_scope_and_evidence": "TL-FLAKY-002",
     "test_defect_triage_recurrence": "TL-TRIAGE-001",
     "test_search_saved_view_chat": "TL-SEARCH-001",
     "test_ai_review_pipeline": "TL-AI-001",
     "test_admin_delivery_retention": "TL-ADMIN-001",
     "test_managed_case_lifecycle": "TL-TCM-001",
+    "test_grounded_draft_flag_pause_preserves_manual_case": "TL-TCM-002",
     "test_project_memberships": "TL-ROLE-001",
+    "test_jenkins_upload_receipt_replay": "TL-CLI-004",
+    "test_revoked_jenkins_writer_preserves_accepted_receipt": "TL-CLI-005",
+    "test_jenkins_release_advisory_evidence": "TL-GATE-003",
+    "test_triage_evidence_scoped_without_inference": "TL-AI-002",
 }
 
 
@@ -298,21 +304,35 @@ def render(directory, report):
     )
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument(
-        "--tier", choices=("smoke", "regression", "full"), default="smoke"
-    )
-    args = parser.parse_args()
-    directory = args.out.resolve()
-    directory.mkdir(parents=True, exist_ok=False)
-    target = os.environ.get("TL_TARGET", "external")
+def deployment_images_match(observations, manifest):
+    """Match one observed runtime digest per application component."""
+    if not isinstance(observations, dict) or set(observations) != set(APPLICATION_COMPONENTS):
+        return False
+    for component, item in observations.items():
+        wanted = manifest["images"][component]["source_ref"]
+        if (
+            not isinstance(item, dict)
+            or item.get("component") != component
+            or item.get("candidate") != wanted
+            or not isinstance(item.get("running"), str)
+            or not isinstance(item.get("children"), list)
+        ):
+            return False
+        running = item["running"].rsplit("@", 1)[-1]
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", running):
+            return False
+        if running != wanted.rsplit("@", 1)[-1] and running not in item["children"]:
+            return False
+    return True
+
+
+def release_inventory(tier, target):
+    """Enumerate expected browser, client and operator evidence before running tests."""
     expected = (
         PUBLIC + IDENTITIES + (["TL-INGEST-002"] if target == "ephemeral" else [])
     )
     inventory = {k: "P0" for k in expected}
-    if args.tier != "smoke":
+    if tier != "smoke":
         inventory.update(JOURNEYS)
         if target == "ephemeral":
             del inventory["TL-INGEST-001"]
@@ -327,20 +347,11 @@ def main():
                 {key: CATALOGUE[key.split()[0]]["priority"] for key in browser_cases}
             )
             expected.extend(browser_cases)
-    cases = {
-        k: {
-            "id": k,
-            "priority": p,
-            "status": "BLOCKED",
-            "evidence": "Required case has no recorded execution.",
-        }
-        for k, p in inventory.items()
-    }
     clients = {
         "test_cli_ready": "TL-CLI-002",
         "test_mcp_stdio_public_health": "TL-MCP-002",
     }
-    if target == "ephemeral" and args.tier != "smoke":
+    if target == "ephemeral" and tier != "smoke":
         clients.update(LIVE_CLIENT_JOURNEYS)
         clients.update(
             {
@@ -366,13 +377,35 @@ def main():
                 "test_file_counts[robot]": "TL-INGEST-007",
             }
         )
-    for key in clients.values():
-        cases[key] = {
-            "id": key,
-            "priority": CATALOGUE[key.split()[0]]["priority"],
+    inventory.update({key: CATALOGUE[key.split()[0]]["priority"] for key in clients.values()})
+    return inventory, expected, clients
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument(
+        "--tier", choices=("smoke", "regression", "full"), default="smoke"
+    )
+    args = parser.parse_args()
+    directory = args.out.resolve()
+    directory.mkdir(parents=True, exist_ok=False)
+    target = os.environ.get("TL_TARGET", "external")
+    inventory, expected, clients = release_inventory(args.tier, target)
+    client_ids = set(clients.values())
+    cases = {
+        k: {
+            "id": k,
+            "priority": p,
             "status": "BLOCKED",
-            "evidence": "No client JUnit result.",
+            "evidence": (
+                "No client JUnit result."
+                if k in client_ids
+                else "Required case has no recorded execution."
+            ),
         }
+        for k, p in inventory.items()
+    }
     report = {
         "target": target,
         "execution_backend": os.environ.get("TL_PLATFORM", "unspecified"),
@@ -406,15 +439,9 @@ def main():
             if image_file:
                 entries = json.loads(Path(image_file).read_text(encoding="utf-8-sig"))
                 observed_images = {entry["component"]: entry for entry in entries}
-                same = set(observed_images) == set(APPLICATION_COMPONENTS)
-                for component, entry in observed_images.items():
-                    wanted = manifest["images"][component]["source_ref"]
-                    digest = entry["running"].rsplit("@", 1)[-1]
-                    same = (
-                        same
-                        and entry["candidate"] == wanted
-                        and digest in [wanted.rsplit("@", 1)[-1], *entry["children"]]
-                    )
+                same = len(entries) == len(observed_images) and deployment_images_match(
+                    observed_images, manifest
+                )
                 report["deployed_images"] = observed_images
                 report["image_verification"] = "matched" if same else "different"
             if report["image_verification"] != "matched":

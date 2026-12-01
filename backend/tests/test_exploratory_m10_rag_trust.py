@@ -245,6 +245,8 @@ async def test_more_than_ten_selected_sources_remain_source_scoped() -> None:
     from app.services.rag_retrieval_service import retrieve_chunks
 
     source_ids = [uuid.uuid4() for _ in range(11)]
+    db = AsyncMock()
+    db.scalars.return_value = SimpleNamespace(all=lambda: source_ids)
     collection = SimpleNamespace(query=MagicMock(return_value={"ids": [[]]}))
     with patch(
         "app.services.feature_flags.is_enabled", AsyncMock(return_value=True)
@@ -252,7 +254,7 @@ async def test_more_than_ten_selected_sources_remain_source_scoped() -> None:
         "app.services.rag_retrieval_service._get_or_create_knowledge_collection",
         AsyncMock(return_value=collection),
     ):
-        result = await retrieve_chunks(AsyncMock(), uuid.uuid4(), "query", source_ids, top_k=3)
+        result = await retrieve_chunks(db, uuid.uuid4(), "query", source_ids, top_k=3)
     assert result == []
     assert collection.query.call_count == 11
     queried_ids = {
@@ -260,6 +262,43 @@ async def test_more_than_ten_selected_sources_remain_source_scoped() -> None:
         for call in collection.query.call_args_list
     }
     assert queried_ids == {str(source_id) for source_id in source_ids}
+
+
+@pytest.mark.asyncio
+async def test_explicit_source_selection_filters_vector_results_before_ranking() -> None:
+    from app.services.rag_retrieval_service import retrieve_chunks
+
+    selected, other = uuid.uuid4(), uuid.uuid4()
+    collection = SimpleNamespace(query=MagicMock(return_value={
+        "ids": [["other-vector", "selected-vector"]],
+        "documents": [["Reference note", "Selected requirement"]],
+        "distances": [[0.1, 0.3]],
+        "metadatas": [[{"source_id": str(other)}, {"source_id": str(selected)}]],
+    }))
+    # Both rows belong to the same project and their vector mappings are
+    # valid. Only one source was selected for this request.
+    db = SimpleNamespace(
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [selected])),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [
+            SimpleNamespace(
+                id=other, vector_id="other-vector", title="Reference",
+                classification="internal", canonical_url=None,
+            ),
+            SimpleNamespace(
+                id=selected, vector_id="selected-vector", title="Requirement",
+                classification="internal", canonical_url=None,
+            ),
+        ])),
+    )
+    with patch(
+        "app.services.feature_flags.is_enabled", AsyncMock(return_value=True)
+    ), patch(
+        "app.services.rag_retrieval_service._get_or_create_knowledge_collection",
+        AsyncMock(return_value=collection),
+    ):
+        chunks = await retrieve_chunks(db, uuid.uuid4(), "query", [selected], top_k=1)
+
+    assert [(chunk.source_id, chunk.vector_id) for chunk in chunks] == [(selected, "selected-vector")]
 
 
 @pytest.mark.asyncio

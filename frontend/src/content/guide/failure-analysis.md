@@ -34,6 +34,14 @@ Open a failed test from a run (see [Runs and run detail](/docs/runs#one-test-res
 
 The flakiness history in a suggestion's **Evidence** names a pattern (flaky, consistently failing, historically stable) only from 5 or more recorded executions; with fewer it gives the counts and says it is too early to tell.
 
+### Review triage evidence
+
+On a failed or broken test result, a QA engineer or higher can choose **Review evidence** under **Triage evidence**. This reads the current execution and exact-match classification history from the test's project. It works without an AI provider. It also works from the test result panel opened inside a run.
+
+Review the separate **Current result** and **Retained sources** sections. A human correction shows its recorded category, date and source result. Prior analysis entries show retained analysis versions from earlier executions. They omit generated explanations and separate a new analysis from a replay of a human correction. Source links recheck project access when opened. Use **Refresh evidence** after a correction or a retention change to read the current history.
+
+If the sources disagree, the panel shows the disagreement for review. If history is missing or temporarily unavailable, use the current result. Choosing **Review evidence** leaves the existing analysis, correction and release workflows unchanged.
+
 ## Separating what you are looking at
 
 | On screen | Kind | Weight |

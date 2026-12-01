@@ -1,3 +1,24 @@
+export interface TriageEvidenceSource {
+  kind: 'human_correction' | 'prior_analysis'
+  source_id: string
+  run_id: string
+  test_case_id: string
+  build_number: string
+  category: string
+  recorded_at: string
+}
+
+export interface TriageEvidence {
+  run_id: string
+  test_case_id: string
+  build_number: string
+  status: 'FAILED' | 'BROKEN'
+  current_category: string | null
+  classification_source: 'human' | 'analysis' | null
+  history_status: 'available' | 'insufficient' | 'conflicting' | 'unavailable'
+  sources: TriageEvidenceSource[]
+}
+
 export interface AnalyzeRequest {
   test_case_id: string
   service_name?: string

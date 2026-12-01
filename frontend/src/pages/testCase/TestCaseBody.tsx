@@ -35,6 +35,7 @@ import Tabs, { type TabItem } from '@/components/ui/Tabs'
 import { useTabParam } from '@/components/ui/useTabParam'
 import LogViewer from '@/components/ai/LogViewer'
 import AIAnalysisPanel from '@/components/ai/AIAnalysisPanel'
+import TriageEvidencePanel from '@/components/ai/TriageEvidencePanel'
 import TestStepsPanel from '@/components/runs/TestStepsPanel'
 import TestHistoryPanel from '@/components/runs/TestHistoryPanel'
 import StepFlipPanel from '@/components/runs/StepFlipPanel'
@@ -42,6 +43,7 @@ import TestCaseDetailSummary from '@/components/runs/TestCaseDetailSummary'
 import HttpExchangesPanel from '@/components/runs/HttpExchangesPanel'
 import SimilarFailuresPanel from '@/components/search/SimilarFailuresPanel'
 import { hasSimilarFailures } from '@/components/search/similarFailuresModel'
+import { usePermissions } from '@/hooks/usePermissions'
 import { useTestCase } from '@/hooks/useRuns'
 import { useProjectStore } from '@/store/projectStore'
 import type { TestCaseDetailResponse } from '@/types/test-case-detail'
@@ -65,6 +67,7 @@ export interface TestCaseBodyProps {
 export default function TestCaseBody({ runId, testId, compact = false }: TestCaseBodyProps) {
   const { data: tc, isLoading } = useTestCase(runId, testId)
   const project = useProjectStore(s => s.activeProject)
+  const { canTriggerLlm } = usePermissions()
   // Similar failures: the full page's FAILED / BROKEN results only; a
   // `?tab=similar` anywhere else reads as History (the allow-list).
   const withSimilar = !compact && hasSimilarFailures(tc?.status)
@@ -177,6 +180,9 @@ export default function TestCaseBody({ runId, testId, compact = false }: TestCas
             <div className="card text-center py-10 text-[var(--color-text-muted)]">
               <p className="text-sm">Analysis is only available for failed or broken tests</p>
             </div>
+          )}
+          {isFailed && canTriggerLlm && (
+            <TriageEvidencePanel key={`${project?.id ?? ''}:${runId}:${tc.id}`} testCaseId={tc.id} />
           )}
         </div>
       </section>

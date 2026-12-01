@@ -127,6 +127,10 @@ class StorageProvider(ABC):
         """
         raise NotImplementedError(f"{type(self).__name__} cannot list sub-folders")
 
+    async def probe_bucket(self, bucket: str | None = None) -> None:
+        """Confirm storage access with a bounded metadata read."""
+        raise NotImplementedError(f"{type(self).__name__} cannot probe a bucket")
+
     async def head_object(self, key: str, bucket: str | None = None) -> ObjectHead | None:
         """The object's ETag, size and last-modified time, or ``None`` when it
         does not exist (W34 STRAT-13). Reads no content. Any other failure
@@ -208,6 +212,12 @@ class S3StorageProvider(StorageProvider):
             config=self._config,
             region_name="us-east-1",
         )
+
+    async def probe_bucket(self, bucket: str | None = None) -> None:
+        # Keep the listing operation and prefix used by existing policies.
+        # The connection test only needs one response, even on a large bucket.
+        async with self.get_client_context() as s3:
+            await s3.list_objects_v2(Bucket=bucket or self._default_bucket, Prefix="", MaxKeys=1)
 
     async def list_objects(self, prefix: str, bucket: str | None = None) -> list[dict]:
         bucket = bucket or self._default_bucket
@@ -388,6 +398,21 @@ class LocalStorageProvider(StorageProvider):
         except ValueError as exc:
             raise ValueError("Invalid storage object path") from exc
         return cast(Path, full_path)
+
+    async def probe_bucket(self, bucket: str | None = None) -> None:
+        bucket_dir = self._get_bucket_path(bucket)
+
+        def _probe() -> None:
+            try:
+                with os.scandir(bucket_dir):
+                    return
+            except FileNotFoundError:
+                # Local storage creates the bucket on first write. A fresh
+                # install can read the root before it has uploaded anything.
+                with os.scandir(self.base_path):
+                    return
+
+        await asyncio.to_thread(_probe)
 
     async def list_objects(self, prefix: str, bucket: str | None = None) -> list[dict]:
         bucket_dir = self._get_bucket_path(bucket)
@@ -574,6 +599,9 @@ class DynamicStorageProvider(StorageProvider):
             bool(config["minio_use_ssl"]),
             str(config["minio_bucket_name"]),
         )
+
+    async def probe_bucket(self, bucket: str | None = None) -> None:
+        await (await self._provider()).probe_bucket(bucket)
 
     async def list_objects(self, prefix: str, bucket: str | None = None) -> list[dict]:
         return await (await self._provider()).list_objects(prefix, bucket)

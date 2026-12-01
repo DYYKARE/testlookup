@@ -18,6 +18,7 @@ import {
 import PageHeader from '@/components/ui/PageHeader'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import EmptyState from '@/components/ui/EmptyState'
+import RunAdvisoryPanel from '@/components/runs/RunAdvisoryPanel'
 import StatusFlowSection from '@/components/runs/StatusFlowSection'
 import AIAnalysisCompareSection from '@/components/ai/AIAnalysisCompareSection'
 import SuiteBadge from '@/components/ui/SuiteBadge'
@@ -270,6 +271,12 @@ export default function RunComparePage() {
         <div className="space-y-4">
           <SummaryTiles compare={compare} />
           {compare.selection && <SelectionNotice compare={compare} />}
+          <RunAdvisoryPanel
+            key={JSON.stringify([activeProjectId, compare.left.id, compare.right.id, compare.suite_name])}
+            leftId={compare.left.id}
+            rightId={compare.right.id}
+            suiteName={compare.suite_name}
+          />
           {compare.ai_report && <AIReportPanel report={compare.ai_report} />}
           {/* D-0003: on a cache miss the server generates the paid report only for QA_ENGINEER and above. */}
           {!compare.ai_report && !canTriggerLlm && (

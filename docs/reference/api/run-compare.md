@@ -20,7 +20,7 @@ Args:
     left: UUID of the baseline ("before") run.
     right: UUID of the target ("after") run.
 
-Source: [backend/app/routers/run_compare.py:36](../../../backend/app/routers/run_compare.py#L36).
+Source: [backend/app/routers/run_compare.py:70](../../../backend/app/routers/run_compare.py#L70).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -144,6 +144,127 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 }
 ```
 
+## GET `/api/v1/runs/compare/advisory`
+
+Compare Run Advisory
+
+Read exact-identity execution and recorded lifecycle evidence for two runs.
+
+Source: [backend/app/routers/run_compare.py:38](../../../backend/app/routers/run_compare.py#L38).
+
+Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
+
+Declared Python handler arguments (includes exact role/guard options):
+
+```python
+response: Response, right: uuid.UUID, left: Optional[uuid.UUID]=None, suite_name: Optional[str]=Query(None, max_length=500), db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
+```
+
+Direct handler error branches (dependency/service errors can add others):
+
+```python
+HTTPException(status_code=404, detail='Comparison run not found')
+```
+
+### Declared wire contract
+
+References such as `#/components/schemas/...` resolve in [schemas](../schemas.md) or [OpenAPI JSON](../openapi.json).
+
+```json
+{
+  "operationId": "compare_run_advisory_api_v1_runs_compare_advisory_get",
+  "parameters": [
+    {
+      "in": "query",
+      "name": "right",
+      "required": true,
+      "schema": {
+        "format": "uuid",
+        "title": "Right",
+        "type": "string"
+      }
+    },
+    {
+      "in": "query",
+      "name": "left",
+      "required": false,
+      "schema": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Left"
+      }
+    },
+    {
+      "in": "query",
+      "name": "suite_name",
+      "required": false,
+      "schema": {
+        "anyOf": [
+          {
+            "maxLength": 500,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Suite Name"
+      }
+    },
+    {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "X-Api-Key"
+      }
+    }
+  ],
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/RunAdvisoryResponse"
+          }
+        }
+      },
+      "description": "Successful Response"
+    },
+    "422": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/HTTPValidationError"
+          }
+        }
+      },
+      "description": "Validation Error"
+    }
+  },
+  "security": [
+    {
+      "JWT": []
+    }
+  ]
+}
+```
+
 ## GET `/api/v1/runs/compare/latest`
 
 Compare Latest Suite Runs
@@ -151,7 +272,7 @@ Compare Latest Suite Runs
 Compare the latest completed run for a suite against the previous latest
 completed run for the same suite and branch.
 
-Source: [backend/app/routers/run_compare.py:132](../../../backend/app/routers/run_compare.py#L132).
+Source: [backend/app/routers/run_compare.py:166](../../../backend/app/routers/run_compare.py#L166).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 

@@ -21,12 +21,17 @@ from __future__ import annotations
 import os
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.postgres import (
+    GenerationBatch,
+    KnowledgeChunk,
+    KnowledgeSource,
     ManagedTestCase,
     Project,
     ProjectMember,
@@ -40,6 +45,8 @@ from app.models.postgres import (
     UserRole,
 )
 from app.models.schemas import ManagedTestCaseUpdate
+from app.routers.rag_generation import get_case_citations
+from app.services import feature_flags, rag_generation_service, rag_retrieval_service, rag_review_service
 from app.services.test_case_lifecycle_service import transition
 from app.services.test_case_review_policy import (
     project_requires_case_review,
@@ -287,3 +294,131 @@ async def test_a_recorded_execution_stores_the_case_version(world):
             )
         ).one()
         assert stored == (3, 1)
+
+
+
+async def test_grounded_draft_disposition_and_distinct_lifecycle_reviewer(world, monkeypatch):
+    requester = world.lead
+    reviewer = world.owner
+    reviewer.role = UserRole.QA_ENGINEER
+    source_id = uuid.uuid4()
+    vector_id = f"draft-review-{world.token}"
+    document = "The checkout discount survives a refresh."
+    cited_case = {
+        "title": "Checkout discount survives refresh",
+        "steps": [{"step_number": 1, "action": "Refresh checkout", "expected_result": "Discount remains"}],
+        "evidence_ids": ["EVIDENCE-1"],
+    }
+    vector_collection = SimpleNamespace(query=lambda **_kwargs: {
+        "ids": [[vector_id]],
+        "documents": [[document]],
+        "distances": [[0.1]],
+        "metadatas": [[{
+            "source_id": str(source_id),
+            "section_heading": "Checkout requirements",
+            "requirement_id": "CHECKOUT-1",
+        }]],
+    })
+
+    generation_enabled = True
+
+    async def feature_is_enabled(name, **_kwargs):
+        return name == "knowledge_rag" and generation_enabled
+
+    monkeypatch.setattr(feature_flags, "is_enabled", feature_is_enabled)
+    monkeypatch.setattr(
+        rag_retrieval_service, "_get_or_create_knowledge_collection", AsyncMock(return_value=vector_collection),
+    )
+    monkeypatch.setattr(rag_generation_service, "_call_llm_generate", AsyncMock(return_value=[cited_case]))
+    async with world.factory() as session:
+        await session.execute(update(User).where(User.id == reviewer.id).values(role=reviewer.role))
+        await session.execute(
+            update(ProjectMember).where(
+                ProjectMember.user_id == reviewer.id,
+                ProjectMember.project_id == world.project.id,
+            ).values(role="QA_ENGINEER")
+        )
+        await session.execute(
+            update(Project).where(Project.id == world.project.id).values(require_case_review=True)
+        )
+        session.add(ProjectMember(user_id=requester.id, project_id=world.project.id, role="QA_LEAD"))
+        session.add(KnowledgeSource(
+            id=source_id,
+            project_id=world.project.id,
+            source_type="uploaded_document",
+            title="Checkout requirements",
+            canonical_url=f"{world.project.id}/checkout.md",
+            content_hash="a" * 64,
+        ))
+        await session.flush()
+        session.add(KnowledgeChunk(
+            source_id=source_id,
+            project_id=world.project.id,
+            vector_id=vector_id,
+            chunk_index=0,
+        ))
+        await session.commit()
+
+        result = await rag_generation_service.grounded_generate(
+            session,
+            project_id=world.project.id,
+            prompt_text="Draft checkout coverage",
+            source_ids=[source_id],
+            generation_config=None,
+            current_user=requester,
+            persist=True,
+        )
+    case_id = uuid.UUID(result.created_ids[0])
+
+    # Pausing new generation leaves existing drafts reviewable and citable.
+    generation_enabled = False
+    async with world.factory() as session:
+        with pytest.raises(HTTPException, match="Knowledge RAG feature is not enabled") as refused:
+            await rag_generation_service.grounded_generate(
+                session, world.project.id, "Draft checkout coverage", [source_id], None, requester,
+                persist=True,
+            )
+        assert refused.value.status_code == 503
+        assert await _status(session, case_id) == "draft"
+        await rag_review_service.accept_case(session, result.batch_id, case_id, None, reviewer)
+        await session.commit()
+
+    async with world.factory() as session:
+        assert await _status(session, case_id) == "draft"
+        batch = await session.get(GenerationBatch, result.batch_id)
+        assert batch.cases_accepted == 1
+        citations = await get_case_citations(case_id, db=session, current_user=reviewer)
+        assert [(citation["chunk_vector_id"], citation["chunk_text_preview"]) for citation in citations] == [
+            (vector_id, document),
+        ]
+        with pytest.raises(HTTPException) as direct_activation:
+            await transition(session, case_id, "activate", requester, expected_version=1, review_required=True)
+        assert direct_activation.value.status_code == 409
+        await session.rollback()
+
+    async with world.factory() as session:
+        for action, actor, version in (
+            ("request_review", requester, 1),
+            ("claim_review", reviewer, 2),
+            ("approve", reviewer, 3),
+            ("activate", requester, 4),
+        ):
+            await transition(
+                session, case_id, action, actor, expected_version=version,
+                review_required=True, reason="Checked the checkout requirement",
+            )
+            await session.commit()
+
+    async with world.factory() as session:
+        assert await _status(session, case_id) == "active"
+        versions = await _versions(session, case_id)
+        assert [(v.version, v.change_type, v.status) for v in versions] == [
+            (1, "created", "draft"),
+            (2, "request_review", "review_requested"),
+            (3, "claim_review", "under_review"),
+            (4, "approve", "approved"),
+            (5, "activate", "active"),
+        ]
+        review = await session.scalar(select(ReviewModel).where(ReviewModel.test_case_id == case_id))
+        assert review.reviewer_id == reviewer.id
+        assert review.status == "approved"
