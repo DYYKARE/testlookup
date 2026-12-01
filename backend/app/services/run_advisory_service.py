@@ -264,8 +264,9 @@ async def compare_advisory(
         )
     ):
         return _insufficient(scope, "ci_lane_mismatch")
-    if any(
-        run.ingestion_complete is not True or run.end_time is None or not run.total_tests
+    baseline_end, target_end = baseline.end_time, target.end_time
+    if baseline_end is None or target_end is None or any(
+        run.ingestion_complete is not True or not run.total_tests
         or not (
             run.status in {"PASSED", "FAILED"}
             or (run.status == "STOPPED" and run.skipped_tests == run.total_tests)
@@ -273,7 +274,7 @@ async def compare_advisory(
         for run in (baseline, target)
     ):
         return _insufficient(scope, "run_incomplete")
-    if baseline.end_time >= target.end_time:
+    if baseline_end >= target_end:
         return _insufficient(scope, "baseline_order")
 
     if max(baseline.total_tests, target.total_tests) > MAX_INPUT_ROWS:

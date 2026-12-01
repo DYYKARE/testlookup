@@ -43,7 +43,6 @@ _REQUIRED_MEASURED_THRESHOLDS = (_RATE_METRICS - {"citation_correctness"}) | {
 }
 _GUARDRAIL_KINDS = {"unsupported_conclusion", "inappropriate_promotion", "false_assurance"}
 _ANSWERED = {"correct", "incorrect", "unscored"}
-_COMPLETED = _ANSWERED | {"abstained", "degraded"}
 _EVIDENCE_REASONS = {"insufficient_evidence", "conflicting_evidence"}
 _DEPENDENCY_REASONS = {"model_unavailable", "retrieval_unavailable", "storage_unavailable", "tier_fallback"}
 _OUTCOME_REASONS = {
@@ -104,7 +103,11 @@ class Observation(EvidenceRecord):
             raise ValueError("Citation and evidence review requires a scored or unscored answer.")
         if (self.citations_checked is None) != (self.citations_correct is None):
             raise ValueError("Both citation counts must be supplied together.")
-        if self.citations_correct is not None and self.citations_correct > self.citations_checked:
+        if (
+            self.citations_correct is not None
+            and self.citations_checked is not None
+            and self.citations_correct > self.citations_checked
+        ):
             raise ValueError("Correct citations cannot exceed checked citations.")
         return self
 
@@ -138,7 +141,7 @@ class EvidenceBundle(EvidenceRecord):
         held_out = set(self.held_out_case_ids)
         if len(held_out) != len(self.held_out_case_ids) or held_out.intersection(self.guardrail_cases):
             raise ValueError("Frozen held-out and guardrail cases must be unique and disjoint.")
-        if any(self.thresholds[name].limit > 1 for name in _RATE_METRICS.intersection(self.thresholds)):
+        if any(threshold.limit > 1 for name, threshold in self.thresholds.items() if name in _RATE_METRICS):
             raise ValueError("Rate thresholds must be between zero and one.")
         runs = [self.baseline, self.candidate] if self.candidate is not None else [self.baseline]
         if self.candidate is not None and self.baseline.config.run_id == self.candidate.config.run_id:
@@ -181,14 +184,18 @@ def _held_out_metrics(observations: list[Observation]) -> dict[MetricName, Metri
     outcomes = Counter(item.outcome for item in observations)
     attempts = [item for item in observations if item.outcome != "not_attempted"]
     answers = [item for item in attempts if item.outcome in _ANSWERED]
-    citations = [item for item in answers if item.citations_checked is not None]
+    citations = [
+        (checked, correct)
+        for item in answers
+        if (checked := item.citations_checked) is not None and (correct := item.citations_correct) is not None
+    ]
     unsupported = [item.unsupported_evidence for item in answers if item.unsupported_evidence is not None]
     latency = sorted(item.latency_ms for item in attempts if item.latency_ms is not None)
     memory = [item.peak_memory_bytes for item in attempts if item.peak_memory_bytes is not None]
     reviewer_seconds = [item.reviewer_seconds for item in attempts if item.reviewer_seconds is not None]
     costs = [item.cost for item in attempts if item.cost is not None]
     scored = outcomes["correct"] + outcomes["incorrect"]
-    completed = sum(outcomes[outcome] for outcome in _COMPLETED)
+    completed = len(answers) + outcomes["abstained"] + outcomes["degraded"]
     attempted = len(attempts)
     return {
         "accuracy": _ratio(outcomes["correct"], scored, scored, len(answers)),
@@ -197,8 +204,8 @@ def _held_out_metrics(observations: list[Observation]) -> dict[MetricName, Metri
         "failure_rate": _ratio(outcomes["error"] + outcomes["timeout"], attempted, attempted, attempted),
         "timeout_rate": _ratio(outcomes["timeout"], attempted, attempted, attempted),
         "citation_correctness": _ratio(
-            sum(item.citations_correct for item in citations),
-            sum(item.citations_checked for item in citations),
+            sum(correct for _, correct in citations),
+            sum(checked for checked, _ in citations),
             len(citations),
             len(answers),
         ),
