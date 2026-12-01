@@ -9700,18 +9700,24 @@ async def _drop_folder_scan_prefix(
 
 async def _drop_folder_watcher_sweep(*, owner: str, now: datetime | None = None) -> dict[str, Any]:
     """The every-minute drop-folder sweep (W34 STRAT-13), module-level so its glue
-    is unit-testable without Celery: the global lock (fail closed), the any-scope
-    flag, ONE short session (the active projects whose flag is on for THEM, the
-    baseline, the 24 h abandonment) committed and closed before any storage call,
-    then each project prefix in a shuffled order (a cap that stops the sweep early
-    does not starve the same projects every minute); a failing prefix is logged,
-    counted and skipped. Storage calls never run with a session open."""
+    is unit-testable without Celery: the deployment must first attest principal
+    isolation, then the global lock (fail closed), the any-scope flag, ONE short
+    session (the active projects whose flag is on for THEM, the baseline, the 24 h
+    abandonment) committed and closed before any storage call, then each project
+    prefix in a shuffled order (a cap that stops the sweep early does not starve
+    the same projects every minute); a failing prefix is logged, counted and
+    skipped. Storage calls never run with a session open."""
     import random
 
+    from app.core.config import settings
     from app.db.postgres import AsyncSessionLocal
     from app.db.storage import get_storage_provider
     from app.services import drop_folder_watcher as dfw
     from app.services import feature_flags
+
+    if not settings.DROP_FOLDER_PRINCIPAL_ISOLATION:
+        _slog.warning("drop_folder_principal_isolation_required")
+        return {"skipped": "principal_isolation_unconfirmed"}
 
     started = time.monotonic()
     now = now or datetime.now(timezone.utc)
@@ -9773,9 +9779,10 @@ def watch_drop_folders(self) -> dict:
     Lists ``<project id>/runs/`` and ``<slug>/runs/`` of each active project in
     the object store (folders only), HEADs ``<build>/upload_complete.json`` of a
     new or still-pending folder and queues a new sentinel through
-    ``ingest_test_run`` -- the webhook's own path -- so the bundled S3 store,
-    which sends no notifications, still ingests drop folders. History present at
-    the first sweep is never queued. See :func:`_drop_folder_watcher_sweep` and
+    ``ingest_test_run`` -- the webhook's own path. The deployment capability
+    gate permits this only for a store with project-scoped uploader principals;
+    the bundled single-root store is unsupported. History present at the first
+    sweep is never queued. See :func:`_drop_folder_watcher_sweep` and
     ``services/drop_folder_watcher.py``.
     """
     owner = str(self.request.id or uuid.uuid4())

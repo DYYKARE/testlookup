@@ -164,6 +164,7 @@ class _Log:
 
 @pytest.fixture
 def env(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    from app.core.config import settings
     from app.db import storage as storage_module
     from app.services import feature_flags
 
@@ -175,6 +176,9 @@ def env(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(storage_module, "get_storage_provider", lambda: store)
     monkeypatch.setattr(tasks, "ingest_test_run", delay)
     monkeypatch.setattr(tasks, "_slog", log)
+    # Every positive-path test models an external object store whose uploader
+    # principals are project scoped. The refusal case below turns this off.
+    monkeypatch.setattr(settings, "DROP_FOLDER_PRINCIPAL_ISOLATION", True)
     _install_fake_sql(monkeypatch, world)
 
     async def _is_duplicate(key: str, ttl: int = 3600, owner: str | None = None) -> bool:
@@ -214,6 +218,18 @@ def _result(segment: str, build: str) -> str:
 
 
 # ── the rules ────────────────────────────────────────────────────────────────
+
+
+async def test_principal_isolation_is_required_before_storage_or_database_access(env, monkeypatch) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "DROP_FOLDER_PRINCIPAL_ISOLATION", False)
+    env.store.drop(_sentinel(SLUG, "7"), T0)
+
+    assert await env.sweep(T0) == {"skipped": "principal_isolation_unconfirmed"}
+    assert env.store.listed == [] and env.store.heads == []
+    assert env.world.sessions == 0 and env.delay.calls == []
+    assert env.log.named("drop_folder_principal_isolation_required") == [{}]
 
 
 async def test_a_new_sentinel_is_queued_once_and_a_second_sweep_queues_nothing(env) -> None:

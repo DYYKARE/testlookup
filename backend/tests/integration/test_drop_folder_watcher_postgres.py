@@ -1,4 +1,4 @@
-"""W34 STRAT-13 against PostgreSQL at head: migration 0254, the real staged SQL and a real sweep.
+"""W34 STRAT-13 against PostgreSQL at head: migrations 0254/0269, staged SQL and a real sweep.
 
 What the unit tests cannot show without a database: the flag row 0254 seeded
 (read by the real flag reader), the two CHECKs and the unique build prefix, the
@@ -8,8 +8,9 @@ a ONE-connection pool (``pool_size=1, max_overflow=0``: a second session opened
 while one is held would time out, so "one session at a time" is proven, not
 assumed). Storage is the real ``LocalStorageProvider`` on ``tmp_path``; the
 Redis lock and ``ingest_test_run.delay`` are faked (no broker), the flag cache
-is bypassed (Postgres is read). Last, 0254 upgrade -> downgrade -> upgrade on a
-THROWAWAY database (created and dropped here).
+is bypassed (Postgres is read), and the fixture opts into the principal
+isolation capability and watcher flag. Last, 0254 ON -> 0269 OFF -> downgrade
+-> head on a THROWAWAY database (created and dropped here).
 
 Cleanup: every project, row and the baseline this module writes are deleted
 (the baseline row is restored if it existed): CI shares ONE Postgres database.
@@ -56,7 +57,7 @@ async def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     from app.core.config import settings
     from app.db import postgres as app_postgres
     from app.db import storage as storage_module
-    from app.models.postgres import AppSetting, DropFolderBuild, Project
+    from app.models.postgres import AppSetting, DropFolderBuild, FeatureFlag, Project
     from app.services import drop_folder_watcher as dfw
     from app.services import feature_flags
     from app.worker import tasks
@@ -89,6 +90,7 @@ async def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(tasks, "ingest_test_run", SimpleNamespace(
         delay=lambda **kw: calls.append(kw) or SimpleNamespace(id=f"it-task-{len(calls)}")))
     monkeypatch.setattr(settings, "LOCAL_STORAGE_PATH", str(tmp_path))
+    monkeypatch.setattr(settings, "DROP_FOLDER_PRINCIPAL_ISOLATION", True)
     store = storage_module.LocalStorageProvider(default_bucket=BUCKET)
     monkeypatch.setattr(storage_module, "get_storage_provider", lambda: store)
 
@@ -96,6 +98,11 @@ async def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     projects = [Project(id=uuid.uuid4(), name=f"DFW {tag} {n}", slug=f"dfw-{tag}-{n}", is_active=True) for n in (1, 2)]
     async with factory() as db:
         saved = (await db.execute(select(AppSetting.value).where(AppSetting.key == dfw.BASELINE_KEY))).first()
+        watcher_flag = (await db.execute(
+            select(FeatureFlag).where(FeatureFlag.key == dfw.FEATURE_FLAG)
+        )).scalar_one()
+        saved_watcher_enabled = watcher_flag.enabled_global
+        watcher_flag.enabled_global = True
         await db.execute(delete(AppSetting).where(AppSetting.key == dfw.BASELINE_KEY))
         db.add_all(projects)
         await db.commit()
@@ -110,6 +117,10 @@ async def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
             await db.execute(delete(AppSetting).where(AppSetting.key == dfw.BASELINE_KEY))
             if saved is not None:
                 db.add(AppSetting(key=dfw.BASELINE_KEY, value=saved[0], is_secret_backed=False))
+            await db.execute(
+                text("UPDATE feature_flags SET enabled_global = :enabled WHERE key = :key"),
+                {"enabled": saved_watcher_enabled, "key": dfw.FEATURE_FLAG},
+            )
             await db.commit()
         await engine.dispose()
         await app_postgres.dispose_engine_for_loop()
@@ -133,10 +144,10 @@ async def _rows(world: Any) -> dict[str, Any]:
     return {row.build_prefix: row for row in rows}
 
 
-# ── 1. what 0254 put in the schema ───────────────────────────────────────────
+# ── 1. the explicitly enabled, isolated test deployment ─────────────────────
 
 
-async def test_0254_seeded_the_flag_on_and_the_reader_answers_on(world) -> None:
+async def test_isolated_test_deployment_enables_the_flag_and_reader(world) -> None:
     from app.models.postgres import FeatureFlag
     from app.services import feature_flags
 
@@ -276,7 +287,7 @@ async def _shape(dsn: str) -> tuple[bool, bool, bool]:
         await engine.dispose()
 
 
-async def test_migration_0254_upgrades_downgrades_and_upgrades_again() -> None:
+async def test_migrations_0254_and_0269_upgrade_downgrade_and_upgrade_again() -> None:
     import asyncpg
     from sqlalchemy.engine import make_url
 
@@ -291,12 +302,14 @@ async def test_migration_0254_upgrades_downgrades_and_upgrades_again() -> None:
         await admin.close()
     dsn = source.set(database=name).render_as_string(hide_password=False)
     try:
-        await _alembic(dsn, "upgrade", "head")
+        await _alembic(dsn, "upgrade", "0254")
         assert await _shape(dsn) == (True, True, True)
+        await _alembic(dsn, "upgrade", "head")
+        assert await _shape(dsn) == (True, True, False)
         await _alembic(dsn, "downgrade", "0253")
         assert await _shape(dsn) == (False, False, False)
         await _alembic(dsn, "upgrade", "head")
-        assert await _shape(dsn) == (True, True, True)
+        assert await _shape(dsn) == (True, True, False)
     finally:
         admin = await asyncpg.connect(**connect)
         try:

@@ -633,13 +633,13 @@ celery_app.conf.update(
             "schedule": crontab(minute="7-59/15"),
             "options": {"queue": "default"},
         },
-        # W34 STRAT-13: the drop-folder polling watcher, every minute. The
-        # bundled S3 store sends no bucket notifications, so each active
-        # project's <id>/runs/ and <slug>/runs/ are listed (folders only) and a
-        # new <build>/upload_complete.json is queued through ingest_test_run,
-        # the webhook's own path. A global Redis lock, fail CLOSED (one sweep at
-        # a time; Redis down -> the minute is skipped); the drop_folder_watcher
-        # flag off -> no storage call. History at the first sweep is never queued.
+        # W34 STRAT-13: the drop-folder polling watcher, every minute. Only a
+        # deployment that declares project-scoped storage principals may list
+        # each active project's <id>/runs/ and <slug>/runs/ and queue a new
+        # <build>/upload_complete.json through ingest_test_run. A global Redis
+        # lock fails CLOSED (one sweep at a time; Redis down -> the minute is
+        # skipped); the deployment gate or feature flag off -> no storage call.
+        # History at the first sweep is never queued.
         "watch-drop-folders": {
             "task": "app.worker.tasks.watch_drop_folders",
             "schedule": crontab(minute="*"),

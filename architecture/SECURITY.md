@@ -435,26 +435,29 @@ who may write under which prefix.
 webhook does.** A beat task polls `<project id>/runs/` and `<slug>/runs/` of
 every active project and queues each new `upload_complete.json` through the
 same `ingest_test_run` path: the first key segment is the project, and the
-sentinel's own `project_id` is ignored. It adds no credential and no endpoint,
-but it does make the direct-to-bucket path live on the bundled store, where a
-sentinel used to do nothing (no notification was wired): whoever holds the S3
-credential can now file a run in any project within a minute, without the API.
-Keep that credential out of CI (below), or switch the path off with the
-`drop_folder_watcher` feature flag.
+sentinel's own `project_id` is ignored. It adds no credential and no endpoint.
+The worker therefore checks the immutable deployment capability
+`DROP_FOLDER_PRINCIPAL_ISOLATION` before its lock, feature flag, database, or
+storage access; false is the default. Migration 0269 also switches the mutable
+`drop_folder_watcher` flag off for new and untouched installs. Both controls
+must be enabled before polling can ingest a sentinel.
 
-**The exposure as shipped.** Every Compose file sets MinIO's
-`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` from `MINIO_ACCESS_KEY`/
-`MINIO_SECRET_KEY`. `backend/scripts/simulate_upload.py` uploads with those same
-variables, and k8s `secrets.yaml` carries one pair. So an uploader that uses
-the documented credential is MinIO's **root** user. It can write
-`<other-project>/runs/<n>/upload_complete.json` and have a run filed in that
-project, with result files of its choosing. It can also read, overwrite or
-delete any project's reports, and reconfigure the webhook target. One leaked CI
-credential is every tenant's upload path.
+**The bundled credential boundary.** Every Compose file and the Kubernetes
+secret template provide one `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` pair to the
+backend, and versitygw maps it to `ROOT_ACCESS_KEY` / `ROOT_SECRET_KEY`. It can
+read, overwrite, or delete
+every project's objects, so it is an application/operator credential, never a
+CI uploader credential. `backend/scripts/simulate_upload.py` deliberately does
+not read those variables or create buckets; it requires separate
+`DROP_FOLDER_UPLOAD_ACCESS_KEY` / `DROP_FOLDER_UPLOAD_SECRET_KEY` values. If an
+operator nevertheless copies the root pair into CI, storage isolation is lost,
+but the default-false deployment gate still prevents the watcher from turning
+an attacker-chosen project prefix into a run.
 
-**Policy: one MinIO user per project, allowed to add objects under its
-own prefix only.** Nothing in the application changes. Give each project's CI
-its own MinIO user, and keep the root credential for the backend and operators:
+**Policy: one MinIO user per project, allowed to add objects under its own
+prefix only.** Give each project's CI its own MinIO user, keep the root
+credential for the backend and operators, then explicitly enable the
+application gate:
 
 ```json
 {
@@ -469,14 +472,17 @@ its own MinIO user, and keep the root credential for the backend and operators:
 }
 ```
 
-The bundled object store (versitygw) runs with a single root account: it
-has no per-user accounts configured, so on it the policy above cannot be
-applied — keep the S3 credential out of CI entirely and send results through
-the API (`POST /api/v1/ingest/file` with a project-scoped streaming API key),
-which is the default ingest path and needs no S3 credential at all. With a
-MinIO-compatible server that supports users and policies, the runbook is (the
-`mc` alias `local` points at the server with the root credential; `<bucket>`
-is `MINIO_BUCKET_NAME`):
+The bundled object store (versitygw) runs with a single root account: it has no
+per-user accounts configured, so on it the policy above cannot be applied.
+Shipped Compose and Kubernetes configuration therefore leave
+`DROP_FOLDER_PRINCIPAL_ISOLATION=false`, and the worker refuses drop-folder
+polling even if its feature flag is turned on. Keep the S3 credential out of CI
+entirely and send results through the API (`POST /api/v1/ingest/file` with a
+project-scoped streaming API key), which needs no S3 credential at all. With a
+MinIO-compatible server that supports users and policies, first apply and test
+the policy below, then set `DROP_FOLDER_PRINCIPAL_ISOLATION=true` on every
+worker and enable `drop_folder_watcher`. The `mc` alias `local` points at the
+server with the operator credential; `<bucket>` is `MINIO_BUCKET_NAME`:
 
 ```sh
 PROJECT=<project_id>          # the UUID the project's runs are filed under
@@ -501,9 +507,11 @@ Consequences to state plainly:
   within the tenant.
 - **Rotate by user.** `mc admin user disable local ci-<project>` revokes one
   CI without touching the others, which the shared root credential cannot do.
-- **Not enforced by the application.** Nothing in the backend can detect that
-  a deployment still hands out the root pair. Treat "no CI holds
-  `MINIO_ACCESS_KEY`" as a deployment check.
+- **Explicit application gate.** The backend cannot introspect arbitrary S3
+  policies, so `DROP_FOLDER_PRINCIPAL_ISOLATION=true` is an operator
+  attestation, not policy discovery. The default false value prevents the
+  bundled root account from activating polling; verify the cross-prefix
+  `AccessDenied` above before changing it.
 - **The webhook secret is a different boundary.** `WEBHOOK_SECRET` (sent by
   MinIO as its `auth_token`) proves a notification came from MinIO. It says
   nothing about which uploader wrote the object.

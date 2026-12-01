@@ -7,7 +7,7 @@ Everything in TestLookup starts with test results arriving. This page is for who
 | A report file (JUnit XML, TestNG, Allure, Cypress, Playwright, pytest, Robot Framework, Cucumber, NUnit, TRX, xUnit) | [Dashboard upload](#1-upload-from-the-dashboard) for a one-off, the [REST file ingest](#2-rest-api) or the [CLI](#3-cli) in a pipeline |
 | Tests you want streamed **live**, test by test, while they run | A [live-streaming SDK](#4-live-streaming-sdks) |
 | Structured results you already parse yourself | [REST JSON batch ingest](#2-rest-api) |
-| A CI job that can write to the object store (Allure results, TestNG XML) but should not call the API | The [drop folder](#5-drop-folder-object-store) |
+| A CI job with a project-scoped credential for an external policy-capable object store | The [drop folder](#5-drop-folder-external-policy-capable-object-store) |
 
 Every path lands in the same place: a **run** in your project, with per-test rows, failure clustering and analysis queued in the background. Ingestion is asynchronous: the API answers `202 Accepted` and the workers do the rest, so a run appears on **Runs** a few seconds later.
 
@@ -152,9 +152,18 @@ Review one captured run before you turn capture on in CI: a secret in a shape th
 
 **Over the API.** `http_exchanges` on each result of `POST /api/v1/ingest`: a list of `{"method", "url", "endpoint", "status", "duration_ms", "started_at", "error", "request": {"headers", "body"}, "response": {"headers", "body"}}` (only `method` and `url` are required). A live session posts one test's exchanges to `POST /api/v1/stream/http-exchanges` with `session_id`, `run_id`, `test_name`, `class_name` and `exchanges`; that is the route the pytest plugin and the Java SDK use. `endpoint` is the path template runs are compared by (`/api/products/{id}`); without it the server derives one from the URL, replacing numeric, UUID and long id-like path segments with `{id}`.
 
-## 5. Drop folder (object store)
+## 5. Drop folder (external policy-capable object store)
 
-A job that can write to TestLookup's object store (the bundled S3 store, or your own S3 / MinIO) can hand results over without calling the API:
+The bundled S3 store has one root account and does **not** support direct CI
+uploads. Send results through the authenticated file API or CLI there; neither
+gives CI an object-store credential. An external S3 / MinIO deployment can use
+the drop folder only after its operator creates one write-only principal per
+project, restricted to that project's prefix, sets
+`DROP_FOLDER_PRINCIPAL_ISOLATION=true` on TestLookup's workers, and enables the
+`drop_folder_watcher` feature flag.
+
+A job holding that project-scoped credential can hand results over without
+calling the API:
 
 1. Write the results under `<project>/runs/<build>/` in the results bucket (`MINIO_BUCKET_NAME`, `test-telemetry` by default): Allure results as `allure/*-result.json`, TestNG reports as `testng/*.xml`. `<project>` is the project's id or its slug.
 2. Write `<project>/runs/<build>/upload_complete.json` **last**. It is a small JSON object: `build_number` (defaults to `<build>`), and optionally `jenkins_job`, `branch`, `commit_hash`, `trigger_source`, `release_name`, `ocp_pod_name`, `ocp_namespace`. The project always comes from the folder, never from the file.
@@ -164,10 +173,10 @@ The run appears on **Runs** within about two minutes. A background sweep (the *d
 - **Use a new build folder for every run.** A folder is picked up once; writing the sentinel again in the same folder does not re-ingest it.
 - **History is not re-ingested.** Sentinels already in the bucket when the watcher first ran are recorded and skipped.
 - **A folder without a sentinel stops being checked after 24 hours.** Write the sentinel within a day of the first file.
-- The watcher runs in the beat and worker processes and is switched by the `drop_folder_watcher` feature flag (on by default). The minimal `docker-compose.dev-lite.yml` stack has no beat process, so the drop folder does nothing there.
+- The watcher runs in the beat and worker processes. It refuses to access storage unless `DROP_FOLDER_PRINCIPAL_ISOLATION=true`, and its `drop_folder_watcher` feature flag is off by default. The minimal `docker-compose.dev-lite.yml` stack has no beat process, so the drop folder does nothing there.
 - An external MinIO can still notify `POST /webhooks/minio` for an immediate pick-up; see [Integrations](../docs/operations/integrations.md#drop-folder-polling-watcher).
 
-Anyone who can write to the bucket can file a run in any project, because the folder names the project: give CI credentials that can write only under their own project's prefix ([Security, section 7a](../architecture/SECURITY.md)). `backend/scripts/simulate_upload.py` writes a sample build this way.
+Anyone who can write to another prefix can file a run in that project, because the folder names the project. The required storage policy and verification commands are in [Security, section 7a](../architecture/SECURITY.md). `backend/scripts/simulate_upload.py` writes a sample build only when given dedicated `DROP_FOLDER_UPLOAD_ACCESS_KEY` and `DROP_FOLDER_UPLOAD_SECRET_KEY` values; it never uses TestLookup's backend/root credential.
 
 ## Attaching runs to a release
 
