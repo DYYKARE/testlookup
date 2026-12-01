@@ -66,9 +66,11 @@ The access token is configured per SSE client and must be sent on both `/sse` an
 
 The MCP server holds **no privileges of its own** — every tool call becomes a REST call authenticated as the stdio user or the network caller's bearer token, and the backend enforces role and project membership server-side exactly as it does for the web UI:
 
-- Quarantine writes (propose / approve / reject / release / promote) require **QA_LEAD+**; defect creation requires **QA_ENGINEER+**; reassignment requires **QA_LEAD/ADMIN on the failure's project**. An agent logged in as a VIEWER simply gets a 403 — the tools surface the backend's verdict rather than working around it.
+- Quarantine writes (propose / approve / reject / release / promote) require **QA_LEAD+**; direct defect submission in TestLookup requires **QA_ENGINEER+**; reassignment requires **QA_LEAD/ADMIN on the failure's project**. An agent logged in as a VIEWER simply gets a 403 — the tools surface the backend's verdict rather than working around it.
 - Every write lands in the audit trail under the agent's user id (quarantine transitions write settings-audit entries; corrections write `ai_feedback` rows; defects record their creator), so "what did the agent do last night?" is answerable from **Settings → Audit**.
-- Humans stay in the loop by design: `propose_quarantine` files a *proposal* for QA Lead review (it cannot quarantine directly), `create_defect` and `promote_ready_quarantines` default to previews/dry-runs, and tool descriptions instruct the agent to show you the preview before acting.
+- Humans stay in the loop by design: `propose_quarantine` files a *proposal* for QA Lead review (it cannot quarantine directly), `create_defect` is always read-only and hands off to the authenticated TestLookup creation form, and `promote_ready_quarantines` defaults to a dry-run.
+
+Modern and legacy MCP clients receive the same normal `pending_human_review` result from `create_defect`; neither receives a server-initiated prompt. Even if a client can synthesize an acceptance, TestLookup ignores it because only the signed-in application's **Create Jira issue** submission can reach Jira or a defect webhook.
 
 ---
 
@@ -110,9 +112,10 @@ The MCP server holds **no privileges of its own** — every tool call becomes a 
 2. `propose_quarantine(project_id, fingerprint, reason="flipped 6x over 40 runs this week, step 'submit order' is the flicker point")` — files a **proposal**; the test stays in rotation until a QA Lead approves.
 3. `approve_quarantine(request_id)` — *if* your agent user is a QA Lead and you tell it to approve; otherwise the proposal waits in the [review queue](flaky-tests.md#the-quarantine-workflow).
 4. `create_defect(project_id, fingerprint=..., dry_run=True)` — shows you the prefilled Jira summary/description and whether an open ticket already exists (dedup).
-5. After you confirm: `create_defect(..., dry_run=False)` — files the issue, or posts a "recurred in build X" comment on the existing one.
+5. `create_defect(..., dry_run=False)` — returns `pending_human_review`, the normalized proposal, and a TestLookup locator; it still sends no Jira or webhook write.
+6. Sign in to TestLookup from that locator, open **Create Jira issue**, compare the fresh application preview, and submit there. The application applies deduplication, so it may add a recurrence comment instead of filing a duplicate.
 
-**Outcome:** the test is out of your release signal (once approved), and a deduplicated Jira ticket carries the full failure context.
+**Outcome:** the test is out of your release signal (once approved), and a person can create a deduplicated Jira ticket through TestLookup's normal reviewed flow. MCP cannot file it unattended, and client prompt acceptance is never approval.
 
 ## Recipe 4 — Release-readiness Q&A before a deploy
 
@@ -138,7 +141,7 @@ The MCP server holds **no privileges of its own** — every tool call becomes a 
 2. The `testlookup://projects/{id}/quarantine-manifest` resource — the same lifecycle flags as CI sees them.
 3. `promote_ready_quarantines(project_id, dry_run=True)` — lists the promotion candidates with their pass streaks. **Review this with the human.**
 4. `promote_ready_quarantines(project_id, dry_run=False)` — releases them (max 10 per call, each reported individually); or `release_quarantine(request_id, reason)` for hand-picked ones.
-5. For stale entries: `list_defects` / `create_defect` to make sure each has an owner and a ticket.
+5. For stale entries: `list_defects`, then use the `create_defect` review handoff and submit in TestLookup to make sure each has an owner and a ticket.
 6. `get_transition_policy` → `set_transition_policy(project_id, enabled_events=[..., "test.quarantine_stale", "test.ready_to_unquarantine"])` — so next week's review starts from notifications instead of a manual sweep.
 
 **Outcome:** recovered tests back in rotation, stale quarantines escalated with tickets, and the team subscribed to the lifecycle events that keep the debt visible. Background: [Quarantine policy and CI gating](flaky-tests.md).
@@ -154,7 +157,7 @@ The MCP server holds **no privileges of its own** — every tool call becomes a 
 3. Read the verdict: `primary_cause`, `confidence`, a narrative, and `recommended_actions`. The `testlookup://runs/{run_id}/investigation` resource carries the same detail as passive context for follow-up questions.
 4. **The Investigator never acts — you do**, via the existing write tools, with the human confirming:
    - verdict `known_flaky` → `propose_quarantine` with the investigation's evidence as the reason;
-   - verdict `regression` → `create_defect(..., dry_run=True)` for the human to approve, then `assign_failure` to the right owner;
+   - verdict `regression` → `create_defect(..., dry_run=True)` for the preview, then request the review handoff and let the human submit in TestLookup before assigning the failure;
    - verdict `infra`/`environment` → `correct_classification` on any failure the fast path mislabelled as a product bug.
 5. `list_investigations(project_id)` — the project's recent investigations, for "did we already investigate this yesterday?" checks (the full governance ledger lives in the UI's agent pages).
 

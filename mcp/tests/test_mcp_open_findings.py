@@ -346,28 +346,46 @@ def test_defect_list_shows_the_title_severity_and_priority_a_person_entered(mcp_
     assert "severity CRITICAL" in text and "priority P0" in text
 
 
-def test_create_defect_can_confirm_an_unknown_outcome_and_sends_it_only_then(mcp_request):
-    bodies = []
+def test_create_defect_keeps_unknown_outcome_confirmation_in_the_review_handoff(mcp_request):
+    requests = []
 
     def backend(request):
-        bodies.append(json.loads(request.content))
-        return httpx.Response(200, json={"defect_id": "d1", "issue_key": "PAY-1"})
+        requests.append((request.method, request.url.path))
+        return httpx.Response(200, json={
+            "summary": "Checkout failure",
+            "deep_link": "https://testlookup.example.test/runs/22222222-2222-4222-8222-222222222222",
+        })
 
     arguments = {"project_id": PROJECT, "fingerprint": "b94c0127f321daea"}
-    mcp_request(backend, "create_defect", arguments)
-    mcp_request(backend, "create_defect", {**arguments, "confirm_not_filed": True})
+    ordinary = mcp_request(backend, "create_defect", arguments)
+    confirmed = mcp_request(backend, "create_defect", {**arguments, "confirm_not_filed": True})
 
-    assert "confirm_not_filed" not in bodies[0] and bodies[1]["confirm_not_filed"] is True
+    assert requests == [
+        ("GET", f"/api/v1/projects/{PROJECT}/defects/jira/preview"),
+        ("GET", f"/api/v1/projects/{PROJECT}/defects/jira/preview"),
+    ]
+    assert "confirm_not_filed" not in ordinary["proposal"]
+    assert confirmed["proposal"]["confirm_not_filed"] is True
+    assert ordinary["status"] == confirmed["status"] == "pending_human_review"
+    assert ordinary["review"]["url"] == "https://testlookup.example.test/failures"
 
 
-def test_a_webhook_defect_nobody_received_is_not_ok(mcp_request):
-    body = {"subscriptions_notified": 0, "message": "No enabled webhook subscription for defect events."}
+def test_a_webhook_defect_request_is_only_a_review_handoff(mcp_request):
+    requests = []
 
-    result = mcp_request(_answer(body), "create_defect",
+    def backend(request):
+        requests.append(request.method)
+        return httpx.Response(200, json={
+            "summary": "Checkout failure",
+            "deep_link": "https://testlookup.example.test/failures",
+        })
+
+    result = mcp_request(backend, "create_defect",
                          {"project_id": PROJECT, "fingerprint": "b94c0127f321daea", "target": "webhook"})
 
-    assert result["ok"] is False and result["delivered"] is False
-    assert result["detail"] == "No enabled webhook subscription for defect events."
+    assert requests == ["GET"]
+    assert result["status"] == "pending_human_review" and result["write_performed"] is False
+    assert result["proposal"]["target"] == "webhook"
 
 
 # ── O-13: billing ────────────────────────────────────────────────────────────

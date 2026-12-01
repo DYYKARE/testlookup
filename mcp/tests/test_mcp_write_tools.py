@@ -59,6 +59,10 @@ class TestWriteToolRegistration:
         assert "dry_run: bool = False" in defects  # create_defect (explicit opt-in)
         # The docstring must instruct agents to preview first.
         assert "dry_run=True first" in defects
+        create_defect = defects[defects.index("async def create_defect("):]
+        assert '"pending_human_review"' in create_defect
+        assert "api.post(" not in create_defect, "MCP defect calls must remain preview-only"
+        assert ".elicit(" not in defects, "client feedback must never authorize a defect write"
 
     def test_propose_is_a_proposal_not_direct_quarantine(self):
         """propose_quarantine must hit the proposal endpoint (POST /quarantine),
@@ -130,6 +134,32 @@ class TestDefectSignatureParams:
     def test_neither_rejected(self):
         with pytest.raises(ValueError):
             self._helper()(None, None)
+
+
+class TestDefectReviewLocator:
+    @staticmethod
+    def _helper():
+        from tools import defects as d  # noqa: PLC0415
+
+        return d._review_url
+
+    @pytest.mark.parametrize(
+        ("deep_link", "expected"),
+        [
+            ("https://testlookup.example/runs/abc", "https://testlookup.example/failures"),
+            ("https://testlookup.example/app/runs/abc", "https://testlookup.example/app/failures"),
+            ("https://testlookup.example/app/failures?tab=groups", "https://testlookup.example/app/failures"),
+        ],
+    )
+    def test_backend_application_links_become_locator_only(self, deep_link, expected):
+        assert self._helper()({"deep_link": deep_link}) == expected
+
+    @pytest.mark.parametrize(
+        "deep_link",
+        ["javascript:alert(1)", "https://user:secret@testlookup.example/runs/abc", "https://example.test/other"],
+    )
+    def test_non_application_links_are_not_returned(self, deep_link):
+        assert self._helper()({"deep_link": deep_link}) is None
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

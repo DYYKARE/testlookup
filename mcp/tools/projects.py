@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 import client as api  # type: ignore[import]
+import untrusted  # type: ignore[import]
 
 
 def register(mcp) -> None:  # noqa: ANN001
@@ -22,17 +23,20 @@ def register(mcp) -> None:  # noqa: ANN001
 
         lines = ["## Active Projects\n"]
         for p in data:
-            lines.append(f"### {p['name']} (`{p['slug']}`)")
+            lines.append(
+                f"### {untrusted.inline(p['name'])} "
+                f"({untrusted.inline(p['slug'])})"
+            )
             lines.append(f"- **ID:** `{p['id']}`")
             if p.get("description"):
-                lines.append(f"- **Description:** {p['description']}")
+                lines.append(f"- **Description:** {untrusted.inline(p['description'])}")
             if p.get("jira_project_key"):
-                lines.append(f"- **Jira Key:** {p['jira_project_key']}")
+                lines.append(f"- **Jira Key:** {untrusted.inline(p['jira_project_key'])}")
             if p.get("ocp_namespace"):
-                lines.append(f"- **OCP Namespace:** {p['ocp_namespace']}")
+                lines.append(f"- **OCP Namespace:** {untrusted.inline(p['ocp_namespace'])}")
             lines.append(f"- **Created:** {p.get('created_at', 'N/A')[:10]}")
             lines.append("")
-        return "\n".join(lines)
+        return "\n".join(untrusted.with_notice(lines))
 
     @mcp.tool()
     async def get_project(project_id: str) -> str:
@@ -45,22 +49,23 @@ def register(mcp) -> None:  # noqa: ANN001
         data = await api.get(api.path("/api/v1/projects/{project_id}", project_id=api.uuid_id(project_id)))
 
         lines = [
-            f"## Project: {data['name']}",
+            f"## Project: {untrusted.inline(data['name'])}",
             f"- **ID:** `{data['id']}`",
-            f"- **Slug:** `{data['slug']}`",
+            f"- **Slug:** {untrusted.inline(data['slug'])}",
             f"- **Active:** {data.get('is_active', True)}",
-            f"- **Description:** {data.get('description') or 'None'}",
+            f"- **Description:** {untrusted.inline(data.get('description'), missing='None')}",
             "",
             "### Integrations",
-            f"- **Jira Project Key:** {data.get('jira_project_key') or 'Not configured'}",
-            f"- **Splunk Index:** {data.get('splunk_index') or 'Not configured'}",
-            f"- **OCP Namespace:** {data.get('ocp_namespace') or 'Not configured'}",
-            f"- **Jenkins Job Pattern (not used):** {data.get('jenkins_job_pattern') or 'Not configured'}",
+            f"- **Jira Project Key:** {untrusted.inline(data.get('jira_project_key'), missing='Not configured')}",
+            f"- **Splunk Index:** {untrusted.inline(data.get('splunk_index'), missing='Not configured')}",
+            f"- **OCP Namespace:** {untrusted.inline(data.get('ocp_namespace'), missing='Not configured')}",
+            "- **Jenkins Job Pattern (not used):** "
+            f"{untrusted.inline(data.get('jenkins_job_pattern'), missing='Not configured')}",
             "",
             f"- **Created:** {data.get('created_at', 'N/A')}",
             f"- **Updated:** {data.get('updated_at', 'N/A')}",
         ]
-        return "\n".join(lines)
+        return "\n".join(untrusted.with_notice(lines))
 
     @mcp.tool()
     async def create_project(
@@ -99,10 +104,12 @@ def register(mcp) -> None:  # noqa: ANN001
 
         data = await api.post(api.path("/api/v1/projects"), json_body=body)
 
-        return (
-            f"Project **{data['name']}** created successfully.\n"
-            f"- **ID:** `{data['id']}`\n"
-            f"- **Slug:** `{data['slug']}`\n"
-            f"- **Created:** {data.get('created_at', 'N/A')}\n\n"
-            f"Use this project_id in other tools: `{data['id']}`"
-        )
+        lines = [
+            f"Project **{untrusted.inline(data['name'])}** created successfully.",
+            f"- **ID:** `{data['id']}`",
+            f"- **Slug:** {untrusted.inline(data['slug'])}",
+            f"- **Created:** {data.get('created_at', 'N/A')}",
+            "",
+            f"Use this project_id in other tools: `{data['id']}`",
+        ]
+        return "\n".join(untrusted.with_notice(lines))

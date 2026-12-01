@@ -14,6 +14,7 @@ import uuid
 from typing import Any, Optional
 
 import client as api  # type: ignore[import]
+import untrusted  # type: ignore[import]
 
 UNATTRIBUTED = "unattributed"
 
@@ -85,4 +86,10 @@ async def resolve_release(value: str, project_id: Optional[str] = None) -> str:
 
 def unresolved_payload(exc: UnresolvedName) -> dict:
     """The tools' error shape (``{ok: false, status_code, detail}``) for a name that did not resolve."""
-    return {"ok": False, "status_code": 400, "detail": str(exc), "code": "unresolved_name"}
+    return {
+        "ok": False,
+        "status_code": 400,
+        "detail": str(exc),
+        "code": "unresolved_name",
+        "content_notice": untrusted.DATA_NOTICE,
+    }

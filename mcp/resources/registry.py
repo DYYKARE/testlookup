@@ -77,13 +77,13 @@ def register(mcp) -> None:  # noqa: ANN001
     async def all_projects() -> str:
         """Index of all active QA projects."""
         data = await api.get(api.path("/api/v1/projects"))
-        return json.dumps(data, indent=2, default=str)
+        return untrusted.document(data)
 
     @mcp.resource("testlookup://projects/{project_id}")
     async def single_project(project_id: str) -> str:
         """Full project record including integration configuration."""
         data = await api.get(api.path("/api/v1/projects/{project_id}", project_id=api.uuid_id(project_id)))
-        return json.dumps(data, indent=2, default=str)
+        return untrusted.document(data)
 
     @mcp.resource("testlookup://projects/{project_id}/metrics")
     async def project_metrics(project_id: str) -> str:
