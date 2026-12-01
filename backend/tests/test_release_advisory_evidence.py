@@ -175,8 +175,12 @@ def test_advisory_route_parses_expected_scope_without_writing(monkeypatch):
         if route.path.endswith("/gate/evidence")
     )
     project_guard = next(dep.call for dep in route.dependant.dependencies if dep.name == "_")
+
+    def authorized_project_access():
+        return SimpleNamespace()
+
     app.dependency_overrides[releases.get_db] = lambda: db
-    app.dependency_overrides[project_guard] = lambda: SimpleNamespace()
+    app.dependency_overrides[project_guard] = authorized_project_access
     client = TestClient(app)
     path = f"/api/v1/releases/{release_id}/gate/evidence"
     scope = {

@@ -41,4 +41,5 @@ def test_triage_evidence_scoped_without_inference(project, role_client):
         assert "sources" not in refusal
         assert data(engineer.get(path)) == observation
     finally:
-        assert owner.delete(f"projects/{other_id}").status_code == 204
+        cleanup = owner.delete(f"projects/{other_id}")
+        assert cleanup.status_code == 204

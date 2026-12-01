@@ -254,7 +254,8 @@ def test_revoked_jenkins_writer_preserves_accepted_receipt(project, role_client)
             accepted = writer.post("ingest/file", data=data, files={"file": report})
             assert accepted.status_code == 202
             task = accepted.json()
-            assert admin.delete(key_path).status_code == 204
+            revocation = admin.delete(key_path)
+            assert revocation.status_code == 204
             revoked = True
             refused = writer.post(
                 "ingest/file", data={**data, "build_number": build + "-paused"},
@@ -280,4 +281,5 @@ def test_revoked_jenkins_writer_preserves_accepted_receipt(project, role_client)
         ]
     finally:
         if not revoked:
-            assert admin.delete(key_path).status_code in (204, 404)
+            cleanup = admin.delete(key_path)
+            assert cleanup.status_code in (204, 404)

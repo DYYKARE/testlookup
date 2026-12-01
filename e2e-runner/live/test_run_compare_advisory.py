@@ -93,4 +93,5 @@ def test_run_compare_advisory_keeps_scope_and_evidence(project, role_client):
         assert authorized["signals"] == []
         assert data(viewer.get(route, params=params)) == observed
     finally:
-        assert owner.delete(f"projects/{other_id}").status_code == 204
+        cleanup = owner.delete(f"projects/{other_id}")
+        assert cleanup.status_code == 204

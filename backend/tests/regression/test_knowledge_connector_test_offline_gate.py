@@ -50,10 +50,13 @@ async def test_route_offline_refuses_before_connector_binding(source_type):
 
 
 def _connector_client():
+    def override_db():
+        return AsyncMock()
+
     app = FastAPI()
     app.include_router(knowledge_routes.router)
     app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(role=UserRole.QA_ENGINEER)
-    app.dependency_overrides[get_db] = lambda: AsyncMock()
+    app.dependency_overrides[get_db] = override_db
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
