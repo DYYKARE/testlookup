@@ -30,10 +30,13 @@ Covers:
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import sys
 import types
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -197,6 +200,7 @@ def _data(**section_overrides) -> dict:
         },
         "generated_at": NOW.isoformat(),
         "base_url": "http://dash.local",
+        "jira": {"origin": "https://jira", "project_key": "ABC"},
         "caps": ars.DEFAULT_CAPS,
         "sections": sections,
     }
@@ -239,6 +243,30 @@ def test_render_is_self_contained():
     assert html.startswith("<!DOCTYPE html>")
 
 
+def test_render_csp_allows_only_the_fixed_report_script():
+    html = ars.render_analysis_report_html(_data())
+    expected_digest = base64.b64encode(
+        hashlib.sha256(ars._JS.encode("utf-8")).digest()
+    ).decode("ascii")
+
+    assert ars._REPORT_SCRIPT_SHA256 == expected_digest
+    assert f'content="{ars._REPORT_CSP}"' in html
+    assert html.index("Content-Security-Policy") < html.index("<style>")
+    assert f"script-src 'sha256-{expected_digest}'" in ars._REPORT_CSP
+    assert "script-src 'unsafe-inline'" not in ars._REPORT_CSP
+    assert "connect-src 'none'" in ars._REPORT_CSP
+
+
+def test_browser_fixture_tracks_the_renderer_csp_and_script():
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "frontend/tests/fixtures/analysis-report-security.html"
+    ).read_text(encoding="utf-8")
+
+    assert f'content="{ars._REPORT_CSP}"' in fixture
+    assert f"<script>{ars._JS}</script>" in fixture
+
+
 def test_render_executive_summary_tiles_and_sparkline():
     html = ars.render_analysis_report_html(_data())
     assert "480" in html          # unique tests
@@ -258,8 +286,163 @@ def test_render_gate_counterfactual_and_conditions():
 
 def test_render_defect_conflict_badge():
     html = ars.render_analysis_report_html(_data())
-    assert "ABC-123" in html
+    assert '<a href="https://jira/browse/ABC-123">ABC-123</a>' in html
     assert "closed in Jira but still failing" in html
+
+
+@pytest.mark.parametrize(("domain", "origin"), [
+    ("jira.example.test", "https://jira.example.test"),
+    ("JIRA.EXAMPLE.TEST:443", "https://jira.example.test"),
+    ("jira.example.test:8443", "https://jira.example.test:8443"),
+])
+def test_jira_config_domain_resolves_to_canonical_https_origin(domain, origin):
+    assert ars._jira_origin_from_domain(domain) == origin
+
+
+@pytest.mark.parametrize("domain", [
+    None,
+    "",
+    " jira.example.test",
+    "https://jira.example.test",
+    "jira.example.test/products/jira",
+    "user@jira.example.test",
+    "jira.example.test:abc",
+    "jira.example.test:99999",
+])
+def test_invalid_jira_config_has_no_report_origin(domain):
+    assert ars._jira_origin_from_domain(domain) is None
+
+
+def test_render_defect_preserves_configured_subpath_and_custom_port():
+    data = _data()
+    data["jira"] = {
+        "origin": "https://jira.example.test:8443",
+        "project_key": "ABC",
+    }
+    data["sections"]["defects"]["data"]["items"][0]["jira_ticket_url"] = (
+        "https://JIRA.EXAMPLE.TEST:8443/products/jira/browse/ABC-123?view=full&tab=activity#comments"
+    )
+
+    html = ars.render_analysis_report_html(data)
+
+    assert (
+        '<a href="https://JIRA.EXAMPLE.TEST:8443/products/jira/browse/'
+        'ABC-123?view=full&amp;tab=activity#comments">ABC-123</a>'
+    ) in html
+
+
+def test_render_defect_treats_explicit_default_https_port_as_same_origin():
+    data = _data()
+    data["jira"]["origin"] = "https://jira.example.test"
+    data["sections"]["defects"]["data"]["items"][0]["jira_ticket_url"] = (
+        "https://jira.example.test:443/browse/ABC-123"
+    )
+
+    html = ars.render_analysis_report_html(data)
+
+    assert 'href="https://jira.example.test:443/browse/ABC-123"' in html
+
+
+@pytest.mark.parametrize("unsafe_url", [
+    "javascript:alert('ABC-123')",
+    "JaVaScRiPt:alert('ABC-123')",
+    "data:text/html,<script>alert('ABC-123')</script>",
+    "\tjavascript:alert('ABC-123')",
+    "java%0ascript:alert('ABC-123')",
+    "java\nscript:alert('ABC-123')",
+    "http://jira.example.test/browse/ABC-123",
+    "https://evil.example.test/browse/ABC-123",
+    "https://jira.example.test./browse/ABC-123",
+    "https://jira.example.test:8443/browse/ABC-123",
+    "https://user@jira.example.test/browse/ABC-123",
+])
+def test_render_defect_omits_unsafe_or_off_origin_jira_link(unsafe_url):
+    data = _data()
+    data["jira"]["origin"] = "https://jira.example.test"
+    data["sections"]["defects"]["data"]["items"][0]["jira_ticket_url"] = unsafe_url
+
+    html = ars.render_analysis_report_html(data)
+
+    assert "<td>ABC-123</td>" in html
+
+
+@pytest.mark.parametrize("policy", [
+    {},
+    {"origin": None, "project_key": "ABC"},
+    {"origin": "http://jira.example.test", "project_key": "ABC"},
+    {"origin": "https://jira.example.test/products/jira", "project_key": "ABC"},
+    {"origin": "https://jira.example.test", "project_key": None},
+    {"origin": "https://jira.example.test", "project_key": "OTHER"},
+])
+def test_render_defect_fails_closed_for_missing_or_mismatched_policy(policy):
+    data = _data()
+    data["jira"] = policy
+    data["sections"]["defects"]["data"]["items"][0]["jira_ticket_url"] = (
+        "https://jira.example.test/browse/ABC-123"
+    )
+
+    html = ars.render_analysis_report_html(data)
+
+    assert "<td>ABC-123</td>" in html
+
+
+def test_invalid_policy_and_invalid_url_cannot_match_as_empty_origins():
+    data = _data()
+    data["jira"] = {"origin": "javascript:configured", "project_key": "ABC"}
+    data["sections"]["defects"]["data"]["items"][0]["jira_ticket_url"] = (
+        "javascript:alert('ABC-123')"
+    )
+
+    html = ars.render_analysis_report_html(data)
+
+    assert "<td>ABC-123</td>" in html
+
+
+@pytest.mark.asyncio
+async def test_report_policy_uses_instance_config_and_project_scope():
+    db = MagicMock()
+    project_id = uuid.uuid4()
+    cfg = {"domain": "jira.example.test:8443", "default_project_key": "ABC"}
+    scope = types.SimpleNamespace(project_key="ABC")
+
+    with (
+        patch(
+            "app.services.defect_jira_service.resolve_jira_config",
+            new=AsyncMock(return_value=cfg),
+        ) as resolve_config,
+        patch(
+            "app.services.defect_jira_service.jira_key_scope",
+            new=AsyncMock(return_value=scope),
+        ) as resolve_scope,
+    ):
+        policy = await ars._resolve_jira_report_policy(db, project_id)
+
+    assert policy == {
+        "origin": "https://jira.example.test:8443",
+        "project_key": "ABC",
+        "allow_unbound_project": False,
+    }
+    resolve_config.assert_awaited_once_with(db)
+    resolve_scope.assert_awaited_once_with(db, project_id, None, cfg=cfg)
+
+
+def test_unbound_project_preserves_authorized_lead_jira_links():
+    data = _data()
+    data["jira"] = {
+        "origin": "https://jira.example.test",
+        "project_key": None,
+        "allow_unbound_project": True,
+    }
+    defect = data["sections"]["defects"]["data"]["items"][0]
+    defect["jira_ticket_id"] = "OTHER-123"
+    defect["jira_ticket_url"] = "https://jira.example.test/browse/OTHER-123"
+
+    html = ars.render_analysis_report_html(data)
+
+    assert (
+        '<a href="https://jira.example.test/browse/OTHER-123">OTHER-123</a>'
+        in html
+    )
 
 
 def test_render_ownership_not_configured_line():
@@ -405,6 +588,8 @@ def test_size_bound_minimal_fallback_when_shrunk_render_still_too_big():
     with patch.object(ars, "render_analysis_report_html", return_value=oversized):
         result = ars.enforce_size_bound(oversized, data)
     assert len(result.encode("utf-8")) <= ars.MAX_REPORT_BYTES
+    assert f'content="{ars._REPORT_CSP}"' in result
+    assert result.index("Content-Security-Policy") < result.index("<title>")
     assert "Open the live report in TestLookup instead" in result
 
 
