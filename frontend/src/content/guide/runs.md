@@ -228,6 +228,16 @@ When a suite goes red, the useful question is what changed since it was last gre
 
 The **Build history** callout names the last green run by its build number (`The last green run is #412 (6 hours ago).`); the commits come from the narrowing, which shows the real ones.
 
+## Advisory test evidence
+
+In **Runs → Compare**, select **Load advisory evidence** after choosing a baseline and a target. An eligible baseline finished before the target, and both runs have complete accepted results from the same project, branch and recorded environment. Recorded CI provider, repository and job fields must match across the pair when supplied. For a whole-run comparison, at least one observed suite must match. A missing suite signal also needs a shared named CI job. An empty target for an explicitly chosen suite needs a shared Jenkins job and another observed suite in common.
+
+TestLookup compares stored test identities within their recorded suites and shows baseline, target and matched test counts. The signals distinguish new skips, missing results, missing suites, producer-reported retries that ended in a pass, recorded quarantine approvals and releases, and confirmed catalog retirements. A missing result can reflect a rename or a change in the pipeline's test selection. Quarantine events identify recorded actions between run finish times. Check the linked run evidence to determine whether the runner applied them.
+
+Select a signal to inspect its contributing results and review check. Choose a disposition and preview the evidence brief. **Copy evidence brief** checks access again and copies the reviewed signal, disposition, application IDs, available full commit SHAs, counts, and observed and expected outcomes. Review the refreshed evidence if it changes before copying.
+
+**Insufficient evidence** appears when the run scope or retained results cannot support the comparison. Choose matching runs or builds with fewer recorded tests if you reach the evidence limit. **No advisory signals** means the eligible stored evidence contained none of the tracked signals.
+
 ## A red-build routine
 
 1. **Runs** → the failed run → **Analysis**. Is it one cluster or many? One cluster usually means one cause.

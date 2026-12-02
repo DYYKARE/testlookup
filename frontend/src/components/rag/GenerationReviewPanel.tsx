@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { Check, FileText, Loader2, X } from 'lucide-react'
 import { clsx } from 'clsx'
+import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import type { RagGenerateResponse } from '@/types/rag-generation'
 import CitationDrawer from './CitationDrawer'
@@ -28,7 +29,7 @@ export default function GenerationReviewPanel({ result, onCaseAccepted }: Props)
     try {
       await ragService.acceptCase(result.batch_id, result.created_ids[idx])
       setAcceptedIndices(prev => new Set(prev).add(idx))
-      toast.success('Case accepted')
+      toast.success('Generation accepted. The case is still a draft.')
       onCaseAccepted?.()
     } catch {
       toast.error('Failed to accept case')
@@ -73,6 +74,10 @@ export default function GenerationReviewPanel({ result, onCaseAccepted }: Props)
         )}
       </div>
 
+      <p className="text-xs text-[var(--color-text-muted)]">
+        Accept or reject the generation result. Accepted cases stay in Draft and use the case lifecycle for review and activation.
+      </p>
+
       {/* Gaps */}
       {result.gaps_noted.length > 0 && (
         <div className="rounded-lg border border-[var(--status-broken-bd)]/30 bg-[var(--status-broken-bg)]/10 px-4 py-2">
@@ -91,6 +96,7 @@ export default function GenerationReviewPanel({ result, onCaseAccepted }: Props)
           const isAccepted = acceptedIndices.has(idx)
           const isRejected = rejectedIndices.has(idx)
           const isProcessing = processing === idx
+          const caseId = result.created_ids[idx]
           const hasCitations = result.citations.some(c => c.case_index === idx)
 
           return (
@@ -120,36 +126,55 @@ export default function GenerationReviewPanel({ result, onCaseAccepted }: Props)
                 </div>
               </div>
 
-              {/* Steps preview */}
-              {tc.steps && tc.steps.length > 0 && (
-                <div className="text-xs text-[var(--color-text-faint)]">
-                  {tc.steps.length} steps defined
-                </div>
+              {tc.steps?.length > 0 && (
+                <details className="text-xs text-[var(--color-text-secondary)]">
+                  <summary className="cursor-pointer">Steps and expected results</summary>
+                  <ol className="mt-2 list-decimal space-y-2 pl-5">
+                    {tc.steps.map((step, stepIndex) => (
+                      <li key={stepIndex} className="break-words">
+                        <p>{step.action}</p>
+                        <p><span className="font-medium">Expected:</span> {step.expected_result || 'Review and add an expected result.'}</p>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
               )}
 
               {/* Actions */}
               <div className="flex items-center gap-2 pt-1">
-                {!isAccepted && !isRejected && (
+                {caseId && !isAccepted && !isRejected && (
                   <>
                     <button
                       className="flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-[var(--status-passed-bg)]/20 text-[var(--status-passed)] hover:bg-[var(--status-passed-bg)]/30 transition-colors"
                       onClick={() => handleAccept(idx)}
-                      disabled={isProcessing}
+                      disabled={processing !== null}
                     >
                       {isProcessing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
-                      Accept
+                      Accept draft
                     </button>
                     <button
                       className="flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-[var(--status-failed-bg)]/20 text-[var(--status-failed)] hover:bg-[var(--status-failed-bg)]/30 transition-colors"
                       onClick={() => handleReject(idx)}
-                      disabled={isProcessing}
+                      disabled={processing !== null}
                     >
                       <X className="h-3 w-3" />
-                      Reject
+                      Reject draft
                     </button>
                   </>
                 )}
-                {isAccepted && <span className="text-xs text-[var(--status-passed)]">Accepted</span>}
+                {!caseId && <span className="text-xs text-[var(--color-text-muted)]">Preview only</span>}
+                {isAccepted && caseId && (
+                  <>
+                    <span className="text-xs text-[var(--status-passed)]">Accepted as draft</span>
+                    <Link
+                      to={`/test-management?tab=cases&case=${encodeURIComponent(caseId)}`}
+                      className="text-xs text-[var(--color-accent-ink)] hover:underline"
+                      aria-label={`Open draft: ${tc.title}`}
+                    >
+                      Open draft
+                    </Link>
+                  </>
+                )}
                 {isRejected && <span className="text-xs text-[var(--status-failed)]">Rejected</span>}
 
                 {hasCitations && (
@@ -167,6 +192,11 @@ export default function GenerationReviewPanel({ result, onCaseAccepted }: Props)
                   </span>
                 )}
               </div>
+              {!hasCitations && result.generation_mode === 'grounded' && (
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Check the requirement and add supporting evidence before requesting review.
+                </p>
+              )}
             </div>
             {/* This case's citations, right after its card. */}
             {citationDrawerIdx === idx && (

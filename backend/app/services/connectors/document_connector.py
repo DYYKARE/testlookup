@@ -1,6 +1,7 @@
 """Document upload connector — reads uploaded files from MinIO and extracts text."""
 from __future__ import annotations
 
+import asyncio
 import io
 import time
 import uuid
@@ -56,25 +57,26 @@ class DocumentConnector(KnowledgeConnectorBase):
         try:
             from app.db.storage import get_storage_provider
             storage = get_storage_provider()
-            # Try listing the knowledge docs bucket to verify connectivity
-            await storage.list_objects(
-                prefix="", bucket=settings.KNOWLEDGE_DOCS_BUCKET
-            )
-            latency = int((time.monotonic() - t_start) * 1000)
-            return {
-                "success": True,
-                "latency_ms": latency,
-                "error": None,
-                "detail": f"Storage accessible (bucket: {settings.KNOWLEDGE_DOCS_BUCKET})",
-            }
+            async with asyncio.timeout(settings.KNOWLEDGE_SYNC_TIMEOUT_SECONDS):
+                await storage.probe_bucket(bucket=settings.KNOWLEDGE_DOCS_BUCKET)
         except Exception as exc:
-            latency = int((time.monotonic() - t_start) * 1000)
+            logger.warning("knowledge_document_storage_probe_failed", error_type=type(exc).__name__)
+            timed_out = isinstance(exc, TimeoutError)
             return {
                 "success": False,
-                "latency_ms": latency,
-                "error": str(exc)[:200],
-                "detail": "Cannot access storage backend",
+                "latency_ms": int((time.monotonic() - t_start) * 1000),
+                "error": "storage_timeout" if timed_out else "storage_unavailable",
+                "detail": (
+                    "Knowledge document storage probe timed out"
+                    if timed_out else "Cannot access knowledge document storage"
+                ),
             }
+        return {
+            "success": True,
+            "latency_ms": int((time.monotonic() - t_start) * 1000),
+            "error": None,
+            "detail": "Knowledge document storage is accessible",
+        }
 
     async def fetch_content(
         self,
@@ -99,15 +101,19 @@ class DocumentConnector(KnowledgeConnectorBase):
         try:
             from app.db.storage import get_storage_provider
             storage = get_storage_provider()
-            file_bytes = await storage.get_object_content(
-                key=storage_key, bucket=settings.KNOWLEDGE_DOCS_BUCKET
-            )
+            async with asyncio.timeout(settings.KNOWLEDGE_SYNC_TIMEOUT_SECONDS):
+                file_bytes = await storage.get_object_content(
+                    key=storage_key, bucket=settings.KNOWLEDGE_DOCS_BUCKET
+                )
         except FileNotFoundError:
-            raise ConnectorFetchError(f"Document not found in storage: {storage_key}")
+            raise ConnectorFetchError("Document not found in storage") from None
         except Exception as exc:
-            raise ConnectorFetchError(
-                f"Failed to download document from storage: {exc}", retryable=True
+            logger.warning("knowledge_document_storage_read_failed", error_type=type(exc).__name__)
+            message = (
+                "Knowledge document storage read timed out"
+                if isinstance(exc, TimeoutError) else "Failed to download document from storage"
             )
+            raise ConnectorFetchError(message, retryable=True) from None
 
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         try:

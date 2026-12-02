@@ -12,9 +12,10 @@ import asyncio
 from typing import Optional
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.permissions import rank_index
 from app.core.deps import (
@@ -24,13 +25,46 @@ from app.core.deps import (
     resolve_project_scope,
 )
 from app.models.postgres import TestRun, User, UserRole
+from app.models.run_advisory_schemas import RunAdvisoryResponse
 from app.models.schemas import RunCompareResponse
-from app.services import run_compare_ai_service, run_compare_service
+from app.services import run_advisory_service, run_compare_ai_service, run_compare_service
 
 router = APIRouter(prefix="/api/v1/runs", tags=["Run Compare"])
 logger = structlog.get_logger("routers.run_compare")
 
 _AI_REPORT_TIMEOUT_SECONDS = 60
+
+
+@router.get("/compare/advisory", response_model=RunAdvisoryResponse)
+async def compare_run_advisory(
+    response: Response,
+    right: uuid.UUID,
+    left: Optional[uuid.UUID] = None,
+    suite_name: Optional[str] = Query(None, max_length=500),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Read exact-identity execution and recorded lifecycle evidence for two runs."""
+    response.headers["Cache-Control"] = "private, no-store"
+    runs: dict[uuid.UUID, TestRun] = {}
+    for run_id in dict.fromkeys((left, right)):
+        if run_id is None:
+            continue
+        run = await db.scalar(
+            select(TestRun)
+            .options(load_only(
+                TestRun.id, TestRun.project_id, TestRun.branch, TestRun.environment,
+                TestRun.status, TestRun.end_time, TestRun.ingestion_complete,
+                TestRun.total_tests, TestRun.skipped_tests, TestRun.ci_provider,
+                TestRun.ci_repo, TestRun.jenkins_job, TestRun.commit_hash,
+            ))
+            .where(TestRun.id == run_id)
+        )
+        if run is None:
+            raise HTTPException(status_code=404, detail="Comparison run not found")
+        await resolve_project_scope(db, current_user, str(run.project_id))
+        runs[run_id] = run
+    return await run_advisory_service.compare_advisory(db, runs.get(left) if left else None, runs[right], suite_name)
 
 
 @router.get("/compare", response_model=RunCompareResponse)

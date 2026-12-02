@@ -35,11 +35,11 @@ async function open(page: Page, path: string, world: ReturnType<typeof similarWo
   return openRollout(page, path, { handlers: world.handlers, ready })
 }
 
-test('a failed result: four tabs, nothing asked on load; opening Similar failures asks once and lists five links of the project', async ({ page }) => {
+test('a failed result: opening Similar failures asks once and lists five links of the project', async ({ page }) => {
   const { api, errors } = await open(page, TEST_CASE_PATH, similarWorld())
   await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true')
   const names = await tabs(page).getByRole('tab').allTextContents()
-  expect(names.map((n) => n.trim().replace(/\s*\d+$/, ''))).toEqual(['History', 'Steps', 'Details', 'HTTP exchanges', 'Similar failures'])
+  expect(names.map((n) => n.trim().replace(/\s*\d+$/, ''))).toEqual(['History', 'Steps', 'Details', 'HTTP exchanges', 'Similar failures', 'Triage evidence'])
   await networkQuiet(page, api)
   expect(requestsTo(api, SIMILAR), 'no similar read on load').toEqual([])
 
@@ -129,13 +129,12 @@ for (const status of ['PASSED', 'SKIPPED'] as const) {
 }
 
 for (const width of [1280, 1440]) {
-  test(`@${width}: the four tabs stay one line, the answer block keeps its fold, and the open tab fits`, async ({ page }) => {
+  test(`@${width}: the tabs stay on one line, the answer block keeps its fold, and the open tab fits`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const { api, errors } = await open(page, TEST_CASE_PATH, similarWorld())
     await networkQuiet(page, api)
     const boxes = await tabs(page).getByRole('tab').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
-    // W23d AGT-14: + HTTP exchanges before Similar failures.
-    expect(boxes).toHaveLength(5)
+    expect(boxes).toHaveLength(6)
     const tops = new Set(boxes.map((b) => Math.round(b.top)))
     expect([...tops], 'the tab strip is one line').toHaveLength(1)
     const strip = await tabs(page).boundingBox()

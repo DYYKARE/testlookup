@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ragService } from '@/services/ragGenerationService'
@@ -84,5 +85,38 @@ describe('GenerationReviewPanel evidence state', () => {
     }} />)
     expect(screen.getByText('No verified citations')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Citations' })).not.toBeInTheDocument()
+  })
+})
+
+
+describe('GenerationReviewPanel draft review', () => {
+  it('shows expected outcomes and keeps accepted generation in the existing draft lifecycle', async () => {
+    vi.mocked(ragService.acceptCase).mockResolvedValueOnce({ id: 'tc-1', status: 'draft' })
+    render(
+      <MemoryRouter>
+        <GenerationReviewPanel result={{
+          ...TWO_CASES,
+          test_cases: [{
+            ...TWO_CASES.test_cases[0],
+            steps: [{ step_number: 1, action: 'Apply the coupon', expected_result: 'Discount is applied once' }],
+          }],
+        }} />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByText('Steps and expected results'))
+    expect(screen.getByText('Discount is applied once')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Accept draft' }))
+    expect(await screen.findByText('Accepted as draft')).toBeVisible()
+    expect(ragService.acceptCase).toHaveBeenCalledWith('batch-1', 'tc-1')
+    expect(screen.getByRole('link', { name: 'Open draft: Coupon applies once' }))
+      .toHaveAttribute('href', '/test-management?tab=cases&case=tc-1')
+  })
+
+  it('offers no disposition for preview-only results', () => {
+    render(<GenerationReviewPanel result={{ ...TWO_CASES, created_ids: [] }} />)
+    expect(screen.getAllByText('Preview only')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Accept draft' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject draft' })).not.toBeInTheDocument()
   })
 })

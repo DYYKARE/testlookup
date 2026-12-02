@@ -25,7 +25,7 @@ import structlog
 
 from app.services.knowledge_source_service import require_rag_enabled_async
 from app.services.async_utils import await_if_needed
-from app.services.rag_retrieval_service import RetrievedChunk, retrieve_chunks
+from app.services.rag_retrieval_service import RagRetrievalUnavailable, RetrievedChunk, retrieve_chunks
 from app.services.test_management_audit_service import audit_event
 from app.services.test_case_lifecycle_service import stage_test_case_snapshot
 
@@ -37,6 +37,10 @@ MAX_CITATIONS_PER_CASE = 5
 
 class RagGenerationUnavailable(RuntimeError):
     """The provider did not produce a reviewable generation."""
+
+    def __init__(self, detail: str, *, reason: str = "engine_error") -> None:
+        super().__init__(detail)
+        self.reason = reason
 
 
 class RagEvidenceUnavailable(RuntimeError):
@@ -189,7 +193,12 @@ async def grounded_generate(
         # aborts the caller's transaction, and the batch was only ``flush``ed
         # (never committed) so after a rollback it's detached — the previous
         # "mark failed + commit" recovery therefore persisted nothing anyway.
-        logger.error("grounded_generation_failed", batch_id=str(batch.id), error=str(exc))
+        reason = "engine_error"
+        if isinstance(exc, RagEvidenceUnavailable):
+            reason = "insufficient_evidence"
+        elif isinstance(exc, (RagRetrievalUnavailable, RagGenerationUnavailable)):
+            reason = exc.reason
+        logger.error("grounded_generation_failed", batch_id=str(batch.id), reason=reason)
         raise
 
 
@@ -280,20 +289,24 @@ async def _call_llm_generate(prompt: str, config: Optional[dict], *, project_id:
             cases = result["test_cases"]
             if isinstance(cases, list) and cases:
                 return cases
-            detail = str(result.get("error") or "provider returned no test cases")
-            raise RagGenerationUnavailable(detail)
+            if result.get("error_code") == "model_unavailable":
+                raise RagGenerationUnavailable(
+                    "test case generation provider is unavailable", reason="model_unavailable",
+                )
+            raise RagGenerationUnavailable("provider returned no test cases")
         raise RagGenerationUnavailable("provider returned an invalid generation payload")
-    except ImportError as exc:
+    except ImportError:
         logger.warning("test_case_ai_agent_not_available")
-        raise RagGenerationUnavailable("test case generation provider is unavailable") from exc
-    except asyncio.TimeoutError as exc:
+        raise RagGenerationUnavailable(
+            "test case generation provider is unavailable", reason="model_unavailable",
+        ) from None
+    except asyncio.TimeoutError:
         logger.warning("llm_generation_timed_out", timeout_seconds=llm_timeout)
-        raise RagGenerationUnavailable("test case generation timed out") from exc
+        raise RagGenerationUnavailable("test case generation timed out", reason="item_timeout") from None
     except RagGenerationUnavailable:
         raise
-    except Exception as exc:
-        logger.error("llm_generation_failed", error=str(exc))
-        raise RagGenerationUnavailable("test case generation failed") from exc
+    except Exception:
+        raise RagGenerationUnavailable("test case generation failed") from None
 
 
 def _stub_generated_cases(prompt: str) -> list[dict]:

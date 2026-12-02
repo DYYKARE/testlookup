@@ -119,6 +119,7 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `CHROMA_HOST` | `str` | `'localhost'` |
 | `CHROMA_PORT` | `int` | `8001` |
 | `CHROMA_COLLECTION` | `str` | `'testlookup_embeddings'` |
+| `KNOWLEDGE_RETRIEVAL_TIMEOUT_SECONDS` | `int` | `Field(default=30, ge=1)` |
 | `CHROMA_ONNX_MODEL_DIR` | `str` | `''` |
 | `AI_OFFLINE_MODE` | `bool` | `True` |
 | `REVIEW_GATE_ENFORCED` | `bool` | `False` |

@@ -193,3 +193,28 @@ def test_compliance_download_saves_the_newest_pack(api, tmp_path):
 def test_investigations_start(api):
     result = _run("investigations", "start", R1)
     assert result.exit_code == 0 and "inv1" in result.output
+
+def test_advisory_evidence_reads_scoped_build_and_never_evaluates(api, monkeypatch):
+    prior_request = client.request
+    advisory = {"schema_version": 1, "status": "review_required", "decision": {"verdict": "GO"}}
+    calls = []
+
+    async def request(method, path, **kwargs):
+        if path == f"/api/v1/releases/{R1}/gate/evidence":
+            calls.append((method, kwargs["params"]))
+            return advisory
+        return await prior_request(method, path, **kwargs)
+
+    monkeypatch.setattr(client, "request", request)
+    result = _run(
+        "release", "evidence", R1, "--project", P1, "--commit", "a" * 40,
+        "--environment", "ci", "--suite", "checkout", "--suite", "payment",
+        "--max-age-hours", "24",
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == advisory
+    assert calls == [("GET", {
+        "project_id": P1, "commit": "a" * 40, "environment": "ci",
+        "suite": ["checkout", "payment"], "max_age_hours": 24,
+    })]
+    assert api["calls"] == []

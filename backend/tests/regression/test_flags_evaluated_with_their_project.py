@@ -404,7 +404,8 @@ async def test_rag_retrieval_runs_for_the_allow_listed_project(flag_rows, monkey
 
     collection = AsyncMock(side_effect=RuntimeError("chroma down"))
     monkeypatch.setattr(svc, "_get_or_create_knowledge_collection", collection)
-    assert await svc.retrieve_chunks(AsyncMock(), ALLOWED, "q") == []
+    with pytest.raises(svc.RagRetrievalUnavailable, match="temporarily unavailable"):
+        await svc.retrieve_chunks(AsyncMock(), ALLOWED, "q")
     assert collection.await_count == 1, "retrieval was skipped for the allow-listed project"
     assert await svc.retrieve_chunks(AsyncMock(), OTHER, "q") == []
     assert collection.await_count == 1

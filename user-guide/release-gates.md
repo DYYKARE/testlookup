@@ -106,3 +106,21 @@ If you only need "fail on real failures, ignore quarantined ones" rather than th
 - **Read CONDITIONAL_GO, don't rubber-stamp it.** It exists for the "ready, but look first" case — the conditions list is the look.
 - **A permanent NO_GO usually means un-triaged flaky tests.** Turn quarantine on and quarantine the genuinely flaky ones rather than loosening thresholds.
 - **Keep INFO rules around.** They cost nothing and tell you how a rule would have behaved.
+
+## Check build scope with advisory evidence
+
+Use the same project, full Git commit, and execution environment that the CI upload sent. Supply expected suite names from the build definition and choose the maximum evidence age in hours.
+
+```bash
+testlookup release evidence "2026.12" --project "Checkout" \
+  --commit 1234567890abcdef1234567890abcdef12345678 --environment ci \
+  --suite checkout --suite payment --max-age-hours 24
+```
+
+The CLI reads `GET /api/v1/releases/{release_id}/gate/evidence` and prints schema version 1 as JSON. A successful read exits 0. Use `testlookup release gate` when approval or CI logic requires the existing release verdict and exit-code contract.
+
+- `decision` carries the stored verdict, decision ID, decision time, count, ingestion completeness and original blocking reasons. `never_evaluated` has no stored decision. `insufficient` includes a stored `NOT_EVALUATED` or a decision without a usable run set.
+- `observed_match` means available runs named by the decision match the requested commit and environment and supply the expected suites within the chosen age limit. Only runs in the release's project are read. Scope is checked against **current persisted rows**, which can change or disappear after evaluation. The stored gate remains the decision record.
+- `review_required` identifies issues such as missing or changed run metadata, mismatched scopes, stale inputs or expected suites that were absent or supplied only skipped, quarantined or otherwise unmeasured results. Suite counts describe observations from matching runs. Repeated test fingerprints are flagged without discarding observations or selecting a superseding run.
+- A decision referencing the maximum number of input runs cannot establish complete membership. Historical decisions also do not record whether the original test-row cap was reached. Advisory counts describe the currently available input rows.
+- The read does not evaluate a gate or append to its history. Release access rules still apply. The API rejects a project that does not own the release.

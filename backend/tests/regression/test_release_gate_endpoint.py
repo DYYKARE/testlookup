@@ -320,6 +320,7 @@ class TestTheRoutesAreGuardedAndReachable:
         assert paths == {
             "/api/v1/releases/{release_id}/gate",
             "/api/v1/releases/{release_id}/gate/baseline",
+            "/api/v1/releases/{release_id}/gate/evidence",
             "/api/v1/releases/{release_id}/gate/evaluate",
             "/api/v1/releases/{release_id}/phases/gate",
             "/api/v1/releases/{release_id}/phases/{phase_id}/gate/evaluate",

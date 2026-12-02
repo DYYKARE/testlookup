@@ -1,6 +1,6 @@
 # Offline model pack
 
-TestLookup's AI triage runs on **local models** — an Ollama daemon you host, never a cloud API. On a connected host that is one `ollama pull` away. On an air-gapped host there is no registry to pull from, so the models have to arrive the same way the rest of your software does: as a file you carry in.
+A sealed TestLookup deployment uses an Ollama daemon you host for model-assisted triage. Prepare the model files on a connected host and transfer them with the rest of the release bundle before starting the isolated environment.
 
 This guide is the **model pack**: which models TestLookup needs, what each one costs in disk and latency, how to build a transferable archive on a connected machine, how to restore it into an air-gapped install, and how to verify it actually landed.
 
@@ -18,7 +18,7 @@ These are the defaults in `backend/app/core/config.py` and `.env.example`; the K
 
 ### Embeddings: the bundled model and Ollama
 
-The triage LLM is always served by Ollama. The **embedder** is whichever one **Settings → AI → Embedding** says is **In use**, and on every install that starts as the **bundled MiniLM**: ChromaDB's own `all-MiniLM-L6-v2` ONNX model (~80 MB), run on the CPU inside the API and the workers, not by Ollama. The configured defaults above (`EMBEDDING_PROVIDER=ollama`, `EMBEDDING_MODEL=nomic-embed-text:v1.5`) take effect only when an administrator applies them with **Re-embed now** (or changes the provider or model and saves), which re-embeds every index into new collections first ([Changing the embedder](ai-features.md#changing-the-embedder)). Until then the card reads *Configured Ollama · nomic-embed-text:v1.5 is not in use yet.*
+This pack supplies the triage LLM for the sealed Ollama profile. The **embedder** is whichever one **Settings → AI → Embedding** says is **In use**, and on every install that starts as the **bundled MiniLM**: ChromaDB's own `all-MiniLM-L6-v2` ONNX model (~80 MB), run on the CPU inside the API and the workers, not by Ollama. The configured defaults above (`EMBEDDING_PROVIDER=ollama`, `EMBEDDING_MODEL=nomic-embed-text:v1.5`) take effect only when an administrator applies them with **Re-embed now** (or changes the provider or model and saves), which re-embeds every index into new collections first ([Changing the embedder](ai-features.md#changing-the-embedder)). Until then the card reads *Configured Ollama · nomic-embed-text:v1.5 is not in use yet.*
 
 So an air-gapped install needs, for semantic search:
 
@@ -108,11 +108,12 @@ The archive expands into the Ollama data volume. The path depends on how Ollama 
 
 ### Docker Compose
 
-The compose stack mounts the named volume `ollama_models` at **`/root/.ollama`** inside the `ollama` service, so the model store is `/root/.ollama/models`. The service sits behind the `local-llm` profile — bring it up with `make dev-llm` (or `docker compose --profile local-llm up -d ollama`) before restoring.
+The Compose stack mounts the named volume `ollama_models` at **`/root/.ollama`** in the `ollama` service. Stage and verify the Ollama image before closing egress, then start the staged image with `docker compose --profile local-llm up -d --pull never ollama`. Ollama reads its model store from `/root/.ollama/models`.
 
 ```bash
 # Copy the pack in and expand it into the model store.
 docker compose cp testlookup-model-pack.tar.gz ollama:/tmp/pack.tar.gz
+docker compose exec -T ollama mkdir -p /root/.ollama/models
 docker compose exec -T ollama tar -C /root/.ollama/models -xzf /tmp/pack.tar.gz
 docker compose exec -T ollama rm /tmp/pack.tar.gz
 
@@ -174,13 +175,24 @@ Model presence is matched on the **exact** Ollama name, treating a missing tag a
 
 ## How this relates to `AI_OFFLINE_MODE`
 
-`AI_OFFLINE_MODE` defaults to **true** and is the switch that keeps TestLookup from talking to any cloud AI provider. Local models are exactly what makes that safe: with offline mode on, the model pack is the *only* thing standing between you and no AI features at all.
+Keep `AI_OFFLINE_MODE=true` on the API and workers, with `LLM_PROVIDER=ollama` and the approved in-network `OLLAMA_BASE_URL`. The switch disables hosted AI providers and outbound knowledge sync. The sealed network profile independently restricts which destinations services can reach. The application may still use approved platform dependencies, including its configured object store.
 
-- **Offline mode on + models present** → full AI triage, entirely inside your network.
-- **Offline mode on + models missing** → cloud providers stay blocked (as intended) and analysis degrades to the rules engine. The settings page reports this rather than failing silently.
-- **Offline mode off** → cloud provider keys become usable. Nothing here requires it, and air-gapped installs should leave offline mode on.
+Use **Model Availability & Fallback Chain** to distinguish model readiness from core service readiness. `/health/ready` checks PostgreSQL, MongoDB, and Redis. `/health/details` can report a reachable Ollama while a required model is missing, and skips the Ollama check when offline mode is off. The model status endpoint evaluates the configured provider and exact model name.
 
-One related quirk worth knowing: `/health/details` only reports on Ollama when `AI_OFFLINE_MODE` is true, because offline mode means "local models only". A deployment running Ollama with offline mode *off* sees `"ollama": {"status": "skipped"}` there even though Ollama is in use. The **model-status endpoint above keys off the configured provider instead**, so it is the accurate source for "is my model backend healthy".
+## Verify a sealed pilot
+
+Run these checks in an isolated disposable deployment. Record the candidate and previous release identities, image digests, Ollama runtime and exact model names, active embedder, verified pack and embedding checksums, and approval for the assets' licences. Include the destination policy and the expected API and worker dependencies.
+
+| Boundary | Expected result | Evidence |
+|---|---|---|
+| Model-assisted analysis | When the required local model is available, only the approved inference endpoint receives the request. Restored model tags match the configured names exactly. | Model status plus an analysis through the API and one through the worker. Check permitted destinations and hosted provider fixture request counters. |
+| Model or embedder unavailable | Ollama failure reports `unreachable`, and an absent required tag on a reachable daemon reports `model_missing`. Triage uses an available fallback tier. Semantic searches with keyword fallback still return keyword results. | Model status, the operation's result, and a fresh read of the saved outcome where the workflow persists one. Check no generated result was written when generation was unavailable. |
+| Knowledge connector connection test | `POST /api/v1/knowledge-sources/connectors/test` requires at least QA Engineer and Knowledge RAG enabled for at least one project. Jira and Confluence return `offline_mode` before binding credentials. URL connector tests report that fetches are disabled in offline mode. | Response reason or detail, network observation and zero external fixture requests from the connection-test path. |
+| Uploaded document connection test | Tests the configured platform storage. For S3-compatible storage the runtime needs access to list `KNOWLEDGE_DOCS_BUCKET`. The probe reads a single list page with at most one key. Local storage checks its configured directory, including a new install that creates the bucket on first upload. | A successful test and a metadata-only request in the S3 fixture. The response reports `storage_unavailable` for a failed probe or `storage_timeout` at the deadline. |
+| Knowledge sync worker | Jira, Confluence and both URL types skip with `offline_mode` before fetching or changing the source state. An uploaded document can still sync from a key under its own project in platform storage. | Worker fixture counters, a fresh source read and its sync history. Run a successful upload and sync, then fail an uploaded-document read and verify a failed sync event with the stable message `Failed to download document from storage`. |
+| Storage probe or read stalls | The probe and the uploaded-document read use `KNOWLEDGE_SYNC_TIMEOUT_SECONDS` per attempt, 60 seconds by default. A worker can retry a transient read failure. A timed-out read records `Knowledge document storage read timed out`. No raw content or new chunks are written by that failed attempt. | Measure each attempt. Compare the source and sync event before and after failure, and verify the known storage-error marker is absent from the response, stored error and application logs. Include the configured trace exporter and diagnostic export in the deployment check. |
+
+Stage all required assets before starting the sealed test. Check that the clean start, the supported actions, and the upgrade run with downloads disabled and preserve the selected offline and review settings. A passing application fixture checks its designated boundary. Record network observations from the sealed deployment for the candidate decision.
 
 ## Automating it
 

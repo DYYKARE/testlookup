@@ -119,6 +119,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/analytics/trend-summary` | Get Trend Summary | [Analytics](api/analytics.md) |
 | POST | `/api/v1/analyze` | Analyze Test Case | [AI Analysis](api/ai-analysis.md) |
 | GET | `/api/v1/analyze/{test_case_id}` | Fetch existing AI analysis for a test case (no re-run) | [AI Analysis](api/ai-analysis.md) |
+| GET | `/api/v1/analyze/{test_case_id}/triage-evidence` | Review retained evidence for a failed test without running analysis | [AI Analysis](api/ai-analysis.md) |
 | GET | `/api/v1/audit-dashboard/categories` | List Categories | [Audit Dashboard](api/audit-dashboard.md) |
 | GET | `/api/v1/audit-dashboard/events` | List Audit Events | [Audit Dashboard](api/audit-dashboard.md) |
 | GET | `/api/v1/audit-dashboard/export` | Export Audit Events | [Audit Dashboard](api/audit-dashboard.md) |
@@ -465,6 +466,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/releases/{release_id}/gate` | Get Release Gate | [Releases](api/releases.md) |
 | GET | `/api/v1/releases/{release_id}/gate/baseline` | Get Release Gate Baseline | [Releases](api/releases.md) |
 | POST | `/api/v1/releases/{release_id}/gate/evaluate` | Evaluate Release Gate | [Releases](api/releases.md) |
+| GET | `/api/v1/releases/{release_id}/gate/evidence` | Get Release Advisory Evidence | [Releases](api/releases.md) |
 | POST | `/api/v1/releases/{release_id}/outcomes` | Mark Release Outcome | [Releases](api/releases.md) |
 | POST | `/api/v1/releases/{release_id}/phases` | Add Phase | [Releases](api/releases.md) |
 | POST | `/api/v1/releases/{release_id}/phases/bulk` | Create Release Phases Bulk | [Releases](api/releases.md) |
@@ -499,6 +501,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/runs/ai-verdicts` | Run Ai Verdicts | [Test Runs](api/test-runs.md) |
 | GET | `/api/v1/runs/branches` | List Run Branches | [Test Runs](api/test-runs.md) |
 | GET | `/api/v1/runs/compare` | Compare Two Runs | [Run Compare](api/run-compare.md) |
+| GET | `/api/v1/runs/compare/advisory` | Compare Run Advisory | [Run Compare](api/run-compare.md) |
 | GET | `/api/v1/runs/compare/latest` | Compare Latest Suite Runs | [Run Compare](api/run-compare.md) |
 | GET | `/api/v1/runs/failed-ids` | List Failed Run Ids | [Test Runs](api/test-runs.md) |
 | GET | `/api/v1/runs/failure-signatures` | Run Failure Signatures | [Test Runs](api/test-runs.md) |
@@ -772,4 +775,4 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/webhooks/minio` | Minio Webhook | [Webhooks](api/webhooks.md) |
 | POST | `/ws/events/{run_id}` | Ingest Live Event | [Live Reporting](api/live-reporting.md) |
 
-Total: **763 HTTP operations**, **645 paths**, **94 domain pages**.
+Total: **766 HTTP operations**, **648 paths**, **94 domain pages**.

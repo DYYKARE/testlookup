@@ -18,6 +18,7 @@ import {
 import PageHeader from '@/components/ui/PageHeader'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import EmptyState from '@/components/ui/EmptyState'
+import RunAdvisoryPanel from '@/components/runs/RunAdvisoryPanel'
 import StatusFlowSection from '@/components/runs/StatusFlowSection'
 import AIAnalysisCompareSection from '@/components/ai/AIAnalysisCompareSection'
 import SuiteBadge from '@/components/ui/SuiteBadge'
@@ -286,6 +287,12 @@ export default function RunComparePage() {
             sameProject={compare.left.project_id === compare.right.project_id}
             leftLabel={`Build #${compare.left.build_number || compare.left.id.slice(0, 8)}`}
             rightLabel={`Build #${compare.right.build_number || compare.right.id.slice(0, 8)}`}
+          />
+          <RunAdvisoryPanel
+            key={JSON.stringify([activeProjectId, compare.left.id, compare.right.id, compare.suite_name])}
+            leftId={compare.left.id}
+            rightId={compare.right.id}
+            suiteName={compare.suite_name}
           />
           {/* VIZ-507: the status flows; a click filters the table below to that flow's tests. */}
           <StatusFlowSection

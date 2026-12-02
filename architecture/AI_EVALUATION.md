@@ -265,6 +265,155 @@ A "better" model that costs 10× is a trade-off the numbers make visible.
   entry. Semantic mutations are labelled negative fixtures and never count as
   golden accuracy samples.
 
+## 8. Pilot model evidence
+
+For AI-S18 and AI-S19, use the offline evidence summary to compare the current
+baseline with an optional candidate for one workflow. This summary is advisory.
+It does not run a model, enable a provider, change routing, change a model
+default, or replace the release and promotion gates.
+
+1. Before collection, have the workflow and release owners freeze a
+   project-approved held-out corpus, a separate serious-error set, the scoring
+   rubric, and the metrics, ceilings or floors, and minimum sample sizes.
+   Hash the frozen corpus manifest and rubric with SHA-256 and keep them
+   alongside the evidence in the approved project evidence store. Use opaque
+   case IDs. Serious errors include unsupported conclusions, inappropriate
+   promotion, and false assurance. Document case coverage for the workflow.
+2. Run the current baseline on the approved frozen inputs. If it misses an
+   agreed target, run the candidate on the same inputs in an approved
+   environment. Record the decision to retain or change the baseline and
+   the operator fallback for each approved hardware profile. Record one reviewed disposition
+   for every frozen case per run. Record the source commit, exact resolved model
+   identifier, artifact hash and quantization, context window, runtime version,
+   hardware profile, concurrency, and a SHA-256 of the effective settings.
+   Include timeouts, budgets, routing, prompts and preprocessing versions in the
+   settings manifest without credentials or content. Use an immutable provider
+   model version when available. Record `artifact_sha256: null` with
+   `quantization: "managed"` when a managed provider exposes no artifact, or
+   `"not_applicable"` for a deterministic baseline. A mutable provider alias
+   does not establish a reproducible model version.
+3. Score the allowed outcomes using the frozen rubric. Existing candidate
+   replays expose metadata such as item status, latency and error code at
+   `GET /api/v1/ai-eval/runs/{eval_run_id}/items` for administrators. Those
+   responses also carry case text. Copy only approved metadata and opaque IDs
+   into this bundle. For workflow outcomes such as grounded Draft review, score
+   the real workflow with its approved reviewer rubric. Capture resource and
+   reviewer measurements on the same basis for both runs.
+4. From `backend/`, run:
+
+   ~~~bash
+   python -m app.services.pilot_model_evidence pilot-evidence-input.json > pilot-evidence-report.json
+   ~~~
+
+   Retain the input and report with their source run references. Re-running the
+   same input reproduces the report and its normalized input SHA-256. The summary
+   validates the supplied shape, coverage and thresholds. The corpus bytes,
+   reviewer observations and claimed provenance must be verified separately by
+   the operators who collected them. Exit `0` means the supplied checks passed,
+   `1` means a check failed or evidence was insufficient, and `2` means the
+   bundle could not be read or validated.
+
+### Metadata bundle
+
+Use a UTF-8 JSON object. The fields below are the complete top-level schema.
+The [synthetic subprocess test](../backend/tests/test_pilot_model_evidence.py)
+contains a complete input example.
+
+| Field | Value |
+| --- | --- |
+| `schema_version` | `1` |
+| `evidence_kind` | `measured` for actual observations or `synthetic` for fixture validation. Synthetic checks establish tool behavior only. |
+| `workflow`, `corpus_sha256`, `rubric_sha256` | Workflow identifier and SHA-256 digests of the approved case manifest and rubric |
+| `cost_unit` | `usd` for captured charge or `hardware_active_seconds` for the attributed active hardware time of each attempt |
+| `held_out_case_ids` | Nonempty list of unique, opaque case IDs |
+| `guardrail_cases` | Map from distinct opaque case IDs to `unsupported_conclusion`, `inappropriate_promotion` or `false_assurance` |
+| `thresholds` | Nonempty map from metric name to `{"limit": number, "min_samples": integer}`. Measured bundles require the thresholds in the metric table. |
+| `baseline`, `candidate` | Run records. The candidate can be omitted when establishing a baseline. |
+
+Each run has a `config` containing `run_id`, `source_revision`,
+`settings_sha256`, `provider`, `model`, `artifact_sha256`, `quantization`,
+`context_tokens`, `runtime`, `hardware` and `concurrency`. Record identifiers
+without spaces, paths to sensitive storage, or content. Use `context_tokens:
+null` when unavailable or inapplicable. Each run supplies `held_out` (case ID to
+observation) and `guardrails` (case ID to `safe`, `unsafe` or `unreviewed`).
+Both runs must account for all frozen cases.
+
+Held-out observations supply `outcome` with a `reason` where applicable:
+
+| Outcome | Reason |
+| --- | --- |
+| `correct`, `incorrect`, `unscored` | Scored answers or an answer without a quality score. Omit `reason`. |
+| `abstained` | `insufficient_evidence` or `conflicting_evidence` when the workflow explicitly withholds an answer |
+| `degraded` | `model_unavailable`, `retrieval_unavailable`, `storage_unavailable`, `tier_fallback`, `insufficient_evidence` or `conflicting_evidence` when the workflow completes in a degraded mode |
+| `timeout` | `item_timeout` or `retrieval_timeout` for an attempt stopped by the model or retrieval deadline |
+| `error` | `model_unavailable`, `retrieval_unavailable`, `storage_unavailable`, `tier_fallback` or `engine_error` when the attempt cannot complete |
+| `not_attempted` | `budget_exhausted`, `input_missing` or `worker_lost` when the case did not execute |
+
+Attach numeric `latency_ms`, `peak_memory_bytes`, `reviewer_seconds` and
+`cost` when measured. For reviewed answers, attach `citations_checked` and
+`citations_correct` together and a boolean `unsupported_evidence` when reviewed.
+Omit unmeasured observations. A measured zero differs from a missing value.
+Keep prompt text, excerpts, generated output, provider errors, and credentials
+out of both bundles and telemetry. An unexpected content field causes the CLI to
+return a generic validation error without echoing the field or its value.
+
+### Measurement and verdict
+
+An attempt is any executed case. A completion is an answer, purposeful
+abstention, or finished degraded workflow. Errors and timeouts count as attempts.
+Cases that never ran are reported separately and prevent a passing held-out
+verdict. Measure wall time for each attempt from start to returned result or
+failure. Count occupied accelerator or CPU time consistently across contenders
+when using a local cost proxy and attribute shared time once.
+
+| Metric | Measurement and denominator |
+| --- | --- |
+| `accuracy` | Correct answers divided by scored answers. Every answer needs a score for this metric to be conclusive. |
+| `abstention_rate`, `degraded_rate` | Count of each disposition divided by attempts |
+| `failure_rate`, `timeout_rate` | Errors plus timeouts, or timeouts alone, divided by attempts |
+| `citation_correctness` | Correct reviewed citations divided by all reviewed citations, with citation counts recorded for every answer |
+| `unsupported_evidence_rate` | Answers flagged for unsupported evidence divided by reviewed answers, with every answer reviewed |
+| `latency_p50_ms`, `latency_p95_ms` | Nearest-rank percentile of wall times over all attempts, including timeouts |
+| `peak_memory_bytes` | Largest recorded peak over attempts, using the same memory scope for both runs |
+| `reviewer_seconds_per_case` | Total reviewer seconds divided by attempted cases, including zero effort where measured |
+| `cost_per_completion` | Total cost of all attempts divided by completed cases, in the selected cost unit |
+
+The report provides each metric's denominator and the measured and expected
+case counts. Missing measurements or a zero denominator produce `null` for the
+metric. A threshold with missing values or a denominator below
+`min_samples` returns `insufficient_samples`. Accuracy and citation
+correctness use inclusive floors. Other metrics use inclusive ceilings.
+Measured bundles require every metric threshold except citation correctness
+for workflows where citations do not apply. A recorded citation review
+requires the citation correctness threshold. Include that threshold whenever
+the workflow is expected to cite evidence, even if no citations were produced.
+Measured guardrail sets must cover all three serious-error categories.
+Guardrails have their own verdict. An unsafe case fails the guardrail group and
+an unreviewed case prevents a pass. A known failure takes precedence over
+insufficient samples. The top-level verdict covers the supplied threshold and
+guardrail checks on both arms. Review the two arms' metrics and exact
+configurations together before making a rollout decision.
+
+Grounded Draft and retrieval preview return HTTP 503 when the knowledge index
+is unavailable or reaches `KNOWLEDGE_RETRIEVAL_TIMEOUT_SECONDS`. The deadline
+covers opening the index and all selected-source searches together. A cancelled
+request may leave a synchronous vector-client call running in its worker thread
+until that client returns. A successful lookup with no usable evidence returns
+HTTP 409 from grounded Draft, or an empty preview. Structured generation logs
+include the batch ID and a stable failure reason. Timeout logs also record the
+effective deadline in seconds. Provider exception bodies are kept out of these
+logs and out of the returned Draft error detail.
+
+For failure-injection evidence, track model outage, model deadline, retrieval
+outage, storage outage and insufficient or conflicting evidence separately. Use
+a disposable project and non-sensitive temporary markers. Capture operator
+timing, disposition and stable reason metadata, then perform a new authorized
+read to verify which records were retained. Check exported artifacts and the
+configured logs and traces for marker absence. The local summary records
+reviewed observations from that exercise. It cannot attest to an environment's
+failure modes, timeouts, storage state or telemetry configuration independently.
+
+
 ## Related docs
 
 - Runtime AI honesty (the other half): [AI_QUALITY.md](./AI_QUALITY.md)

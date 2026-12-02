@@ -1,4 +1,4 @@
-import type { AnalysisResult, AnalyzeRequest } from '@/types/ai'
+import type { AnalysisResult, AnalyzeRequest, TriageEvidence } from '@/types/ai'
 import { getData, postData } from './http'
 
 export const aiService = {
@@ -9,6 +9,9 @@ export const aiService = {
       if (err?.response?.status === 404) return null
       throw err
     }),
+
+  getTriageEvidence: (testCaseId: string, signal?: AbortSignal): Promise<TriageEvidence> =>
+    getData(`/api/v1/analyze/${testCaseId}/triage-evidence`, { signal }),
 
   analyze: (request: AnalyzeRequest): Promise<AnalysisResult> =>
     postData('/api/v1/analyze', request),

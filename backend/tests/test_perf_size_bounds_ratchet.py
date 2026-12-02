@@ -123,6 +123,8 @@ MAXIMA: dict[str, int] = {
     "GET /api/v1/projects/{project_id}/insights limit": 100,
     "GET /api/v1/projects/{project_id}/retention-holds limit": 200,
     "GET /api/v1/projects/{project_id}/reviews limit": 200,
+    # Advisory time window (365 days); run selection has a separate row cap.
+    "GET /api/v1/releases/{release_id}/gate/evidence max_age_hours": 8760,
     "GET /api/v1/runs size": 500,
     "GET /api/v1/runs/failed-ids limit": 5000,
     "GET /api/v1/runs/{run_id}/ai-history limit": 100,

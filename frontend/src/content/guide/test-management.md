@@ -190,7 +190,9 @@ The lifecycle is controlled by the `test_case_lifecycle_v2` feature flag, which 
 
 ### Generating from documents
 
-**Knowledge** (and **AI Generate → From documents**) drafts test cases grounded in documents you register as knowledge sources: each draft cites the passages it came from, and arrives for review rather than straight into the catalogue. It needs **Knowledge RAG** turned on in the AI configuration and a reachable language model; otherwise the tab says "Knowledge RAG is not enabled". How sources are registered and kept fresh is in the operator guide in the repository (`user-guide/knowledge-base.md`).
+Choose a project and open **Knowledge** or **AI Generate → From documents**. A QA engineer can select registered project sources, add a prompt and choose **Preview Evidence**. The form shows when no source excerpts can be used. If a selected source was withdrawn or belongs to another project, reselect the sources before trying again. Grounded generation requires **Knowledge RAG** for the project and a reachable language model. If document retrieval is disabled, **AI Generate → From a description** remains available for drafting from pasted requirements when its model is available.
+
+**Generate Test Cases** saves generated cases as Draft. Expand **Steps and expected results** and check **Citations** before choosing **Accept draft** or **Reject draft**. A case with no verified citations needs a manual evidence check. Accepting a generation result leaves the case in Draft. Open it through **Open draft** and use the existing review and activation actions. **Saved citations** in the case details reloads excerpts saved at generation time and flags citations the service has marked stale. Check the current source before relying on a saved excerpt. Use the operator guide in the repository (`user-guide/knowledge-base.md`) to register and refresh sources.
 
 ## Ownership and assignment
 

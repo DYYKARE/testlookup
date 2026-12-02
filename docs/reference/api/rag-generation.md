@@ -10,7 +10,7 @@ Get Batch
 
 
 
-Source: [backend/app/routers/rag_generation.py:158](../../../backend/app/routers/rag_generation.py#L158).
+Source: [backend/app/routers/rag_generation.py:166](../../../backend/app/routers/rag_generation.py#L166).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_generation_batch_access.<locals>._check`.
 
@@ -91,7 +91,7 @@ Batch Accept
 
 
 
-Source: [backend/app/routers/rag_generation.py:213](../../../backend/app/routers/rag_generation.py#L213).
+Source: [backend/app/routers/rag_generation.py:221](../../../backend/app/routers/rag_generation.py#L221).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_generation_batch_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -188,7 +188,7 @@ Accept Case
 
 
 
-Source: [backend/app/routers/rag_generation.py:237](../../../backend/app/routers/rag_generation.py#L237).
+Source: [backend/app/routers/rag_generation.py:245](../../../backend/app/routers/rag_generation.py#L245).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_generation_batch_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -295,7 +295,7 @@ Reject Case
 
 
 
-Source: [backend/app/routers/rag_generation.py:256](../../../backend/app/routers/rag_generation.py#L256).
+Source: [backend/app/routers/rag_generation.py:264](../../../backend/app/routers/rag_generation.py#L264).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_generation_batch_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -389,7 +389,7 @@ Get Batch Coverage
 
 
 
-Source: [backend/app/routers/rag_generation.py:138](../../../backend/app/routers/rag_generation.py#L138).
+Source: [backend/app/routers/rag_generation.py:146](../../../backend/app/routers/rag_generation.py#L146).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_generation_batch_access.<locals>._check`.
 
@@ -474,7 +474,7 @@ Batch Eval
 
 
 
-Source: [backend/app/routers/rag_generation.py:379](../../../backend/app/routers/rag_generation.py#L379).
+Source: [backend/app/routers/rag_generation.py:387](../../../backend/app/routers/rag_generation.py#L387).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_generation_batch_access.<locals>._check`.
 
@@ -568,7 +568,7 @@ and "the gate is not running" look the same here on purpose, because the
 queue itself cannot tell them apart. `/settings/ai` is where the flag state
 is reported.
 
-Source: [backend/app/routers/rag_generation.py:170](../../../backend/app/routers/rag_generation.py#L170).
+Source: [backend/app/routers/rag_generation.py:178](../../../backend/app/routers/rag_generation.py#L178).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -674,7 +674,7 @@ Rag Generate
 
 
 
-Source: [backend/app/routers/rag_generation.py:91](../../../backend/app/routers/rag_generation.py#L91).
+Source: [backend/app/routers/rag_generation.py:97](../../../backend/app/routers/rag_generation.py#L97).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -687,6 +687,7 @@ payload: RagGenerateRequest, db: AsyncSession=Depends(get_db), current_user: Use
 Direct handler error branches (dependency/service errors can add others):
 
 ```python
+HTTPException(status_code=404, detail=str(exc))
 HTTPException(status_code=409, detail=str(exc))
 HTTPException(status_code=503, detail=str(exc))
 ```
@@ -762,7 +763,7 @@ Rag Retrieve
 
 
 
-Source: [backend/app/routers/rag_generation.py:52](../../../backend/app/routers/rag_generation.py#L52).
+Source: [backend/app/routers/rag_generation.py:53](../../../backend/app/routers/rag_generation.py#L53).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -770,6 +771,13 @@ Declared Python handler arguments (includes exact role/guard options):
 
 ```python
 payload: RagRetrieveRequest, db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
+```
+
+Direct handler error branches (dependency/service errors can add others):
+
+```python
+HTTPException(status_code=404, detail=str(exc))
+HTTPException(status_code=503, detail=str(exc))
 ```
 
 ### Declared wire contract
@@ -843,7 +851,7 @@ List Stale Cases
 
 
 
-Source: [backend/app/routers/rag_generation.py:307](../../../backend/app/routers/rag_generation.py#L307).
+Source: [backend/app/routers/rag_generation.py:315](../../../backend/app/routers/rag_generation.py#L315).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -953,7 +961,7 @@ Get Case Citations
 
 
 
-Source: [backend/app/routers/rag_generation.py:278](../../../backend/app/routers/rag_generation.py#L278).
+Source: [backend/app/routers/rag_generation.py:286](../../../backend/app/routers/rag_generation.py#L286).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -1040,7 +1048,7 @@ Dismiss Stale
 
 
 
-Source: [backend/app/routers/rag_generation.py:326](../../../backend/app/routers/rag_generation.py#L326).
+Source: [backend/app/routers/rag_generation.py:334](../../../backend/app/routers/rag_generation.py#L334).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -1123,7 +1131,7 @@ read the whole install's totals. ``get_accessible_project_ids`` returns
 project, so it says "not enabled" exactly when generation would 503); a
 non-member is refused before anything is read.
 
-Source: [backend/app/routers/rag_generation.py:345](../../../backend/app/routers/rag_generation.py#L345).
+Source: [backend/app/routers/rag_generation.py:353](../../../backend/app/routers/rag_generation.py#L353).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 

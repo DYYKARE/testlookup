@@ -279,8 +279,25 @@ def merge(
         any(c["status"] != "PASSED" for c in ordinary)
         and evaluate(ordinary, report["errors"], report["tier"])[0] != "GO"
     )
-    report["suite_exit"] = suite_exit
     try:
+        # The Kubernetes Job runs the release runner directly. Its exit 1
+        # can mean the separate upgrade operator has yet to supply its proof.
+        if (
+            platform == "kubernetes"
+            and report.get("execution_backend") == platform
+            and report.get("target") == "ephemeral"
+            and suite_exit == 1
+            and (
+                pending_only_upgrade(report)
+                or (
+                    report.get("suite_process_exit") == 1
+                    and report.get("suite_exit") == 0
+                    and report.get("verdict") == "GO"
+                )
+            )
+        ):
+            report["suite_process_exit"] = suite_exit
+            suite_exit = 0
         require(
             len(rows) == 1 and rows[0]["priority"] == "P0",
             "Missing or duplicate deployment obligation.",
@@ -375,6 +392,7 @@ def merge(
         if rows and rows[0]["status"] == "BLOCKED":
             rows[0]["evidence"] = reason
         report["errors"].append(reason)
+    report["suite_exit"] = suite_exit
     if suite_exit and not (suite_exit == 1 and reported_failure):
         report["errors"].append(
             "The ordinary suite or its launcher exited unsuccessfully."

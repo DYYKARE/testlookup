@@ -52,6 +52,15 @@ export interface Citation {
   canonical_url?: string | null
 }
 
+export interface SavedGenerationCitation {
+  source_id: string
+  chunk_vector_id: string
+  section_heading: string | null
+  chunk_text_preview: string | null
+  relevance_score: number | null
+  is_stale: boolean
+}
+
 export interface RagGenerateResponse {
   batch_id: string
   generation_mode: string

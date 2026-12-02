@@ -67,11 +67,10 @@ async def generate_test_cases_tool(requirements: str) -> str:
     Returns:
         JSON string with a list of test case objects.
     """
-    llm = await get_llm()
     system = SystemMessage(content=get_prompt_text("test_case_generate"))
-
     human = HumanMessage(content=f"Generate test cases for:\n\n{_redact_for_llm(requirements)}")
     try:
+        llm = await get_llm()
         response = await llm.ainvoke([system, human])
         content = _content_to_text(response.content if hasattr(response, "content") else response)
         # Extract JSON from response
@@ -80,9 +79,13 @@ async def generate_test_cases_tool(requirements: str) -> str:
         if start >= 0 and end > start:
             return content[start:end]
         return content
-    except Exception as e:
-        logger.error("generate_test_cases_tool failed", exc_info=True)
-        return json.dumps({"error": str(e), "test_cases": []})
+    except Exception:
+        logger.error("generate_test_cases_tool failed", extra={"reason": "model_unavailable"})
+        return json.dumps({
+            "error": "test case generation provider is unavailable",
+            "error_code": "model_unavailable",
+            "test_cases": [],
+        })
 
 
 @tool

@@ -31,6 +31,38 @@ Agent tests should cover frozen plan/authority changes, lease loss, checkpoint e
 
 Release/test management tests should cover evidence floors, aggregation denominators, attribution windows, current-decision uniqueness, stale overrides, lifecycle concurrency and tenant boundaries. Test happy-path responses alongside negative credential/scope/stale-version cases; source-text guards alone are not a substitute for behavior.
 
+## AI-native pilot verification
+
+The pilot covers evidence-first failure triage, grounded Draft review, and
+Jenkins intake with advisory release evidence. Use disposable projects and
+deterministic provider fixtures in PR checks. Record the role, project,
+provider mode, source SHA, applicable flags and outcome for each check.
+
+| Workflow | Focused verification | Candidate evidence |
+|---|---|---|
+| Failure triage | Backend evidence and authorization tests plus `triage-evidence.spec.ts` | Read a failed test from its persisted run, verify scope and provenance, and exercise unavailable history without starting a model call. |
+| Grounded Draft | RAG project-scope tests, lifecycle review integration, `TL-TCM-002` and `reviewed-generation-draft.spec.ts` | Read the saved Draft and citations after reload. Use two authorized actors to exercise disposition and the separate case lifecycle. |
+| Jenkins and releases | CLI upload and release commands, advisory read service tests and `TL-CLI-004`/`TL-GATE-003` | Reconcile the exact receipt and commit, exercise conflicting replay and compare stored release decisions across complete, missing, stale and mismatched evidence. |
+
+For advisory run comparison, run the labelled backend cases, the browser copy
+brief case and `TL-FLAKY-002`. The
+[advisory evidence guide](../architecture/advisory-run-evidence.md) records what each
+signal and insufficient result means.
+
+Run focused frontend specs under the CI Playwright configuration. That lane uses
+mocked API data and verifies client behavior. Run the disposable release
+campaign using verified upstream image digests after merge. Use the checked-in
+fixture providers and the release runner's existing promotion result.
+
+Record the same-candidate regression, upgrade and disable/recovery evidence
+with its image and manifest digests. Confirm the sealed profile with prestaged
+weights and permitted platform storage, then separately test the model-unavailable
+state. Use frozen pilot data and owner-approved thresholds for model quality,
+latency, cost and reviewer effort. Qualification and pilot enablement each
+require their own evidence on the intended build and profile. Use the
+[pilot evidence packet](../../e2e-runner/README.md#prepare-the-pilot-evidence-packet)
+to check matching artifacts and recorded recovery outcomes.
+
 ## CI and deployment evidence
 
 [CI workflow](../../.github/workflows/ci.yml) runs multiple jobs including quality ratchets, image pin/drift checks, package tests/builds and docs validation. Release and deployment workflows have separate credentials, image/provenance and environment requirements. Some expensive queue/large-ingestion proofs are manually selectable workflow inputs; their existence does not imply they run on every commit.

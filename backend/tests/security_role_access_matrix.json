@@ -55,6 +55,7 @@
  "GET /api/v1/ai-eval/shadow-pairs": ["QA_LEAD", "ADMIN"],
  "GET /api/v1/ai-eval/tier-comparison/runs": ["QA_LEAD", "ADMIN"],
  "GET /api/v1/analyze/{test_case_id}": ["QA_ENGINEER", "QA_LEAD", "ADMIN"],
+ "GET /api/v1/analyze/{test_case_id}/triage-evidence": ["QA_ENGINEER", "QA_LEAD", "ADMIN"],
  "GET /api/v1/audit-dashboard/categories": ["QA_LEAD", "ADMIN"],
  "GET /api/v1/audit-dashboard/events": ["QA_LEAD", "ADMIN"],
  "GET /api/v1/audit-dashboard/export": ["ADMIN"],

@@ -10,10 +10,23 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.postgres import KnowledgeChunk, KnowledgeSource, User
 from app.services.knowledge_chunking_service import _get_or_create_knowledge_collection
 
 logger = structlog.get_logger(__name__)
+
+
+class RagSourceSelectionUnavailable(RuntimeError):
+    """A selected knowledge source is unavailable to this project."""
+
+
+class RagRetrievalUnavailable(RuntimeError):
+    """The knowledge index could not execute a retrieval."""
+
+    def __init__(self, *, timed_out: bool = False) -> None:
+        self.reason = "retrieval_timeout" if timed_out else "retrieval_unavailable"
+        super().__init__("Knowledge retrieval timed out" if timed_out else "Knowledge retrieval is temporarily unavailable")
 
 
 @dataclass
@@ -48,57 +61,30 @@ async def retrieve_chunks(
     if not await is_enabled("knowledge_rag", project_id=project_id, user=user):
         return []
 
-    try:
-        collection = await _get_or_create_knowledge_collection()
-    except Exception as exc:
-        logger.warning("chromadb_unavailable_for_retrieval", error=exc)
-        return []
-
-    # Build ChromaDB where clause
-    where_filters: dict = {
-        "$and": [
-            {"project_id": {"$eq": str(project_id)}},
-            {"is_active": {"$eq": 1}},
-        ]
-    }
-
     if source_ids:
-        # ChromaDB doesn't support $in directly on string, so we query per-source
-        # and merge. For small source_id lists this is efficient enough.
-        pass  # handled below
-
-    # Query ChromaDB
-    if source_ids:
-        # Per-source queries merged for precise filtering
-        all_results: list[RetrievedChunk] = []
-        for sid in source_ids:
-            per_source_where = {
-                "$and": [
-                    {"project_id": {"$eq": str(project_id)}},
-                    {"is_active": {"$eq": 1}},
-                    {"source_id": {"$eq": str(sid)}},
-                ]
-            }
-            results = await asyncio.to_thread(
-                collection.query,
-                query_texts=[query_text],
-                n_results=top_k,
-                where=per_source_where,
-                include=["documents", "distances", "metadatas"],
+        # Resolve the explicit selection in PostgreSQL before opening the
+        # vector store. A partial match must not silently change the inputs.
+        selected_ids = set(source_ids)
+        available = await db.scalars(
+            select(KnowledgeSource.id).where(
+                KnowledgeSource.project_id == project_id,
+                KnowledgeSource.id.in_(selected_ids),
+                KnowledgeSource.is_archived.is_(False),
             )
-            all_results.extend(_parse_results(results))
-        # Sort by relevance and take top_k
-        all_results.sort(key=lambda c: c.relevance_score, reverse=True)
-        chunks = all_results[:top_k]
-    else:
-        results = await asyncio.to_thread(
-            collection.query,
-            query_texts=[query_text],
-            n_results=top_k,
-            where=where_filters,
-            include=["documents", "distances", "metadatas"],
         )
-        chunks = _parse_results(results)
+        if set(available.all()) != selected_ids:
+            raise RagSourceSelectionUnavailable(
+                "One or more selected knowledge sources are not available in this project"
+            )
+        source_ids = list(dict.fromkeys(source_ids))
+
+    timeout_seconds = settings.KNOWLEDGE_RETRIEVAL_TIMEOUT_SECONDS
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            chunks = await _retrieve_vector_chunks(project_id, query_text, source_ids, top_k)
+    except TimeoutError:
+        logger.warning("chromadb_retrieval_timed_out", reason="retrieval_timeout", timeout_seconds=timeout_seconds)
+        raise RagRetrievalUnavailable(timed_out=True) from None
 
     # Filter by min_score
     if min_score > 0:
@@ -154,6 +140,44 @@ async def retrieve_chunks(
             chunk.chunk_text_preview = chunk.chunk_text[:500] if chunk.chunk_text else None
 
     return chunks
+
+
+async def _retrieve_vector_chunks(
+    project_id: uuid.UUID, query_text: str, source_ids: list[uuid.UUID] | None, top_k: int,
+) -> list[RetrievedChunk]:
+    try:
+        collection = await _get_or_create_knowledge_collection()
+    except Exception:
+        logger.warning("chromadb_unavailable_for_retrieval", reason="retrieval_unavailable")
+        raise RagRetrievalUnavailable() from None
+
+    scope = [{"project_id": {"$eq": str(project_id)}}, {"is_active": {"$eq": 1}}]
+    if not source_ids:
+        results = await _query_collection(collection, query_text, top_k, {"$and": scope})
+        return _parse_results(results)
+
+    chunks: list[RetrievedChunk] = []
+    for source_id in source_ids:
+        where = {"$and": [*scope, {"source_id": {"$eq": str(source_id)}}]}
+        results = await _query_collection(collection, query_text, top_k, where)
+        # A mismatched result must not displace an authoritative selection.
+        chunks.extend(chunk for chunk in _parse_results(results) if chunk.source_id == source_id)
+    chunks.sort(key=lambda chunk: chunk.relevance_score, reverse=True)
+    return chunks[:top_k]
+
+
+async def _query_collection(collection, query_text: str, top_k: int, where: dict) -> dict:
+    try:
+        return await asyncio.to_thread(
+            collection.query,
+            query_texts=[query_text],
+            n_results=top_k,
+            where=where,
+            include=["documents", "distances", "metadatas"],
+        )
+    except Exception:
+        logger.warning("chromadb_query_unavailable_for_retrieval", reason="retrieval_unavailable")
+        raise RagRetrievalUnavailable() from None
 
 
 def _parse_results(results: dict) -> list[RetrievedChunk]:

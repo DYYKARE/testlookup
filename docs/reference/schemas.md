@@ -41805,6 +41805,338 @@ These are the full generated JSON Schema definitions, including required fields,
 }
 ```
 
+## RunAdvisoryDenominators
+
+```json
+{
+  "properties": {
+    "baseline_tests": {
+      "title": "Baseline Tests",
+      "type": "integer"
+    },
+    "matched_tests": {
+      "title": "Matched Tests",
+      "type": "integer"
+    },
+    "target_tests": {
+      "title": "Target Tests",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "baseline_tests",
+    "target_tests",
+    "matched_tests"
+  ],
+  "title": "RunAdvisoryDenominators",
+  "type": "object"
+}
+```
+
+## RunAdvisoryResponse
+
+```json
+{
+  "properties": {
+    "denominators": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/RunAdvisoryDenominators"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "baseline_required",
+            "different_projects",
+            "branch_unknown",
+            "branch_mismatch",
+            "environment_unknown",
+            "environment_mismatch",
+            "run_incomplete",
+            "baseline_order",
+            "baseline_suite_missing",
+            "no_shared_suites",
+            "missing_suite_identity",
+            "missing_test_identity",
+            "unknown_test_status",
+            "input_limit",
+            "ci_lane_mismatch",
+            "row_count_mismatch",
+            "target_suite_unverified"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Reason"
+    },
+    "scope": {
+      "$ref": "#/components/schemas/RunAdvisoryScope"
+    },
+    "signals": {
+      "items": {
+        "$ref": "#/components/schemas/RunAdvisorySignal"
+      },
+      "title": "Signals",
+      "type": "array"
+    },
+    "state": {
+      "enum": [
+        "ready",
+        "no_signals",
+        "insufficient"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "total_signals": {
+      "default": 0,
+      "title": "Total Signals",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "state",
+    "scope"
+  ],
+  "title": "RunAdvisoryResponse",
+  "type": "object"
+}
+```
+
+## RunAdvisoryScope
+
+```json
+{
+  "properties": {
+    "baseline_commit_sha": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Baseline Commit Sha"
+    },
+    "baseline_run_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Baseline Run Id"
+    },
+    "branch": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Branch"
+    },
+    "environment": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Environment"
+    },
+    "project_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Project Id"
+    },
+    "suite_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Suite Name"
+    },
+    "target_commit_sha": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Target Commit Sha"
+    },
+    "target_run_id": {
+      "format": "uuid",
+      "title": "Target Run Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "baseline_run_id",
+    "target_run_id"
+  ],
+  "title": "RunAdvisoryScope",
+  "type": "object"
+}
+```
+
+## RunAdvisorySignal
+
+```json
+{
+  "properties": {
+    "affected_tests": {
+      "default": 1,
+      "title": "Affected Tests",
+      "type": "integer"
+    },
+    "baseline_status": {
+      "anyOf": [
+        {
+          "enum": [
+            "PASSED",
+            "FAILED",
+            "BROKEN",
+            "SKIPPED"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Baseline Status"
+    },
+    "baseline_test_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Baseline Test Id"
+    },
+    "kind": {
+      "enum": [
+        "new_skip",
+        "missing_test",
+        "missing_suite",
+        "retry_to_pass",
+        "quarantine_approved",
+        "quarantine_released",
+        "inventory_retired"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "observed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Observed At"
+    },
+    "retry_count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Retry Count"
+    },
+    "source_id": {
+      "format": "uuid",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "suite_name": {
+      "title": "Suite Name",
+      "type": "string"
+    },
+    "target_status": {
+      "anyOf": [
+        {
+          "enum": [
+            "PASSED",
+            "FAILED",
+            "BROKEN",
+            "SKIPPED"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Target Status"
+    },
+    "target_test_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Target Test Id"
+    }
+  },
+  "required": [
+    "kind",
+    "suite_name",
+    "source_id"
+  ],
+  "title": "RunAdvisorySignal",
+  "type": "object"
+}
+```
+
 ## RunBranchItem
 
 ```json
@@ -55896,6 +56228,143 @@ These are the full generated JSON Schema definitions, including required fields,
     "event_name"
   ],
   "title": "TrackEventRequest",
+  "type": "object"
+}
+```
+
+## TriageEvidenceResponse
+
+```json
+{
+  "description": "Current observation and historical records, without a generated diagnosis.",
+  "properties": {
+    "build_number": {
+      "title": "Build Number",
+      "type": "string"
+    },
+    "classification_source": {
+      "anyOf": [
+        {
+          "enum": [
+            "human",
+            "analysis"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Classification Source"
+    },
+    "current_category": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/FailureCategory"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "history_status": {
+      "enum": [
+        "available",
+        "insufficient",
+        "conflicting",
+        "unavailable"
+      ],
+      "title": "History Status",
+      "type": "string"
+    },
+    "run_id": {
+      "format": "uuid",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/components/schemas/TriageEvidenceSource"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "status": {
+      "$ref": "#/components/schemas/TestStatus"
+    },
+    "test_case_id": {
+      "format": "uuid",
+      "title": "Test Case Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "test_case_id",
+    "build_number",
+    "status",
+    "current_category",
+    "classification_source",
+    "history_status",
+    "sources"
+  ],
+  "title": "TriageEvidenceResponse",
+  "type": "object"
+}
+```
+
+## TriageEvidenceSource
+
+```json
+{
+  "description": "A retained source record reachable through an authorized test result.",
+  "properties": {
+    "build_number": {
+      "title": "Build Number",
+      "type": "string"
+    },
+    "category": {
+      "$ref": "#/components/schemas/FailureCategory"
+    },
+    "kind": {
+      "enum": [
+        "human_correction",
+        "prior_analysis"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "recorded_at": {
+      "format": "date-time",
+      "title": "Recorded At",
+      "type": "string"
+    },
+    "run_id": {
+      "format": "uuid",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "source_id": {
+      "format": "uuid",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "test_case_id": {
+      "format": "uuid",
+      "title": "Test Case Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "source_id",
+    "run_id",
+    "test_case_id",
+    "build_number",
+    "category",
+    "recorded_at"
+  ],
+  "title": "TriageEvidenceSource",
   "type": "object"
 }
 ```

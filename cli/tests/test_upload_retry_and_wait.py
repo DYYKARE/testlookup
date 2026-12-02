@@ -234,6 +234,41 @@ def test_idempotency_option_rejects_invalid_keys_before_sending(fake, tmp_path, 
     assert fake.client.calls == []
 
 
+def test_jenkins_upload_passes_explicit_build_metadata_and_disables_ai(fake, tmp_path, monkeypatch):
+    for name in ("GITHUB_ACTIONS", "GITLAB_CI", "TESTLOOKUP_CI_PROVIDER", "TESTLOOKUP_CI_REPO",
+                 "TESTLOOKUP_CI_RUN_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("JENKINS_URL", "https://jenkins.example.test/")
+    monkeypatch.setenv("GIT_URL", "https://git.example.test/team/checkout.git")
+    monkeypatch.setenv("BUILD_URL", "https://jenkins.example.test/job/checkout/42/")
+    fake.install(
+        _Resp(202, {"task_id": "jenkins-receipt", "run_id": "run-42", "state": "pending"}),
+        _Resp(200, {"state": "succeeded", "run_id": "run-42"}),
+    )
+
+    result = runner.invoke(app, [
+        "upload", "file", str(_report(tmp_path)), "--project", "p", "--build", "42",
+        "--commit", "a" * 40, "--environment", "pilot", "--format", "junit",
+        "--idempotency-key", "checkout:42", "--wait", "--no-ai", "--no-run-context",
+        "--no-commit-range", "--output", "json",
+    ])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["run_id"] == "run-42"
+    [posted] = fake.client.post_fields
+    assert posted["headers"]["Idempotency-Key"] == "checkout:42"
+    expected = {
+        "ci_provider": "jenkins",
+        "ci_repo": "team/checkout",
+        "ci_run_url": "https://jenkins.example.test/job/checkout/42/",
+        "commit_hash": "a" * 40,
+        "environment": "pilot",
+        "run_ai": "false",
+    }
+    assert {key: posted["data"][key] for key in expected} == expected
+    assert [call[0] for call in fake.client.calls] == ["POST", "GET"]
+
+
 def test_ambiguous_timeout_preserves_receipt_in_machine_output(fake, tmp_path):
     fake.install(_unconfirmed(), *[_Resp(200, {"task_id": TASK, "run_id": RUN, "state": "pending"}) for _ in range(4)])
     result = runner.invoke(app, ["upload", "file", str(_report(tmp_path)), "-p", "p", "-b", "1", "--wait", "--wait-timeout", "3", "--no-commit-range", "--no-run-context", "--output", "json"])

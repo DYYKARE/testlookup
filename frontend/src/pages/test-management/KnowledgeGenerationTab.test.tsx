@@ -3,6 +3,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import KnowledgeGenerationTab from './KnowledgeGenerationTab'
+import { ragService } from '@/services/ragGenerationService'
+import type { RagRetrieveResponse } from '@/types/rag-generation'
 import { PANEL_TITLE_CLASS } from '@/components/ui/PanelHeader'
 
 const state = { activeProjectId: 'project-a' }
@@ -18,8 +20,8 @@ vi.mock('@/hooks/useGenerationBatch', () => ({
   }),
 }))
 vi.mock('@/components/rag/KnowledgeSourcePicker', () => ({
-  default: ({ selectedIds, onToggle }: { selectedIds: string[]; onToggle: (id: string) => void }) => (
-    <button onClick={() => onToggle('source-a')}>Selected {selectedIds.length}</button>
+  default: ({ selectedIds, onToggle, disabled }: { selectedIds: string[]; onToggle: (id: string) => void; disabled?: boolean }) => (
+    <button disabled={disabled} onClick={() => onToggle('source-a')}>Selected {selectedIds.length}</button>
   ),
 }))
 vi.mock('@/components/rag/GenerationReviewPanel', () => ({ default: () => <div>review result</div> }))
@@ -60,5 +62,51 @@ describe('KnowledgeGenerationTab heading roles (W40 F-1)', () => {
       expect(card.className.split(/\s+/)).toEqual(expect.arrayContaining(['card', 'flex', 'flex-col']))
       expect(card.className).not.toMatch(/\bspace-y-/)
     }
+  })
+})
+
+
+describe('KnowledgeGenerationTab evidence is bound to submitted inputs', () => {
+  it('locks inputs while retrieving and clears the previous evidence on edit', async () => {
+    state.activeProjectId = 'project-a'
+    let complete: (value: RagRetrieveResponse) => void = () => {}
+    vi.mocked(ragService.retrieve).mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    render(<MemoryRouter><KnowledgeGenerationTab /></MemoryRouter>)
+
+    const prompt = screen.getByPlaceholderText(/Describe what test cases/)
+    fireEvent.change(prompt, { target: { value: 'First requirement' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Selected 0' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Evidence' }))
+
+    expect(prompt).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Selected 1' })).toBeDisabled()
+    complete({ total: 1, chunks: [{
+      vector_id: 'vec-a',
+      source_id: 'source-a',
+      source_title: 'Stored source',
+      section_heading: null,
+      chunk_text: 'Evidence for the first requirement',
+      relevance_score: 0.9,
+      requirement_id: null,
+    }] })
+
+    expect(await screen.findByText('Evidence for the first requirement')).toBeVisible()
+    expect(prompt).toBeEnabled()
+    fireEvent.change(prompt, { target: { value: 'Second requirement' } })
+    expect(screen.queryByText('Evidence for the first requirement')).not.toBeInTheDocument()
+  })
+
+  it('renders an explicit source refusal and clears it when the selection changes', async () => {
+    state.activeProjectId = 'project-a'
+    vi.mocked(ragService.generate).mockRejectedValueOnce({
+      response: { data: { detail: 'A selected source is unavailable' } },
+    })
+    render(<MemoryRouter><KnowledgeGenerationTab /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Selected 0' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Test Cases' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('A selected source is unavailable')
+    fireEvent.click(screen.getByRole('button', { name: 'Selected 1' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
