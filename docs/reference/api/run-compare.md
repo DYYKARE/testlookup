@@ -20,23 +20,14 @@ Args:
     left: UUID of the baseline ("before") run.
     right: UUID of the target ("after") run.
 
-Source: [backend/app/routers/run_compare.py:70](../../../backend/app/routers/run_compare.py#L70).
+Source: [backend/app/routers/run_compare.py:72](../../../backend/app/routers/run_compare.py#L72).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-left: uuid.UUID, right: uuid.UUID, suite_name: Optional[str]=Query(None, description='Optional suite scope; matched case-insensitively'), include_ai_report: bool=Query(True, description='Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)'), db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
-```
-
-Direct handler error branches (dependency/service errors can add others):
-
-```python
-HTTPException(status_code=404, detail='Left run not found')
-HTTPException(status_code=404, detail='Right run not found')
-HTTPException(status_code=404, detail=str(exc))
-HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='left and right must be different run ids')
+left: uuid.UUID, right: uuid.UUID, suite_name: Optional[str]=Query(None, description='Optional suite scope; matched case-insensitively'), include_ai_report: bool=Query(True, description='Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.'), db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
 ```
 
 ### Declared wire contract
@@ -86,13 +77,13 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
       }
     },
     {
-      "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+      "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
       "in": "query",
       "name": "include_ai_report",
       "required": false,
       "schema": {
         "default": true,
-        "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+        "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
         "title": "Include Ai Report",
         "type": "boolean"
       }
@@ -150,7 +141,7 @@ Compare Run Advisory
 
 Read exact-identity execution and recorded lifecycle evidence for two runs.
 
-Source: [backend/app/routers/run_compare.py:38](../../../backend/app/routers/run_compare.py#L38).
+Source: [backend/app/routers/run_compare.py:40](../../../backend/app/routers/run_compare.py#L40).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -272,14 +263,14 @@ Compare Latest Suite Runs
 Compare the latest completed run for a suite against the previous latest
 completed run for the same suite and branch.
 
-Source: [backend/app/routers/run_compare.py:166](../../../backend/app/routers/run_compare.py#L166).
+Source: [backend/app/routers/run_compare.py:119](../../../backend/app/routers/run_compare.py#L119).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-suite_name: str=Query(..., min_length=1, description='Suite name; matched case-insensitively'), project_id: Optional[uuid.UUID]=Query(None), include_ai_report: bool=Query(True, description='Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)'), db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
+suite_name: str=Query(..., min_length=1, description='Suite name; matched case-insensitively'), project_id: Optional[uuid.UUID]=Query(None), include_ai_report: bool=Query(True, description='Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.'), db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
 ```
 
 Direct handler error branches (dependency/service errors can add others):
@@ -328,15 +319,130 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
       }
     },
     {
-      "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+      "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
       "in": "query",
       "name": "include_ai_report",
       "required": false,
       "schema": {
         "default": true,
-        "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+        "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
         "title": "Include Ai Report",
         "type": "boolean"
+      }
+    },
+    {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "X-Api-Key"
+      }
+    }
+  ],
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/RunCompareResponse"
+          }
+        }
+      },
+      "description": "Successful Response"
+    },
+    "422": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/HTTPValidationError"
+          }
+        }
+      },
+      "description": "Validation Error"
+    }
+  },
+  "security": [
+    {
+      "JWT": []
+    }
+  ]
+}
+```
+
+## POST `/api/v1/runs/compare/report`
+
+Generate Run Compare Report
+
+Explicitly generate or retrieve the AI comparison report for two runs.
+
+A signed-in user needs effective ``analysis.trigger`` permission in the
+target project. A scoped API key additionally needs ``project:write`` (or
+``project:admin``); legacy empty-scope keys keep their full-access behavior.
+Existing cached or queued reports are returned without starting duplicate
+work.
+
+Source: [backend/app/routers/run_compare.py:192](../../../backend/app/routers/run_compare.py#L192).
+
+Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
+
+Declared Python handler arguments (includes exact role/guard options):
+
+```python
+left: uuid.UUID, right: uuid.UUID, suite_name: Optional[str]=Query(None, description='Optional suite scope; matched case-insensitively'), db: AsyncSession=Depends(get_db), current_user: User=Depends(require_permission(Permission.ANALYSIS_TRIGGER))
+```
+
+### Declared wire contract
+
+References such as `#/components/schemas/...` resolve in [schemas](../schemas.md) or [OpenAPI JSON](../openapi.json).
+
+```json
+{
+  "operationId": "generate_run_compare_report_api_v1_runs_compare_report_post",
+  "parameters": [
+    {
+      "in": "query",
+      "name": "left",
+      "required": true,
+      "schema": {
+        "format": "uuid",
+        "title": "Left",
+        "type": "string"
+      }
+    },
+    {
+      "in": "query",
+      "name": "right",
+      "required": true,
+      "schema": {
+        "format": "uuid",
+        "title": "Right",
+        "type": "string"
+      }
+    },
+    {
+      "description": "Optional suite scope; matched case-insensitively",
+      "in": "query",
+      "name": "suite_name",
+      "required": false,
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Optional suite scope; matched case-insensitively",
+        "title": "Suite Name"
       }
     },
     {

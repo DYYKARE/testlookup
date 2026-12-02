@@ -13,10 +13,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TestRun } from '@/types/runs'
 
 vi.mock('@/hooks/useRunCompare', () => ({
-  useRunCompare: () => ({ compare: undefined, isLoading: false, isError: false, error: undefined }),
-  useLatestSuiteCompare: () => ({ compare: undefined, isLoading: false, isError: false, error: undefined }),
+  useRunCompare: () => ({ compare: undefined, isLoading: false, isError: false, error: undefined, refreshCompare: vi.fn() }),
+  useLatestSuiteCompare: () => ({ compare: undefined, isLoading: false, isError: false, error: undefined, refreshCompare: vi.fn() }),
   extractCompareErrorMessage: () => 'Could not load compare',
 }))
+vi.mock('@/hooks/useMyPermissions', () => ({ useMyPermissions: () => ({ can: () => false }) }))
 const SUITE_RUNS = { data: { items: [{ id: 'x', primary_suite_name: 'Auth', suite_names: ['Auth'] }] }, isLoading: false }
 vi.mock('@/hooks/useRuns', () => ({ useRuns: () => SUITE_RUNS }))
 vi.mock('@/store/projectStore', () => ({
