@@ -29,15 +29,19 @@ Design rules:
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import html as _html
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.integration_values import JIRA_HOST_RE
 from app.models.postgres import (
     AgentInvestigation,
     FailureCluster,
@@ -48,8 +52,9 @@ from app.models.postgres import (
     TestRun,
     TestStatus,
 )
-from app.services.digest_content_service import CAUSE_DISPLAY
 from app.services.cluster_snapshot import is_current_snapshot
+from app.services.defect_status import parse_jira_key
+from app.services.digest_content_service import CAUSE_DISPLAY
 
 logger = logging.getLogger("services.analysis_report")
 
@@ -102,6 +107,96 @@ def _e(text, max_len: int = 300) -> str:
     """
     s = _html.escape(str(text if text is not None else ""))
     return s[:max_len] + "…" if len(s) > max_len else s
+
+
+def _canonical_hostname(hostname: str | None) -> str | None:
+    """Lower-case ASCII host for exact configured-origin comparison."""
+    if not hostname:
+        return None
+    try:
+        canonical = hostname.encode("ascii").decode("ascii").lower()
+    except UnicodeError:
+        return None
+    return canonical or None
+
+
+def _https_origin(parts) -> tuple[str, str, int] | None:
+    """Canonical HTTPS origin tuple; userinfo and malformed ports fail closed."""
+    try:
+        port = parts.port
+        host = _canonical_hostname(parts.hostname)
+    except (TypeError, ValueError):
+        return None
+    if (
+        parts.scheme.lower() != "https"
+        or host is None
+        or parts.username is not None
+        or parts.password is not None
+    ):
+        return None
+    return ("https", host, port if port is not None else 443)
+
+
+def _jira_origin_from_domain(value) -> str | None:
+    """Canonical HTTPS origin for the server-controlled Jira host setting."""
+    if not isinstance(value, str) or value != value.strip() or not value:
+        return None
+    if JIRA_HOST_RE.fullmatch(value) is None:
+        return None
+    try:
+        parts = urlsplit(f"https://{value}")
+    except (TypeError, ValueError):
+        return None
+    origin = _https_origin(parts)
+    if origin is None or parts.path not in ("", "/") or parts.query or parts.fragment:
+        return None
+    _, host, port = origin
+    return f"https://{host}{f':{port}' if port != 443 else ''}"
+
+
+def _safe_jira_href(value, issue_key, policy: dict | None) -> str | None:
+    """Escape a stored Jira URL only when it matches the resolved project policy.
+
+    The policy is collected from server-controlled Jira configuration and the
+    project's Jira binding.  HTML escaping alone cannot neutralise an active
+    scheme, so malformed values, non-HTTPS schemes, credentials, off-origin
+    URLs, and keys outside an explicit project binding render as inert text.
+    """
+    policy = policy or {}
+    configured_origin = policy.get("origin")
+    allowed_project_key = str(policy.get("project_key") or "").strip().upper()
+    allow_unbound_project = policy.get("allow_unbound_project") is True
+    parsed_key = parse_jira_key(issue_key) if isinstance(issue_key, str) else None
+    if (
+        not isinstance(configured_origin, str)
+        or not parsed_key
+        or (not allowed_project_key and not allow_unbound_project)
+    ):
+        return None
+    if allowed_project_key and parsed_key.rsplit("-", 1)[0] != allowed_project_key:
+        return None
+
+    candidate = value if isinstance(value, str) else ""
+    if candidate != candidate.strip() or any(
+        ord(char) < 32 or ord(char) == 127 for char in candidate
+    ):
+        return None
+    try:
+        expected_parts = urlsplit(configured_origin)
+        candidate_parts = urlsplit(candidate)
+    except (TypeError, ValueError):
+        return None
+    expected_origin = _https_origin(expected_parts)
+    candidate_origin = _https_origin(candidate_parts)
+    if (
+        expected_parts.path not in ("", "/")
+        or expected_parts.query
+        or expected_parts.fragment
+        or expected_origin is None
+        or candidate_origin != expected_origin
+    ):
+        return None
+    return _html.escape(candidate, quote=True)
 
 
 def _cap(items: list, cap: int) -> tuple[list, int]:
@@ -780,6 +875,40 @@ async def _collect_ownership(
 # ── Top-level collection ─────────────────────────────────────────────────────
 
 
+async def _resolve_jira_report_policy(
+    db: AsyncSession, project_id: uuid.UUID,
+) -> dict[str, str | bool | None]:
+    """Resolve the only Jira origin/project key that report links may use."""
+    try:
+        from app.services.defect_jira_service import (  # noqa: PLC0415
+            jira_key_scope,
+            resolve_jira_config,
+        )
+
+        cfg = await resolve_jira_config(db)
+        scope = await jira_key_scope(db, project_id, None, cfg=cfg)
+        return {
+            "origin": _jira_origin_from_domain(cfg.get("domain")),
+            "project_key": scope.project_key,
+            # An unbound project may contain a link a QA_LEAD/ADMIN was
+            # authorised to create outside the instance default.  The defect
+            # query still supplies project isolation; do not reinterpret that
+            # legitimate stored link as though an engineer were creating it.
+            "allow_unbound_project": scope.project_key is None,
+        }
+    except Exception as exc:  # noqa: BLE001 — missing policy makes links inert
+        logger.warning(
+            "Analysis report Jira policy unavailable for project %s: %s",
+            project_id,
+            type(exc).__name__,
+        )
+        return {
+            "origin": None,
+            "project_key": None,
+            "allow_unbound_project": False,
+        }
+
+
 async def collect_analysis_report_data(
     db: AsyncSession,
     project_id: uuid.UUID,
@@ -801,6 +930,7 @@ async def collect_analysis_report_data(
     project = (
         await db.execute(select(Project).where(Project.id == project_id))
     ).scalar_one_or_none()
+    jira_policy = await _resolve_jira_report_policy(db, project_id)
 
     data: dict = {
         "project": {
@@ -816,6 +946,7 @@ async def collect_analysis_report_data(
         },
         "generated_at": now.isoformat(),
         "base_url": settings.public_base_url,
+        "jira": jira_policy,
         "caps": caps,
         "sections": {},
     }
@@ -929,6 +1060,21 @@ document.querySelectorAll('h2[data-toggle]').forEach(function(h){
 });
 """
 
+# Only the fixed section-toggle script may execute.  Inline styles remain
+# necessary for the self-contained attachment and its per-cell presentation.
+_REPORT_SCRIPT_SHA256 = base64.b64encode(
+    hashlib.sha256(_JS.encode("utf-8")).digest()
+).decode("ascii")
+_REPORT_CSP = (
+    "default-src 'none'; "
+    f"script-src 'sha256-{_REPORT_SCRIPT_SHA256}'; "
+    "style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; "
+    "connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+)
+_REPORT_CSP_META = (
+    f'<meta http-equiv="Content-Security-Policy" content="{_REPORT_CSP}">'
+)
+
 
 def _status_badge(status: str | None) -> str:
     s = str(status or "").upper()
@@ -965,6 +1111,7 @@ def render_analysis_report_html(data: dict) -> str:
     sections = data.get("sections") or {}
     caps = data.get("caps") or DEFAULT_CAPS
     base_url = data.get("base_url") or ""
+    jira_policy = data.get("jira") or {}
     project = data.get("project") or {}
     window = data.get("window") or {}
     days = int(window.get("days") or 1)
@@ -1314,9 +1461,9 @@ def render_analysis_report_html(data: dict) -> str:
             defect_rows: list[str] = []
             for defect in shown:
                 key = defect.get("jira_ticket_id")
-                url = defect.get("jira_ticket_url")
+                url = _safe_jira_href(defect.get("jira_ticket_url"), key, jira_policy)
                 key_html = (
-                    f'<a href="{_e(url, 500)}">{_e(key, 40)}</a>' if key and url
+                    f'<a href="{url}">{_e(key, 40)}</a>' if key and url
                     else _e(key or "(internal)", 40)
                 )
                 conflict = (
@@ -1384,6 +1531,7 @@ def render_analysis_report_html(data: dict) -> str:
 
     return (
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"UTF-8\">"
+        f"{_REPORT_CSP_META}"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
         f"<title>TestLookup analysis report — {_e(project.get('name'), 120)}</title>"
         f"<style>{_CSS}</style></head><body>"
@@ -1399,6 +1547,7 @@ def _minimal_report_html(data: dict, reason: str) -> str:
     project = data.get("project") or {}
     return (
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"UTF-8\">"
+        f"{_REPORT_CSP_META}"
         f"<title>TestLookup analysis report — {_e(project.get('name'), 120)}</title>"
         "</head><body style=\"font-family:sans-serif;padding:20px\">"
         "<h1>TestLookup — Analysis Report</h1>"
