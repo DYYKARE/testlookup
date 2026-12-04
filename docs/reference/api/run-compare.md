@@ -20,7 +20,7 @@ Args:
     left: UUID of the baseline ("before") run.
     right: UUID of the target ("after") run.
 
-Source: [backend/app/routers/run_compare.py:72](../../../backend/app/routers/run_compare.py#L72).
+Source: [backend/app/routers/run_compare.py:73](../../../backend/app/routers/run_compare.py#L73).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -141,7 +141,7 @@ Compare Run Advisory
 
 Read exact-identity execution and recorded lifecycle evidence for two runs.
 
-Source: [backend/app/routers/run_compare.py:40](../../../backend/app/routers/run_compare.py#L40).
+Source: [backend/app/routers/run_compare.py:41](../../../backend/app/routers/run_compare.py#L41).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -263,7 +263,7 @@ Compare Latest Suite Runs
 Compare the latest completed run for a suite against the previous latest
 completed run for the same suite and branch.
 
-Source: [backend/app/routers/run_compare.py:119](../../../backend/app/routers/run_compare.py#L119).
+Source: [backend/app/routers/run_compare.py:120](../../../backend/app/routers/run_compare.py#L120).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -389,7 +389,7 @@ target project. A scoped API key additionally needs ``project:write`` (or
 Existing cached or queued reports are returned without starting duplicate
 work.
 
-Source: [backend/app/routers/run_compare.py:192](../../../backend/app/routers/run_compare.py#L192).
+Source: [backend/app/routers/run_compare.py:193](../../../backend/app/routers/run_compare.py#L193).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
