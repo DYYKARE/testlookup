@@ -316,7 +316,7 @@ export default function RunComparePage() {
             </div>
           )}
           {reportRequestError && (
-            <p role="alert" className="text-xs text-[var(--status-failed)] m-0">{reportRequestError}</p>
+            <p role="alert" className="text-xs text-[var(--ui-danger)] m-0">{reportRequestError}</p>
           )}
           {/* W03 AIH-03/04: both runs' AI analyses side by side and what changed between them. */}
           <AIAnalysisCompareSection

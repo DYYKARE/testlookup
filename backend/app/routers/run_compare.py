@@ -30,6 +30,7 @@ from app.models.postgres import TestRun, User, UserRole
 from app.models.run_advisory_schemas import RunAdvisoryResponse
 from app.models.schemas import RunCompareResponse
 from app.services import run_advisory_service, run_compare_ai_service, run_compare_service
+from app.services.activity.service import ActorRef, record as record_activity
 
 router = APIRouter(prefix="/api/v1/runs", tags=["Run Compare"])
 logger = structlog.get_logger("routers.run_compare")
@@ -347,6 +348,17 @@ async def _generate_ai_report(
         return cached
 
     user_id = current_user.id
+    await record_activity(
+        None,
+        project_id=project_id,
+        event_type="analysis.triggered",
+        actor=ActorRef.from_user(current_user),
+        entity_id=right_run_id,
+        entity_label=f"run {str(right_run_id)[:8]}",
+        target_type="run",
+        target_id=str(left_run_id),
+        context={"kind": "run_comparison"},
+    )
     try:
         return await asyncio.wait_for(
             run_compare_ai_service.generate_and_save_report(

@@ -64,7 +64,7 @@ def _user(role: str) -> SimpleNamespace:
 
 def _key_user(role: str, scopes: tuple[str, ...]) -> SimpleNamespace:
     return deps._bind_api_key_grant(
-        _user(role),
+        deps._bind_credential_kind(_user(role), deps.CREDENTIAL_KIND_API_KEY),
         deps.ApiKeyGrant(key_id=uuid.uuid4(), scopes=scopes, expires_at=None),
     )
 
@@ -139,7 +139,7 @@ class _MembershipDb:
 @pytest.fixture
 def spies(monkeypatch):
     calls: dict[str, list] = {
-        "cache": [], "generate": [], "queue": [], "enqueue": [], "permission": [],
+        "cache": [], "generate": [], "queue": [], "enqueue": [], "permission": [], "activity": [],
     }
     state = {
         "cached": None,
@@ -177,6 +177,9 @@ def spies(monkeypatch):
     async def _queue(_db, **kwargs):
         calls["queue"].append(kwargs)
 
+    async def _record_activity(_db, **kwargs):
+        calls["activity"].append(kwargs)
+
     class _Task:
         @staticmethod
         def delay(**kwargs):
@@ -189,6 +192,7 @@ def spies(monkeypatch):
     monkeypatch.setattr(run_compare_ai_service, "generate_and_save_report", _generate)
     monkeypatch.setattr(run_compare_ai_service, "mark_queued", _queue)
     monkeypatch.setattr(router, "holds_role_for_project_write", _holds)
+    monkeypatch.setattr(router, "record_activity", _record_activity)
     monkeypatch.setattr("app.worker.tasks.generate_run_compare_report", _Task, raising=False)
     return calls, state
 
@@ -224,6 +228,7 @@ def test_get_only_reads_report_state_and_always_serves_the_comparison(http, path
     assert (response.json()["ai_report"] is None) is (cached is None)
     assert len(calls["cache"]) == 1
     assert calls["permission"] == []
+    assert calls["activity"] == []
     assert calls["generate"] == calls["queue"] == calls["enqueue"] == []
     assert state["db"].added == [] and state["db"].flushes == state["db"].rollbacks == 0
 
@@ -265,6 +270,7 @@ def test_post_refuses_a_scoped_key_without_project_write(http, scopes):
 
     assert response.status_code == 403
     assert response.json()["detail"] == deps.PROJECT_WRITE_SCOPE_DETAIL
+    assert calls["activity"] == []
     assert calls["cache"] == calls["generate"] == calls["queue"] == calls["enqueue"] == []
 
 
@@ -279,6 +285,14 @@ def test_post_allows_legacy_and_write_scoped_keys_with_project_permission(http, 
     assert response.status_code == 200
     assert response.json()["ai_report"]["executive_summary"] == "generated"
     assert calls["generate"][0]["created_by_user_id"] == user.id
+    [activity] = calls["activity"]
+    assert activity["event_type"] == "analysis.triggered"
+    assert activity["project_id"] == PROJECT
+    assert activity["actor"].actor_type == "api_key"
+    assert activity["actor"].actor_id == user.id
+    assert activity["entity_id"] == RIGHT
+    assert activity["target_id"] == str(LEFT)
+    assert activity["context"] == {"kind": "run_comparison"}
     assert calls["queue"] == calls["enqueue"] == []
 
 
@@ -292,6 +306,9 @@ def test_post_allows_a_signed_in_user_with_effective_analysis_permission(http, r
     assert response.status_code == 200
     assert response.json()["ai_report"]["status"] == "ready"
     assert len(calls["generate"]) == 1
+    [activity] = calls["activity"]
+    assert activity["actor"].actor_type == "user"
+    assert activity["actor"].actor_id == state["user"].id
 
 
 def test_post_refuses_missing_effective_project_permission(http):
@@ -303,6 +320,7 @@ def test_post_refuses_missing_effective_project_permission(http):
 
     assert response.status_code == 403
     assert "analysis.trigger" in response.json()["detail"]
+    assert calls["activity"] == []
     assert calls["cache"] == calls["generate"] == calls["queue"] == calls["enqueue"] == []
 
 
@@ -315,6 +333,7 @@ def test_post_returns_a_pending_report_without_reenqueueing_it(http):
 
     assert response.status_code == 200
     assert response.json()["ai_report"]["status"] == "queued"
+    assert calls["activity"] == []
     assert calls["generate"] == calls["queue"] == calls["enqueue"] == []
 
 
@@ -394,6 +413,7 @@ def real_generation(monkeypatch):
 
     monkeypatch.setattr(router, "resolve_project_scope", _scope)
     monkeypatch.setattr(router, "holds_role_for_project_write", _holds)
+    monkeypatch.setattr(router, "record_activity", _none)
     monkeypatch.setattr(run_compare_service, "compare_runs", _compare)
     monkeypatch.setattr(run_compare_ai_service, "get_cached_report", _none)
     monkeypatch.setattr(run_compare_ai_service, "mark_queued", _none)
