@@ -6,8 +6,8 @@ Four retention classes, each with its own clock (days before "now"):
 class                   what it covers
 ======================  =====================================================
 ``raw_events_days``     ``TestRun.event_archive`` JSONB strip; Mongo
-                        ``live_execution_events`` (keyed by run_id — TestRun
-                        UUID string or LiveSession slug), ``raw_allure_json``
+                        ``live_execution_events`` (keyed by server-derived
+                        project_id + LiveSession.id), ``raw_allure_json``
                         (keyed by test_run_id), ``rest_api_payloads`` (W23d:
                         keyed by test_run_id — every captured-exchange doc
                         carries it).
@@ -62,7 +62,7 @@ and compliance packs before their ``retention_expires_at``.
 Purge order (the ordering trap): the Postgres CASCADE destroys the ONLY
 mapping from runs to Mongo docs / MinIO keys, so per project we
 
-1. materialize test-case ids, pipeline-run ids, live-session slugs and
+1. materialize test-case ids, pipeline-run ids, live-session ids and
    MinIO prefixes from Postgres,
 2. delete Mongo docs (batched ``$in``, chunks ≤ 500),
 3. delete MinIO objects,
@@ -940,19 +940,37 @@ def _chunks(seq: list, size: int) -> Iterator[list]:
         yield seq[i:i + size]
 
 
-async def _mongo_count(mongo, collection: str, field: str, values: list[str]) -> int:
+async def _mongo_count(
+    mongo,
+    collection: str,
+    field: str,
+    values: list[str],
+    *,
+    scope: Optional[dict[str, str]] = None,
+) -> int:
     total = 0
     for chunk in _chunks(values, _MONGO_CHUNK):
         total += int(
-            await mongo[collection].count_documents({field: {"$in": chunk}})
+            await mongo[collection].count_documents(
+                {**(scope or {}), field: {"$in": chunk}}
+            )
         )
     return total
 
 
-async def _mongo_delete(mongo, collection: str, field: str, values: list[str]) -> int:
+async def _mongo_delete(
+    mongo,
+    collection: str,
+    field: str,
+    values: list[str],
+    *,
+    scope: Optional[dict[str, str]] = None,
+) -> int:
     deleted = 0
     for chunk in _chunks(values, _MONGO_CHUNK):
-        result = await mongo[collection].delete_many({field: {"$in": chunk}})
+        result = await mongo[collection].delete_many(
+            {**(scope or {}), field: {"$in": chunk}}
+        )
         deleted += int(getattr(result, "deleted_count", 0) or 0)
     return deleted
 
@@ -1063,7 +1081,7 @@ class _Candidates:
     purge_tc_strs: list[str]
     # raw-events clock — runs that still exist but whose raw events expire
     raw_run_strs: list[str]
-    raw_live_run_keys: list[str]      # run uuids + live-session slugs
+    raw_live_session_ids: list[str]   # server-owned LiveSession UUIDs
     # artifacts clock (∪ runs clock — a deleted run's objects must die too)
     artifact_prefixes: list[str]
     artifact_pipeline_strs: set[str]
@@ -1191,27 +1209,39 @@ async def _collect_candidates(
                 if tr_id in audit_set:
                     audit_pipeline_strs.append(str(pipe_id))
 
-    # live_execution_events are written with the CLIENT's run_id — a
-    # LiveSession slug on the webhook path, a TestRun UUID string elsewhere.
-    # Cover both key shapes.
-    # W22a P-3: a project hold empties the select; a slug whose canonical run
-    # id is held (a run / release hold, or a held run's baseline) is dropped
-    # here — the slug -> uuid mapping is uuid5 in Python, not SQL.
-    live_slugs = (
+    # New live_execution_events carry the server-owned LiveSession id.  A
+    # completed session uses that same UUID for its TestRun, so raw_run_ids
+    # also cover trusted history imported without the credential-bearing
+    # LiveSession row. Older run_id-only rows remain intentionally excluded:
+    # their tenant cannot be established safely when client ids collide.
+    # W22a P-3: a project hold empties the session select; held runs have
+    # already been removed from raw_run_ids and are removed from sessions too.
+    live_session_rows = (
         await db.execute(
-            select(LiveSession.run_id).where(
+            select(LiveSession.id, LiveSession.run_id).where(
                 LiveSession.project_id == project_id,
                 LiveSession.started_at < cutoffs["raw_events"],
                 holds.project_not_held(project_id, now=now),
             )
         )
-    ).scalars().all()
+    ).all()
+    live_session_ids = [sid for sid, _client_run_id in live_session_rows]
     if held_run_ids:
         from app.services.stream_service import canonical_test_run_uuid
 
-        live_slugs = [s for s in live_slugs if s and canonical_test_run_uuid(str(s)) not in held_run_ids]
+        live_session_ids = [
+            sid
+            for sid, client_run_id in live_session_rows
+            if sid not in held_run_ids
+            and (
+                not client_run_id
+                or canonical_test_run_uuid(str(client_run_id)) not in held_run_ids
+            )
+        ]
     raw_run_strs = [str(r) for r in raw_run_ids]
-    raw_live_run_keys = list({*raw_run_strs, *[s for s in live_slugs if s]})
+    raw_live_session_ids = sorted(
+        str(sid) for sid in {*raw_run_ids, *live_session_ids} if sid
+    )
     # W22a P-5: an artifact of a held run stays; a NULL run_id falls to the
     # project arm of the clause.
     evidence_artifact_ids = list((
@@ -1229,7 +1259,7 @@ async def _collect_candidates(
         purge_run_strs=[str(r) for r in purge_run_ids],
         purge_tc_strs=purge_tc_strs,
         raw_run_strs=raw_run_strs,
-        raw_live_run_keys=raw_live_run_keys,
+        raw_live_session_ids=raw_live_session_ids,
         artifact_prefixes=sorted(artifact_prefixes),
         artifact_pipeline_strs=artifact_pipeline_strs,
         evidence_artifact_ids=evidence_artifact_ids,
@@ -1251,7 +1281,7 @@ async def _collect_candidates(
 _MONGO_PLANS: tuple[tuple[str, str, str], ...] = (
     (Collections.RAW_ALLURE_JSON, "test_run_id", "raw_run_strs"),
     (Collections.REST_API_PAYLOADS, "test_run_id", "raw_run_strs"),
-    (Collections.LIVE_EXECUTION_EVENTS, "run_id", "raw_live_run_keys"),
+    (Collections.LIVE_EXECUTION_EVENTS, "session_id", "raw_live_session_ids"),
     (Collections.RUN_SUMMARIES, "test_run_id", "purge_run_strs"),
     # AIH-06 (D41): the versioned run summaries and analysis digests ride the
     # RUNS clock, like the latest-pointer ``run_summaries`` above. The single-run
@@ -1270,6 +1300,18 @@ _MONGO_PLANS: tuple[tuple[str, str, str], ...] = (
 
 #: ``DeletionJob.holds_honoured.run_ids_kept`` is a sample, not a list of record.
 _RUN_IDS_KEPT_MAX = 200
+
+
+def _mongo_project_scope(
+    collection: str, project_id: uuid.UUID,
+) -> Optional[dict[str, str]]:
+    """Tenant equality required by shared live-event retention operations."""
+    if collection == Collections.LIVE_EXECUTION_EVENTS:
+        return {
+            "project_id": str(project_id),
+            "retention_scope": "project_session",
+        }
+    return None
 
 
 async def _holds_report(
@@ -1614,7 +1656,11 @@ async def run_purge(
         mongo_docs: dict[str, int] = {}
         for collection, field, attr in _MONGO_PLANS:
             mongo_docs[collection] = await _mongo_count(
-                mongo, collection, field, list(getattr(cand, attr))
+                mongo,
+                collection,
+                field,
+                list(getattr(cand, attr)),
+                scope=_mongo_project_scope(collection, project_id),
             )
 
         minio_objects = 0
@@ -1806,14 +1852,14 @@ async def resolve_run_candidates(
         ).scalars().all()
     )
 
-    # live_execution_events is keyed by the CLIENT's run id — a LiveSession
-    # slug on the webhook path. A UUID-only resolver reaches none of them.
+    # Resolve both modern and canonical-slug sessions before the TestRun
+    # cascade removes their mapping.
     from app.services.run_deletion_service import (
-        live_session_slugs_for_run,
+        live_session_ids_for_run,
         safe_artifact_prefixes,
     )
 
-    live_keys = await live_session_slugs_for_run(
+    live_session_ids = await live_session_ids_for_run(
         db, project_id=project_id, run_id=run_id
     )
     safe_prefixes, _refused = safe_artifact_prefixes(
@@ -1825,7 +1871,7 @@ async def resolve_run_candidates(
         purge_run_strs=[str(run_id)],
         purge_tc_strs=tc_strs,
         raw_run_strs=[str(run_id)],
-        raw_live_run_keys=live_keys,
+        raw_live_session_ids=live_session_ids,
         artifact_prefixes=safe_prefixes,
         artifact_pipeline_strs=pipeline_strs,
         evidence_artifact_ids=evidence_ids,
@@ -1898,7 +1944,11 @@ async def execute_candidates(
     mongo_deleted: dict[str, int] = {}
     for collection, field, attr in _MONGO_PLANS:
         mongo_deleted[collection] = await _mongo_delete(
-            mongo, collection, field, list(getattr(cand, attr))
+            mongo,
+            collection,
+            field,
+            list(getattr(cand, attr)),
+            scope=_mongo_project_scope(collection, project_id),
         )
     mongo_deleted[_PIPELINE_EVENT_LOG] += await _mongo_delete(
         mongo, _PIPELINE_EVENT_LOG, "test_run_id", cand.audit_run_strs,
@@ -2095,11 +2145,10 @@ async def delete_project_run_documents(
     (0 included). Driven from ``_MONGO_PLANS`` on purpose, so a collection
     added to that table later is reset too, by construction.
 
-    * The run-keyed collections take the project's run ids (read ONCE), the
-      live events also the project's live-session slugs that map to one of
-      those runs (``live_session_slugs_for_run`` generalised to the project),
-      the pipeline event log the project's pipeline run ids. ``_mongo_delete``
-      chunks every ``$in`` by ``_MONGO_CHUNK``.
+    * The run-keyed collections take the project's run ids (read ONCE), live
+      events take matching server-owned LiveSession ids plus the project id,
+      and the pipeline event log takes the project's pipeline run ids.
+      ``_mongo_delete`` chunks every ``$in`` by ``_MONGO_CHUNK``.
     * Decision reports go too: an explicit reset, like the explicit single-run
       delete, takes them (the audit clock is for the POLICY purge).
     * The case-keyed collection (``ai_analysis_payloads``) is deleted by
@@ -2111,7 +2160,6 @@ async def delete_project_run_documents(
     caller's Postgres transaction is expected to roll back (the retry completes
     the job).
     """
-    from app.services.stream_service import canonical_test_run_uuid
     from app.services.pipeline_event_admission import purge_pipeline_event_intents
 
     counts: dict[str, int] = {collection: 0 for collection, _f, _a in _MONGO_PLANS}
@@ -2139,30 +2187,32 @@ async def delete_project_run_documents(
         ).scalars().all()
     ]
 
-    # live_execution_events is keyed by the CLIENT's run id — a LiveSession
-    # slug on the webhook path. Only a slug that maps to one of the project's
-    # runs qualifies (an in-progress session with no run yet is not the reset's).
-    run_str_set = set(run_strs)
-    slugs: set[str] = set()
-    for slug in (
+    # Imported history has no LiveSession row and uses its TestRun id directly.
+    # Older native history can have a distinct server session UUID whose
+    # project-scoped client slug maps to one of these runs.
+    from app.services.stream_service import canonical_test_run_uuid
+
+    live_session_rows = (
         await db.execute(
-            select(LiveSession.run_id).where(LiveSession.project_id == project_id)
+            select(LiveSession.id, LiveSession.run_id).where(
+                LiveSession.project_id == project_id
+            )
         )
-    ).scalars().all():
-        if not slug or str(slug) in run_str_set:
-            continue
-        try:
-            if canonical_test_run_uuid(str(slug)) in run_set:
-                slugs.add(str(slug))
-        except Exception:  # noqa: BLE001 — a slug that will not map is not ours
-            continue
+    ).all()
+    live_session_ids = set(run_strs)
+    for session_id, client_run_id in live_session_rows:
+        if session_id in run_set:
+            live_session_ids.add(str(session_id))
+        elif client_run_id and canonical_test_run_uuid(str(client_run_id)) in run_set:
+            live_session_ids.add(str(session_id))
+    live_session_ids = sorted(live_session_ids)
 
     cand = _Candidates(
         purge_run_ids=run_ids,
         purge_run_strs=run_strs,
         purge_tc_strs=[],
         raw_run_strs=run_strs,
-        raw_live_run_keys=run_strs + sorted(slugs),
+        raw_live_session_ids=live_session_ids,
         artifact_prefixes=[],
         artifact_pipeline_strs=set(),
         evidence_artifact_ids=[],
@@ -2179,7 +2229,11 @@ async def delete_project_run_documents(
             case_plans.append((collection, field))
             continue
         counts[collection] = await _mongo_delete(
-            mongo, collection, field, list(getattr(cand, attr))
+            mongo,
+            collection,
+            field,
+            list(getattr(cand, attr)),
+            scope=_mongo_project_scope(collection, project_id),
         )
     counts[_PIPELINE_EVENT_LOG] += await _mongo_delete(
         mongo, _PIPELINE_EVENT_LOG, "test_run_id", run_strs,

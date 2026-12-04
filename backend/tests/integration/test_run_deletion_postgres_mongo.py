@@ -73,7 +73,14 @@ class _RecordingMongoCollection:
         return 0
 
     async def delete_many(self, query):
-        ids = next(iter(query.values()), {})
+        ids = next(
+            (
+                value
+                for value in query.values()
+                if isinstance(value, dict) and "$in" in value
+            ),
+            {},
+        )
         self._journal.append((self._name, list(ids.get("$in", []))))
         return type("R", (), {"deleted_count": 0})()
 
@@ -120,6 +127,20 @@ async def _seed(conn, *, project_id, runs):
                 "r": run_id,
                 "f": f"fp-{run_id.hex[:12]}",
                 "n": f"case-{run_id.hex[:6]}",
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO live_sessions "
+                "(id, project_id, run_id, client_name, session_token_hash, "
+                "status, total_tests, events_received, started_at) "
+                "VALUES (:i, :p, :r, 'pytest', :t, 'completed', 0, 0, now())"
+            ),
+            {
+                "i": run_id,
+                "p": project_id,
+                "r": f"ci-{run_id.hex[:8]}",
+                "t": run_id.hex * 2,
             },
         )
 
@@ -259,7 +280,7 @@ async def test_the_cross_store_ids_are_resolved_before_the_cascade():
         # The run id reaches Mongo through THREE independent candidate lists,
         # so "some collection got it" is satisfied while one of them is empty.
         # Each collection is asserted against the list that actually feeds it
-        # (raw_run_strs, purge_run_strs, raw_live_run_keys; W25d HYG-02 dropped
+        # (raw_run_strs, purge_run_strs, raw_live_session_ids; W25d HYG-02 dropped
         # the writer-less execution_logs, a second purge_run_strs reader).
         for collection in ("raw_allure_json", "run_summaries",
                            "live_execution_events"):

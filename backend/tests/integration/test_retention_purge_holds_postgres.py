@@ -56,7 +56,13 @@ class _MemCollection:
         self.docs = docs
 
     def _match(self, doc: dict, filt: dict) -> bool:
-        return all(doc.get(field) in cond.get("$in", ()) for field, cond in filt.items())
+        for field, condition in filt.items():
+            if isinstance(condition, dict) and "$in" in condition:
+                if doc.get(field) not in condition["$in"]:
+                    return False
+            elif doc.get(field) != condition:
+                return False
+        return True
 
     async def count_documents(self, filt):
         return sum(1 for d in self.docs if self._match(d, filt))
@@ -267,14 +273,24 @@ async def _true(value):
     return value
 
 
-async def _p03_live_slug(ctx):
+async def _p03_live_session(ctx):
     from app.models.postgres import LiveSession
 
     slug = f"gc-slug-{uuid.uuid4().hex[:8]}"
-    await _add(ctx.sessions, LiveSession(project_id=ctx.pid, run_id=slug, client_name="gc",
-                                         session_token_hash=f"t{uuid.uuid4().hex}"[:64], started_at=ctx.old()))
-    ctx.mongo["live_execution_events"].docs.append({"run_id": slug})
-    return ((lambda: _true(ctx.mongo.has("live_execution_events", run_id=slug))),
+    session = LiveSession(
+        project_id=ctx.pid,
+        run_id=slug,
+        client_name="gc",
+        session_token_hash=f"t{uuid.uuid4().hex}"[:64],
+        started_at=ctx.old(),
+    )
+    await _add(ctx.sessions, session)
+    ctx.mongo["live_execution_events"].docs.append({
+        "project_id": str(ctx.pid),
+        "session_id": str(session.id),
+        "retention_scope": "project_session",
+    })
+    return ((lambda: _true(ctx.mongo.has("live_execution_events", session_id=str(session.id)))),
             (lambda out: out["candidates"]["mongo_docs"]["live_execution_events"]))
 
 
@@ -400,7 +416,7 @@ async def _p18_over_cap_sweep(ctx):
 _CASES = {
     "P-01 runs": _p01_run_row,
     "P-02 raw events (raw_allure_json)": _mongo_case("raw_allure_json"),
-    "P-03 live events (session slug)": _p03_live_slug,
+    "P-03 live events (session identity)": _p03_live_session,
     "P-04 upload objects": _p04_upload_object,
     "P-05 evidence artifacts": _p05_evidence_row,
     "P-06 decision reports (audit clock)": _mongo_case("decision_reports"),

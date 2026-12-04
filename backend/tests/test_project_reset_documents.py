@@ -2,7 +2,7 @@
 reset's Mongo phase, driven from ``_MONGO_PLANS``.
 
 A fake Mongo records every ``delete_many`` filter; a fake session answers the
-three Postgres reads (run ids, pipeline ids, live-session slugs) and streams the
+three Postgres reads (run ids, pipeline ids, live-session ids) and streams the
 project's case ids in pages.
 """
 from __future__ import annotations
@@ -18,23 +18,28 @@ from app.services.retention_service import _MONGO_PLANS, delete_project_run_docu
 
 
 class _Collection:
-    def __init__(self, name: str, calls: dict[str, list[list[str]]]):
+    def __init__(self, name: str, mongo: "_Mongo"):
         self._name = name
-        self._calls = calls
+        self._mongo = mongo
 
     async def delete_many(self, flt):
-        ((field, cond),) = flt.items()
-        values = list(cond["$in"])
-        self._calls[self._name].append(values)
+        values = list(next(
+            cond["$in"]
+            for cond in flt.values()
+            if isinstance(cond, dict) and "$in" in cond
+        ))
+        self._mongo.calls[self._name].append(values)
+        self._mongo.filters[self._name].append(flt)
         return SimpleNamespace(deleted_count=len(values))
 
 
 class _Mongo:
     def __init__(self):
         self.calls: dict[str, list[list[str]]] = defaultdict(list)
+        self.filters: dict[str, list[dict]] = defaultdict(list)
 
     def __getitem__(self, name: str) -> _Collection:
-        return _Collection(name, self.calls)
+        return _Collection(name, self)
 
 
 class _Stream:
@@ -49,8 +54,13 @@ class _Stream:
 
 
 class _Db:
-    def __init__(self, *, runs, pipelines=(), slugs=(), case_pages=()):
-        self._runs, self._pipelines, self._slugs = list(runs), list(pipelines), list(slugs)
+    def __init__(self, *, runs, pipelines=(), sessions=(), case_pages=()):
+        self._runs = list(runs)
+        self._pipelines = list(pipelines)
+        self._sessions = [
+            value if isinstance(value, tuple) else (value, str(value))
+            for value in sessions
+        ]
         self.stream = _Stream(case_pages)
         self.streamed: list[object] = []
         self.sql: list[str] = []
@@ -61,10 +71,13 @@ class _Db:
         if "agent_pipeline_runs" in sql:
             rows = self._pipelines
         elif "live_sessions" in sql:
-            rows = self._slugs
+            rows = self._sessions
         else:
             rows = self._runs
-        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: list(rows)))
+        return SimpleNamespace(
+            all=lambda: list(rows),
+            scalars=lambda: SimpleNamespace(all=lambda: list(rows)),
+        )
 
     def get_bind(self):
         return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
@@ -74,13 +87,13 @@ class _Db:
         return self.stream
 
 
-def _keys_by_attr(runs, pipelines, slugs=()):
+def _keys_by_attr(runs, pipelines, sessions=()):
     run_strs = [str(r) for r in runs]
     return {
         "raw_run_strs": run_strs,
         "purge_run_strs": run_strs,
         "audit_run_strs": run_strs,
-        "raw_live_run_keys": run_strs + list(slugs),
+        "raw_live_session_ids": [str(session_id) for session_id in sessions],
         "audit_pipeline_strs": [str(p) for p in pipelines],
     }
 
@@ -89,11 +102,11 @@ def _keys_by_attr(runs, pipelines, slugs=()):
 async def test_every_run_keyed_collection_is_deleted_in_500_id_chunks():
     runs = [uuid.uuid4() for _ in range(1200)]
     pipelines = [uuid.uuid4() for _ in range(1200)]
-    db, mongo = _Db(runs=runs, pipelines=pipelines), _Mongo()
+    db, mongo = _Db(runs=runs, pipelines=pipelines, sessions=runs), _Mongo()
 
     counts = await delete_project_run_documents(db, mongo, project_id=uuid.uuid4())
 
-    expected = _keys_by_attr(runs, pipelines)
+    expected = _keys_by_attr(runs, pipelines, runs)
     run_keyed = [(c, a) for c, _f, a in _MONGO_PLANS if a != "purge_tc_strs"]
     assert run_keyed, "the table has run-keyed collections"
     for collection, attr in run_keyed:
@@ -130,22 +143,23 @@ async def test_the_case_keyed_collection_takes_streamed_case_ids_page_by_page():
 
 
 @pytest.mark.asyncio
-async def test_a_live_slug_of_a_project_run_is_included_and_an_unmapped_one_is_not():
-    mapped, unmapped = "local-runner" + "slugqx", "local-orphan" + "slugzk"
-    runs = [uuid.uuid4(), uuid.uuid5(uuid.NAMESPACE_DNS, mapped)]
-    db, mongo = _Db(runs=runs, slugs=[mapped, unmapped, None, str(runs[0])]), _Mongo()
+async def test_only_server_session_ids_are_used_for_live_events():
+    project_id = uuid.uuid4()
+    runs = [uuid.uuid4(), uuid.uuid4()]
+    db, mongo = _Db(runs=runs, sessions=runs), _Mongo()
 
-    await delete_project_run_documents(db, mongo, project_id=uuid.uuid4())
+    await delete_project_run_documents(db, mongo, project_id=project_id)
 
-    live = [c for c, _f, a in _MONGO_PLANS if a == "raw_live_run_keys"]
+    live = [c for c, _f, a in _MONGO_PLANS if a == "raw_live_session_ids"]
     assert live, "the table has the live-events collection"
     for collection in live:
         sent = [v for c in mongo.calls[collection] for v in c]
-        assert sorted(sent) == sorted([str(r) for r in runs] + [mapped])
-        assert unmapped not in sent
-    for collection, _f, attr in _MONGO_PLANS:
-        if attr not in ("raw_live_run_keys", "purge_tc_strs", "audit_pipeline_strs"):
-            assert mapped not in [v for c in mongo.calls[collection] for v in c]
+        assert sorted(sent) == sorted(str(r) for r in runs)
+        assert mongo.filters[collection] == [{
+            "project_id": str(project_id),
+            "retention_scope": "project_session",
+            "session_id": {"$in": [str(r) for r in runs]},
+        }]
 
 
 @pytest.mark.asyncio
@@ -153,12 +167,17 @@ async def test_the_result_has_a_key_for_every_mongo_plans_collection():
     runs = [uuid.uuid4() for _ in range(2)]
     pipelines = [uuid.uuid4()]
     pages = [[uuid.uuid4()]]
-    db, mongo = _Db(runs=runs, pipelines=pipelines, case_pages=pages), _Mongo()
+    db, mongo = _Db(
+        runs=runs,
+        pipelines=pipelines,
+        sessions=runs,
+        case_pages=pages,
+    ), _Mongo()
 
     counts = await delete_project_run_documents(db, mongo, project_id=uuid.uuid4())
 
     # Iterate the table (declaration is not emission): every entry is reached.
-    expected = _keys_by_attr(runs, pipelines)
+    expected = _keys_by_attr(runs, pipelines, runs)
     assert set(counts) == {c for c, _f, _a in retention_service._MONGO_PLANS}
     for collection, _f, attr in retention_service._MONGO_PLANS:
         want = 1 if attr == "purge_tc_strs" else len(expected[attr])
