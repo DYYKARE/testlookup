@@ -47,7 +47,8 @@ DOCUMENT_REASONS: Mapping[str, str] = {
     "dotted_key": "a key containing a dot or NUL",
     "too_deep": f"nested deeper than {MONGO_MAX_DEPTH}",
     "too_large": "larger than 4 MB",
-    "missing_key": "its run / case / pipeline key is missing or malformed",
+    "missing_key": "its run / session / case / pipeline key is missing or malformed",
+    "scope_mismatch": "its trusted project or retention scope does not match the archive",
     "id_present": "an _id field",
     "duplicate_key": "a repeated unique key",
     "unsupported_type": "a stored type the archive does not carry",
@@ -67,6 +68,11 @@ class MongoSpec:
     slug_key: bool = False                                       # the key may be a live-session SLUG (canonical_run_uuid resolves it)
     kept_ids: tuple[str, ...] = ()                               # top-level *_id fields of the document ITSELF, kept verbatim
     nested_ref_roots: tuple[str, ...] = ()                       # top-level fields whose BODY rewrite_nested_refs walks (N-1 … N-5)
+    export_project_scope: bool = False                           # export also requires project_field == the authenticated source project
+    export_filter: Mapping[str, str] = field(default_factory=dict, hash=False)  # other trusted equalities required on export
+    export_key_aliases: bool = False                             # server key is normalized through a trusted source-row mapping
+    legacy_key: str | None = None                                # pre-v2 archive key, accepted only when its signed manifest says v1
+    legacy_slug_key: bool = False                                # legacy_key may be a caller-chosen live-session slug
 
 
 _RUNS, _CASES, _PIPELINES = "test_runs", "test_cases", "agent_pipeline_runs"
@@ -79,10 +85,22 @@ MONGO_COLLECTIONS: tuple[MongoSpec, ...] = (
     # M-2: the HTTP exchanges (headers redacted at write); run_created_at kept (== the kept run created_at)
     MongoSpec(Collections.REST_API_PAYLOADS, key="test_run_id", key_map=_RUNS,
               id_fields={"test_case_id": _CASES}, project_field="project_id"),
-    # M-3: run_id is a TestRun uuid string OR a live-session slug; session_id → the NEW run id (a source slug
-    # kept verbatim would let a read by session join the SOURCE's documents); run_start events carry project_id
-    MongoSpec(Collections.LIVE_EXECUTION_EVENTS, key="run_id", key_map=_RUNS, project_field="project_id",
-              run_fields=("session_id",), slug_key=True),
+    # M-3: only the server-owned LiveSession UUID is authoritative.  Modern
+    # LiveSession ids become TestRun ids on close, so the history remap can
+    # carry the document without exporting the credential-bearing session row.
+    # The client run_id remains display history and is never a retention key.
+    MongoSpec(
+        Collections.LIVE_EXECUTION_EVENTS,
+        key="session_id",
+        key_map=_RUNS,
+        project_field="project_id",
+        kept_ids=("run_id",),
+        export_project_scope=True,
+        export_filter={"retention_scope": "project_session"},
+        export_key_aliases=True,
+        legacy_key="run_id",
+        legacy_slug_key=True,
+    ),
     MongoSpec(Collections.RUN_SUMMARIES, key="test_run_id", key_map=_RUNS, project_field="project_id",
               unique_key=("test_run_id",)),
     MongoSpec(Collections.AI_RUN_VERSIONS, key="test_run_id", key_map=_RUNS, id_fields={"pipeline_run_id": _PIPELINES},
@@ -108,6 +126,12 @@ MONGO_SPECS: Mapping[str, MongoSpec] = {spec.collection: spec for spec in MONGO_
 
 #: Every other ``Collections.*`` member → why it does not travel (none today; the guard keeps it complete).
 MONGO_EXCLUDED: Mapping[str, str] = {}
+
+#: Version 1 archives selected live events by caller-controlled ``run_id``.
+#: Version 2 is written into the signed history manifest and selects/remaps the
+#: trusted ``project_id`` + ``session_id`` + ``retention_scope`` identity.
+LEGACY_DOCUMENTS_SCHEMA_VERSION = 1
+DOCUMENTS_SCHEMA_VERSION = 2
 
 Remap = Union[Mapping[str, str], Callable[[str], Union[str, None]]]
 _SCALARS = (str, int, float, bool, type(None), datetime, ObjectId)
@@ -174,10 +198,17 @@ def _shape_problem(value: Any, depth: int) -> str | None:
     return None
 
 
-def _key_ok(spec: MongoSpec, value: Any) -> bool:
+def _key_shape(spec: MongoSpec, *, legacy: bool) -> tuple[str, bool]:
+    if legacy and spec.legacy_key is not None:
+        return spec.legacy_key, spec.legacy_slug_key
+    return spec.key, spec.slug_key
+
+
+def _key_ok(spec: MongoSpec, value: Any, *, legacy: bool = False) -> bool:
     if not isinstance(value, str) or not value:
         return False
-    if spec.slug_key:
+    _name, slug_key = _key_shape(spec, legacy=legacy)
+    if slug_key:
         return len(value) <= _SLUG_MAX and value.isprintable()
     try:
         return str(uuid.UUID(value)) == value.lower()
@@ -185,7 +216,13 @@ def _key_ok(spec: MongoSpec, value: Any) -> bool:
         return False
 
 
-def validate_document(doc: Any, spec: MongoSpec | None = None, *, encoded_size: int | None = None) -> str | None:
+def validate_document(
+    doc: Any,
+    spec: MongoSpec | None = None,
+    *,
+    encoded_size: int | None = None,
+    legacy: bool = False,
+) -> str | None:
     """None = valid; else a ``DOCUMENT_REASONS`` code. Checked BEFORE any write (export or import): a JSON
     object at the top, no ``_id``, no ``$`` / dotted / NUL key at any depth, depth ≤ ``MONGO_MAX_DEPTH``, the
     encoded line ≤ ``MONGO_DOC_MAX_BYTES`` (``encoded_size`` = the line's length when the caller has it), and
@@ -204,8 +241,10 @@ def validate_document(doc: Any, spec: MongoSpec | None = None, *, encoded_size: 
             return "unsupported_type"
     if encoded_size > MONGO_DOC_MAX_BYTES:
         return "too_large"
-    if spec is not None and not _key_ok(spec, doc.get(spec.key)):
-        return "missing_key"
+    if spec is not None:
+        key, _slug_key = _key_shape(spec, legacy=legacy)
+        if not _key_ok(spec, doc.get(key), legacy=legacy):
+            return "missing_key"
     return None
 
 
@@ -298,7 +337,7 @@ def rewrite_nested_refs(value: Any, *, remaps: Mapping[str, Remap], new_project_
 
 def rewrite_document(
     spec: MongoSpec, doc: Mapping[str, Any], *, remaps: Mapping[str, Remap], new_project_id: str,
-    new_run_id: str | None = None,
+    new_run_id: str | None = None, legacy: bool = False,
 ) -> dict[str, Any] | None:
     """The document as the COPY stores it, or None when its key does not resolve (skipped, counted).
 
@@ -308,14 +347,35 @@ def rewrite_document(
     ``added_fields`` → the new run id (the resolved key, or ``new_run_id`` for a case-keyed collection).
     ``_id`` is never set: the database assigns a fresh one. A top-level copy; nested values are shared,
     except each present ``nested_ref_roots`` field, which is replaced by :func:`rewrite_nested_refs`'s copy."""
-    raw = doc.get(spec.key)
+    key, slug_key = _key_shape(spec, legacy=legacy)
+    raw = doc.get(key)
     if not isinstance(raw, str) or not raw:
         return None
-    source_key = str(canonical_run_uuid(raw)) if spec.slug_key else raw
+    source_key = str(canonical_run_uuid(raw)) if slug_key else raw
     resolved = _resolve(remaps, spec.key_map, source_key)
     if resolved is None:
         return None
     out = {name: value for name, value in doc.items() if name != "_id"}
+    out[key] = resolved
+    if legacy and spec.legacy_key is not None:
+        # A v1 archive predates server-stamped live-event identity.  Keep its
+        # run association useful, but quarantine every claim that could grant
+        # tenant/session retention authority in the destination project.
+        claimed_project_id = out.pop("project_id", None)
+        claimed_session_id = out.pop("session_id", None)
+        out.pop("retention_scope", None)
+        out.pop("claimed_project_id", None)
+        out.pop("claimed_session_id", None)
+        if claimed_project_id is not None:
+            out["claimed_project_id"] = claimed_project_id
+        if claimed_session_id is not None:
+            out["claimed_session_id"] = claimed_session_id
+        # The import operation knows its destination project server-side. This
+        # equality scopes rollback cleanup without promoting any source
+        # claim into the trusted project_session retention class.
+        out["project_id"] = new_project_id
+        out["retention_scope"] = "legacy_unscoped"
+        return out
     out[spec.key] = resolved
     for name, table in spec.id_fields.items():
         value = out.get(name)

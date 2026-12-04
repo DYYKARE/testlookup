@@ -1031,17 +1031,60 @@ async def ingest_live_event(
     safe_event = sanitize_test_result_payload({**event, "run_id": run_id})
     safe_event.pop("_id", None)
 
+    # The project-key path creates or resolves the server-owned LiveSession
+    # before the audit copy is written.  The caller's run_id is intentionally
+    # only unique inside a project, so it is not a safe retention identity.
+    outcome = None
+    if bound_project_id:
+        from app.services.ws_event_ingest import after_commit, ingest_one
+
+        outcome = await ingest_one(
+            db,
+            project_id=_uuid.UUID(bound_project_id),
+            api_key_name=api_key_name,
+            run_id=run_id,
+            event=safe_event,
+            api_key=x_api_key,
+        )
+        if outcome.staged:
+            # A first event can create the server-owned LiveSession in this
+            # transaction.  Do not leave a Mongo audit orphan when that row's
+            # commit fails: only durable identity may authorize retention.
+            await db.commit()
+
     # Persist a sanitized event for the operational audit trail (non-critical).
     # Raw evidence belongs in the project-scoped artifact store, not this
-    # shared live-events collection.
+    # shared live-events collection.  Server-derived identity fields are
+    # applied after the sanitized body so client values can never override
+    # the tenant/session boundary used by retention.
+    audit_event = {
+        **safe_event,
+        LIVE_SANITIZATION_VERSION_FIELD: LIVE_SANITIZATION_VERSION,
+    }
+    if outcome is not None:
+        audit_event.update(
+            project_id=bound_project_id,
+            session_id=outcome.session_id,
+            retention_scope="project_session",
+        )
+    else:
+        # The opt-in legacy shared secret names no tenant server-side and
+        # creates no LiveSession.  Strip claimable identity and quarantine the
+        # row from tenant retention instead of risking a cross-project match.
+        # Keep the sanitized claims under non-authoritative names so the audit
+        # remains useful without turning caller data into a deletion selector.
+        claimed_project_id = audit_event.pop("project_id", None)
+        claimed_session_id = audit_event.pop("session_id", None)
+        audit_event.pop("claimed_project_id", None)
+        audit_event.pop("claimed_session_id", None)
+        if claimed_project_id is not None:
+            audit_event["claimed_project_id"] = claimed_project_id
+        if claimed_session_id is not None:
+            audit_event["claimed_session_id"] = claimed_session_id
+        audit_event["retention_scope"] = "legacy_unscoped"
     try:
         mongo_db = get_mongo_db()
-        await mongo_db[Collections.LIVE_EXECUTION_EVENTS].insert_one(
-            {
-                **safe_event,
-                LIVE_SANITIZATION_VERSION_FIELD: LIVE_SANITIZATION_VERSION,
-            }
-        )
+        await mongo_db[Collections.LIVE_EXECUTION_EVENTS].insert_one(audit_event)
     except Exception as exc:  # noqa: BLE001 -- the audit copy must not block ingest
         # Non-fatal on purpose: the event is still published below, so the
         # run, the dashboard and the analysis are unaffected. What must not
@@ -1072,20 +1115,13 @@ async def ingest_live_event(
     # The legacy shared secret names no project and is refused by default, so
     # it keeps the old behaviour below: counted and shown live, never persisted.
     if bound_project_id:
-        from app.services.ws_event_ingest import after_commit, ingest_one
-
-        outcome = await ingest_one(
-            db,
-            project_id=_uuid.UUID(bound_project_id),
-            api_key_name=api_key_name,
-            run_id=run_id,
-            event=safe_event,
-            api_key=x_api_key,
-        )
+        # Set by the project-key admission block above; a legacy event cannot
+        # reach this branch.
+        assert outcome is not None
         if outcome.staged:
-            # The stream router's order: commit what was staged, then finalise
-            # Redis. A close that fails to commit must not be finalised there.
-            await db.commit()
+            # The stream router's order: the staged work was committed before
+            # the audit write above; only then finalise Redis. A close that
+            # fails to commit must not be finalised there.
             if outcome.completes:
                 # VIZ-212: run_complete closed the session in the staged
                 # work, so the commit above wrote the run analytics reads.

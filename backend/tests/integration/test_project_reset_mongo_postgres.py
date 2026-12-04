@@ -3,7 +3,8 @@ project's run-scoped Mongo documents, and only that project's.
 
 Two projects × two runs; a document in EVERY ``retention_service._MONGO_PLANS``
 collection for each project (case-keyed for ``ai_analysis_payloads``,
-pipeline-keyed for the event log, plus a slug-keyed live event for project A).
+pipeline-keyed for the event log, plus colliding client run ids mapped to
+distinct server sessions for both projects).
 Project A is reset in ``runs`` mode through the service with the real Mongo:
 every A document is gone, every B document is still there, and A's audit row
 carries ``documents``.
@@ -48,9 +49,10 @@ async def _seed_side(db, label: str, *, slug: str | None) -> SimpleNamespace:
         runs.append(run_id)
         cases.extend(case_ids)
     pipeline = await seed_pipeline(db, runs[0])
+    live_session_ids: list[uuid.UUID] = []
     if slug is not None:
-        # The slug's canonical run: its live events are keyed by the CLIENT slug.
-        slug_run = uuid.uuid5(uuid.NAMESPACE_DNS, slug)
+        # The session UUID is also the projected TestRun UUID, as in production.
+        slug_run = uuid.uuid4()
         db.add(TestRun(
             id=slug_run, project_id=project_id, build_number=f"w32-{slug_run.hex[:10]}",
             status=LaunchStatus.PASSED, branch="main", total_tests=0, failed_tests=0,
@@ -59,14 +61,18 @@ async def _seed_side(db, label: str, *, slug: str | None) -> SimpleNamespace:
         await db.flush()
         runs.append(slug_run)
         db.add(LiveSession(
-            project_id=project_id, run_id=slug, client_name="pytest",
-            session_token_hash=hashlib.sha256(slug.encode()).hexdigest(),
+            id=slug_run, project_id=project_id, run_id=slug, client_name="pytest",
+            session_token_hash=hashlib.sha256(
+                f"{project_id}:{slug}".encode()
+            ).hexdigest(),
             started_at=datetime.now(timezone.utc), status="completed",
         ))
         await db.flush()
+        live_session_ids.append(slug_run)
     name = (await db.get(Project, project_id)).name
     return SimpleNamespace(project_id=project_id, name=name, runs=runs, cases=cases,
-                           pipeline=pipeline, slug=slug)
+                           pipeline=pipeline, live_session_ids=live_session_ids,
+                           client_run_id=slug)
 
 
 def _docs_for(side) -> dict[str, list[dict]]:
@@ -76,14 +82,19 @@ def _docs_for(side) -> dict[str, list[dict]]:
         "raw_run_strs": [str(r) for r in side.runs],
         "purge_run_strs": [str(r) for r in side.runs],
         "audit_run_strs": [str(r) for r in side.runs],
-        "raw_live_run_keys": [str(r) for r in side.runs] + ([side.slug] if side.slug else []),
+        "raw_live_session_ids": [str(r) for r in side.live_session_ids],
         "audit_pipeline_strs": [str(side.pipeline)],
         "purge_tc_strs": [str(c) for c in side.cases],
     }
-    return {
+    docs = {
         collection: [{field: value, "side": str(side.project_id)} for value in keys[attr]]
         for collection, field, attr in _MONGO_PLANS
     }
+    for doc in docs.get("live_execution_events", []):
+        doc["project_id"] = str(side.project_id)
+        doc["run_id"] = side.client_run_id
+        doc["retention_scope"] = "project_session"
+    return docs
 
 
 async def _cleanup(env) -> None:
@@ -147,11 +158,16 @@ async def test_a_reset_deletes_its_projects_documents_and_only_those(env):
     from app.services.project_reset_service import reset_project
 
     async with env.factory() as db:
-        a = await _seed_side(db, "w32 reset a", slug=f"local-{uuid.uuid4().hex[:10]}")
-        b = await _seed_side(db, "w32 reset b", slug=None)
+        colliding_run_id = f"local-{uuid.uuid4().hex[:10]}"
+        a = await _seed_side(db, "w32 reset a", slug=colliding_run_id)
+        b = await _seed_side(db, "w32 reset b", slug=colliding_run_id)
         await db.commit()
     env.sides += [a, b]
     docs_a, docs_b = _docs_for(a), _docs_for(b)
+    assert (
+        docs_a["live_execution_events"][0]["run_id"]
+        == docs_b["live_execution_events"][0]["run_id"]
+    ), "the isolation assertion requires an ordinary cross-project client-id collision"
     for collection in docs_a:
         await env.mongo[collection].insert_many(docs_a[collection] + docs_b[collection])
 
@@ -176,7 +192,7 @@ async def test_a_reset_deletes_its_projects_documents_and_only_those(env):
         kept = await db.scalar(
             select(func.count()).select_from(TestRun).where(TestRun.project_id == b.project_id)
         )
-        assert kept == 2
+        assert kept == 3
     assert env.bumps == [str(a.project_id)]
 
     await _cleanup(env)
