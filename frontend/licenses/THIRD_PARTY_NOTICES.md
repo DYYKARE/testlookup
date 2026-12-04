@@ -59,7 +59,7 @@ copyright notice and license text of every JavaScript package in the bundle
 
 <details><summary><strong>(MPL-2.0 OR Apache-2.0)</strong> (1)</summary>
 
-`dompurify@3.4.17`
+`dompurify@3.5.1`
 
 </details>
 

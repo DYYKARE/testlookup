@@ -908,6 +908,9 @@ async def test_legacy_live_route_sanitizes_mongo_and_redis(monkeypatch):
     )
     _assert_no_raw_canaries({"test_name": counted_name})
     assert mongo_event["run_id"] == "path-run"
+    assert "project_id" not in mongo_event
+    assert "session_id" not in mongo_event
+    assert mongo_event["retention_scope"] == "legacy_unscoped"
     assert (
         mongo_event[LIVE_SANITIZATION_VERSION_FIELD]
         == LIVE_SANITIZATION_VERSION
