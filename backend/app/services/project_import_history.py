@@ -778,16 +778,18 @@ async def cleanup_outside_postgres(mongo: Any, storage: Any, ledger: Mapping[str
             field, ids = spec.key, by_map.get(spec.key_map, [])
         count = 0
         selectors: list[tuple[str, dict[str, str]]] = [(field, {})]
-        if getattr(spec, "export_project_scope", False):
+        if spec.export_project_scope:
             project_field = spec.project_field
+            if project_field is None:
+                raise ValueError(f"{spec.collection}: project-scoped cleanup needs project_field")
             selectors = [(
                 field,
                 {
                     project_field: str(project_id),
-                    **dict(getattr(spec, "export_filter", None) or {}),
+                    **spec.export_filter,
                 },
             )]
-            legacy_key = getattr(spec, "legacy_key", None)
+            legacy_key = spec.legacy_key
             if legacy_key is not None:
                 selectors.append((
                     legacy_key,

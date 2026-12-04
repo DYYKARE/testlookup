@@ -2205,14 +2205,13 @@ async def delete_project_run_documents(
             live_session_ids.add(str(session_id))
         elif client_run_id and canonical_test_run_uuid(str(client_run_id)) in run_set:
             live_session_ids.add(str(session_id))
-    live_session_ids = sorted(live_session_ids)
 
     cand = _Candidates(
         purge_run_ids=run_ids,
         purge_run_strs=run_strs,
         purge_tc_strs=[],
         raw_run_strs=run_strs,
-        raw_live_session_ids=live_session_ids,
+        raw_live_session_ids=sorted(live_session_ids),
         artifact_prefixes=[],
         artifact_pipeline_strs=set(),
         evidence_artifact_ids=[],

@@ -158,7 +158,7 @@ async def test_only_server_session_ids_are_used_for_live_events():
         assert mongo.filters[collection] == [{
             "project_id": str(project_id),
             "retention_scope": "project_session",
-            "session_id": {"$in": [str(r) for r in runs]},
+            "session_id": {"$in": sorted(str(r) for r in runs)},
         }]
 
 
