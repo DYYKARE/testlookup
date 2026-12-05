@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -417,6 +418,60 @@ def test_opted_in_signal_evidence_gates_the_release_manifest() -> None:
     jobs = _workflow(RELEASE)["jobs"]
     assert "vars.REQUIRE_RELEASE_SIGNAL_GATE" in jobs["functional-verification"]["with"]["verify_signals"]
     assert "functional-verification" in jobs["promote"]["needs"]
+
+
+def test_manual_release_repeats_attest_every_attempt(tmp_path) -> None:
+    workflow = _workflow(WORKFLOWS / "release-e2e.yml")
+    triggers = workflow.get("on", workflow.get(True))
+    repeat = triggers["workflow_dispatch"]["inputs"]["repeat"]
+    assert repeat["options"] == ["1", "2", "3"]
+    assert repeat["default"] == "1"
+    assert "repeat" not in triggers["workflow_call"]["inputs"]
+    steps = workflow["jobs"]["regression"]["steps"]
+    run = next(step for step in steps if "e2e-runner/release_campaign.py" in step.get("run", ""))
+    attest = next(step for step in steps if step.get("id") == "attest")
+    assert run["env"]["REPEAT"] == attest["env"]["REPEAT"] == "${{ inputs.repeat || '1' }}"
+    assert '--repeat "$REPEAT"' in run["run"]
+
+    manifest_file = tmp_path / "verified" / "release-manifest.json"
+    manifest_file.parent.mkdir()
+    candidate = "a" * 40
+    manifest_file.write_text(json.dumps({"source_sha": candidate}), encoding="utf-8")
+    digest = hashlib.sha256(manifest_file.read_bytes()).hexdigest()
+    release_dir = tmp_path / "release-results"
+    output = tmp_path / "workflow-output"
+    script = attest["run"].splitlines()[1:-1]
+
+    def write_report(directory: Path, verdict: str) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        report = {"manifest_hash": digest, "observed_build": {"revision": candidate}, "verdict": verdict}
+        (directory / "results.json").write_text(json.dumps(report), encoding="utf-8")
+
+    def run_attestation(count: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-c", "\n".join(script)],
+            cwd=tmp_path,
+            env={**os.environ, "VERIFY_SIGNALS": "false", "REPEAT": count, "GITHUB_OUTPUT": str(output)},
+            capture_output=True,
+            text=True,
+        )
+
+    write_report(release_dir, "GO")
+    assert run_attestation("1").returncode == 0
+    assert output.read_text(encoding="utf-8") == f"manifest_sha256={digest}\n"
+    output.unlink()
+
+    first, second = (release_dir / "iterations" / name for name in ("run-01", "run-02"))
+    write_report(first, "NO_GO")
+    write_report(second, "GO")
+    failed = run_attestation("2")
+    assert failed.returncode != 0
+    assert "run-01" in failed.stderr
+    assert not output.exists()
+
+    write_report(first, "GO")
+    assert run_attestation("2").returncode == 0
+    assert output.read_text(encoding="utf-8") == f"manifest_sha256={digest}\n"
 
 
 def test_crane_is_checksum_verified_before_it_runs_with_packages_write() -> None:

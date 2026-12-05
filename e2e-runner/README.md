@@ -90,9 +90,20 @@ exit code as `--suite-exit` and the operator's actual exit code as
 upgrade is the only pending obligation. Promotion still requires the verified
 upgrade result and the combined release verdict.
 
+## Repeat independent campaigns
+
+To check whether results hold across fresh stacks, set `repeat` to `2` or `3` when dispatching **Release functional verification**. Use `regression` or `full` for release evidence. The equivalent command on a runner with Podman and access to the verified images and Actions artifacts is
+
+```bash
+python e2e-runner/release_campaign.py --manifest /path/to/release-manifest.json \
+  --tier regression --repeat 3 --out /path/to/new-results
+```
+
+Every iteration uses the same verified candidate manifest and starts a fresh campaign, including its previous-build upgrade and rollback rehearsal. An iteration failure leaves the remaining iterations running and keeps the overall result failed. Find the progress record and summary at the output root. Each individual report is under `iterations/run-NN/`. Nightly and promotion runs use one campaign.
+
 ## Read the report
 
-For stability measurements, add `--repeat 10` to the ephemeral regression command. Use `python e2e-runner/history.py /path/to/repeated-results --out /path/to/stability.json` to summarize completed runs of the same manifest, target and tier. The reported times cover test execution and exclude provisioning.
+For stability measurements on one disposable stack, add `--repeat 10` to the ephemeral regression command. Use `python e2e-runner/history.py /path/to/repeated-results --out /path/to/stability.json` to summarize completed runs of the same manifest, target and tier. The reported times cover test execution and exclude provisioning.
 
 Start with index.html or summary.md, then results.json. Compare observed_build.revision with the verified manifest and check manifest_hash. Review each priority's blocked and retry counts. A retry pass is FLAKY. Local Playwright HTML, JSON, JUnit, client JUnit and private logs retain diagnostic detail under the run directory. Keep raw outputs private. Publish only public summary artifacts; use release-junit.xml for a sanitized CI test display.
 
