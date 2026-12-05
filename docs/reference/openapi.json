@@ -66171,7 +66171,7 @@
     },
     "/api/v1/auth/users": {
       "get": {
-        "description": "Return active users for assignee dropdowns (bounded).\n\nOnly the people the caller works with: users who share a project with\nthem, and themselves. An admin sees everyone.",
+        "description": "Return active users for assignee dropdowns (bounded).\n\nOnly the people the caller works with: users in projects the credential\ncan access, and themselves. An unrestricted admin sees everyone; a\nproject-bound API key sees only members of its bound project.",
         "operationId": "list_users_api_v1_auth_users_get",
         "parameters": [
           {

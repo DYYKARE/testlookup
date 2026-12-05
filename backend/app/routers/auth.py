@@ -14,7 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.agent_principals import is_agent
 from app.core.config import settings
-from app.core.deps import get_current_active_user, oauth2_scheme, require_interactive_session
+from app.core.deps import (
+    _api_key_bound_project,
+    get_accessible_project_ids,
+    get_current_active_user,
+    oauth2_scheme,
+    require_interactive_session,
+)
 from app.core.security import (
     AuthenticationAssurance,
     MFA_CHALLENGE_TOKEN_TYPE,
@@ -1192,23 +1198,27 @@ async def list_users(
 ):
     """Return active users for assignee dropdowns (bounded).
 
-    Only the people the caller works with: users who share a project with
-    them, and themselves. An admin sees everyone.
+    Only the people the caller works with: users in projects the credential
+    can access, and themselves. An unrestricted admin sees everyone; a
+    project-bound API key sees only members of its bound project.
     """
     # It returned every active user to anyone signed in, emails included,
     # members of other tenants' projects too (the UX redesign's browser E2E
     # pass, 2026-10-08).
     stmt = select(User).where(User.is_active == True)  # noqa: E712
-    if getattr(current_user.role, "value", current_user.role) != UserRole.ADMIN.value:
+    accessible_projects = await get_accessible_project_ids(db, current_user)
+    if accessible_projects is not None:
         from app.models.postgres import ProjectMember  # noqa: PLC0415
 
-        my_projects = select(ProjectMember.project_id).where(
-            ProjectMember.user_id == current_user.id
-        )
         co_members = select(ProjectMember.user_id).where(
-            ProjectMember.project_id.in_(my_projects)
+            ProjectMember.project_id.in_(accessible_projects)
         )
-        stmt = stmt.where(or_(User.id == current_user.id, User.id.in_(co_members)))
+        # The owner of a project key can be an instance admin without being a
+        # member. Do not widen that credential's directory with the owner row.
+        if _api_key_bound_project(current_user) is not None:
+            stmt = stmt.where(User.id.in_(co_members))
+        else:
+            stmt = stmt.where(or_(User.id == current_user.id, User.id.in_(co_members)))
     result = await db.execute(stmt.order_by(User.full_name).limit(limit))
     return result.scalars().all()
 
