@@ -36,27 +36,47 @@ spec:
       # The stock image starts with its own UID: the only account with the
       # anyuid SCC (serviceaccount-anyuid.yaml).
       serviceAccountName: testlookup-anyuid
-      containers:
-        - name: mongo
-          image: mongo:7
-          # Authentication is on when testlookup-secrets holds a root user, and
-          # off (as before) when it does not: the keys are optional. The image
-          # creates the user only on an EMPTY data directory, so never add the
-          # keys by hand on an install with data: the deploy script does it
-          # safely (ENABLE_MONGO_AUTH in openshiftsetup/artifactory.env.example).
+      # Required Secret references stop pod creation when a key is absent. The
+      # init container also rejects present-but-empty values before MongoDB can
+      # listen, so NetworkPolicy is defense in depth rather than authentication.
+      initContainers:
+        - name: validate-mongo-credentials
+          image: busybox:1.36
+          command:
+            - sh
+            - -ec
+            - >-
+              test -n "$MONGO_INITDB_ROOT_USERNAME" &&
+              test -n "$MONGO_INITDB_ROOT_PASSWORD"
           env:
             - name: MONGO_INITDB_ROOT_USERNAME
               valueFrom:
                 secretKeyRef:
                   name: testlookup-secrets
                   key: MONGO_ROOT_USERNAME
-                  optional: true
             - name: MONGO_INITDB_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: testlookup-secrets
                   key: MONGO_ROOT_PASSWORD
-                  optional: true
+      containers:
+        - name: mongo
+          image: mongo:7
+          # The image starts with authentication and creates this user on an
+          # EMPTY data directory. For an existing volume, the deploy script
+          # creates the user in the legacy running server before applying this
+          # required credential configuration.
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: testlookup-secrets
+                  key: MONGO_ROOT_USERNAME
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: testlookup-secrets
+                  key: MONGO_ROOT_PASSWORD
           ports:
             - containerPort: 27017
           volumeMounts:

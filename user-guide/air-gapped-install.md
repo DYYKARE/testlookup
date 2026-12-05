@@ -341,6 +341,11 @@ curl -f http://localhost:8000/health/ready
 
 ### 6b. Kubernetes
 
+The commands below are for a fresh install. If `mongo-data` already contains
+data from an unauthenticated release, read [Existing unauthenticated datastore
+volumes](#existing-unauthenticated-datastore-volumes) before creating or
+changing `testlookup-secrets` or applying the rendered manifest.
+
 ```bash
 kubectl create namespace testlookup
 
@@ -350,16 +355,30 @@ kubectl -n testlookup create secret docker-registry local-registry \
 kubectl -n testlookup patch serviceaccount default \
     -p '{"imagePullSecrets":[{"name":"local-registry"}]}'
 
-# Application secrets — generate your own; nothing is baked into the bundle.
+# Application and datastore secrets — generate once; nothing is baked in.
+app_secret="$(openssl rand -hex 32)"
+jwt_secret="$(openssl rand -hex 32)"
+postgres_password="$(openssl rand -base64 18 | tr -d '=/+')"
+mongo_username="testlookup_root"
+mongo_password="$(openssl rand -base64 18 | tr -d '=/+')"
+redis_password="$(openssl rand -base64 18 | tr -d '=/+')"
+minio_secret="$(openssl rand -base64 18 | tr -d '=/+')"
+webhook_secret="$(openssl rand -hex 32)"
 kubectl -n testlookup create secret generic testlookup-secrets \
-    --from-literal=APP_SECRET_KEY="$(openssl rand -hex 32)" \
-    --from-literal=JWT_SECRET_KEY="$(openssl rand -hex 32)" \
-    --from-literal=POSTGRES_PASSWORD="$(openssl rand -base64 18 | tr -d '=/+')" \
-    --from-literal=DATABASE_URL="postgresql+asyncpg://testlookup_user:<pg-password>@testlookup-postgres:5432/testlookup" \
-    --from-literal=MONGO_URI="mongodb://testlookup-mongo:27017" \
+    --from-literal=APP_SECRET_KEY="$app_secret" \
+    --from-literal=JWT_SECRET_KEY="$jwt_secret" \
+    --from-literal=POSTGRES_PASSWORD="$postgres_password" \
+    --from-literal=DATABASE_URL="postgresql+asyncpg://testlookup_user:${postgres_password}@testlookup-postgres:5432/testlookup" \
+    --from-literal=MONGO_ROOT_USERNAME="$mongo_username" \
+    --from-literal=MONGO_ROOT_PASSWORD="$mongo_password" \
+    --from-literal=MONGO_URI="mongodb://${mongo_username}:${mongo_password}@testlookup-mongo:27017/?authSource=admin" \
+    --from-literal=REDIS_PASSWORD="$redis_password" \
+    --from-literal=REDIS_URL="redis://:${redis_password}@testlookup-redis:6379/0" \
+    --from-literal=CELERY_BROKER_URL="redis://:${redis_password}@testlookup-redis:6379/0" \
+    --from-literal=CELERY_RESULT_BACKEND="redis://:${redis_password}@testlookup-redis:6379/1" \
     --from-literal=MINIO_ACCESS_KEY="testlookup_minio" \
-    --from-literal=MINIO_SECRET_KEY="$(openssl rand -base64 18 | tr -d '=/+')" \
-    --from-literal=WEBHOOK_SECRET="$(openssl rand -hex 32)"
+    --from-literal=MINIO_SECRET_KEY="$minio_secret" \
+    --from-literal=WEBHOOK_SECRET="$webhook_secret"
 
 backend_image="<registry>/testlookup/backend:<bundle-version>"
 had_backend=0
@@ -376,6 +395,70 @@ kubectl -n testlookup rollout status deploy/testlookup-backend --timeout=300s
 # Create the S3 buckets (idempotent; uses the pod's own MINIO_* settings).
 kubectl -n testlookup exec deploy/testlookup-backend -- python /app/scripts/s3_setup.py
 ```
+
+The rendered MongoDB and Valkey pods require these Secret keys and refuse to
+start when they are absent or empty. Their NetworkPolicy remains defense in
+depth; it is not the datastore authentication boundary.
+
+#### Existing unauthenticated datastore volumes
+
+Do not add MongoDB credentials to an old Secret and then apply the new manifest:
+the stock image cannot create its first user after the data directory is
+populated. For an install managed by
+`openshiftsetup/deploy-openshift-artifactory.sh`, take a backup, leave the old
+MongoDB pod running, and run the updated script with `ENABLE_MONGO_AUTH=true`.
+It creates and confirms the root user before changing the Secret, and aborts
+without applying the authenticated manifests if that cannot be done.
+
+For a manual bundle install, perform the same bounded cutover before applying
+the new rendered manifest. Scale down every workload admitted to MongoDB and
+suspend backups, create the user through the existing pod, and only then patch
+the complete MongoDB and Valkey credential sets:
+
+```bash
+kubectl -n testlookup patch cronjob testlookup-backup --type=merge \
+    -p '{"spec":{"suspend":true}}'
+kubectl -n testlookup scale --replicas=0 \
+    deployment/testlookup-backend \
+    deployment/testlookup-worker-critical \
+    deployment/testlookup-worker-ingestion \
+    deployment/testlookup-worker-ai \
+    deployment/testlookup-worker-default \
+    deployment/testlookup-worker-children \
+    deployment/testlookup-beat
+
+mongo_username="testlookup_root"
+mongo_password="$(openssl rand -base64 18 | tr -d '=/+')"
+redis_password="$(openssl rand -base64 18 | tr -d '=/+')"
+reply="$(printf '%s\n' \
+    "try { const a = db.getSiblingDB(\"admin\"); if (a.getUser(\"${mongo_username}\") === null) { a.createUser({user: \"${mongo_username}\", pwd: \"${mongo_password}\", roles: [{role: \"root\", db: \"admin\"}]}); } else { a.updateUser(\"${mongo_username}\", {pwd: \"${mongo_password}\"}); } print(\"TESTLOOKUP_ROOT_USER_READY\"); } catch (e) { print(\"TESTLOOKUP_ROOT_USER_FAILED\"); }" \
+    | kubectl -n testlookup exec -i deployment/testlookup-mongo -- mongosh --quiet)"
+case "$reply" in
+    *TESTLOOKUP_ROOT_USER_READY*) ;;
+    *) echo "MongoDB did not confirm the root user; stop before changing the Secret." >&2; exit 1 ;;
+esac
+
+b64() { printf '%s' "$1" | base64 | tr -d '\r\n'; }
+mongo_uri="mongodb://${mongo_username}:${mongo_password}@testlookup-mongo:27017/?authSource=admin"
+redis_url="redis://:${redis_password}@testlookup-redis:6379/0"
+credentials_patch="$(mktemp)"
+chmod 600 "$credentials_patch"
+trap 'rm -f "$credentials_patch"' EXIT
+printf '{"data":{"MONGO_ROOT_USERNAME":"%s","MONGO_ROOT_PASSWORD":"%s","MONGO_URI":"%s","REDIS_PASSWORD":"%s","REDIS_URL":"%s","CELERY_BROKER_URL":"%s","CELERY_RESULT_BACKEND":"%s"}}\n' \
+    "$(b64 "$mongo_username")" "$(b64 "$mongo_password")" "$(b64 "$mongo_uri")" \
+    "$(b64 "$redis_password")" "$(b64 "$redis_url")" "$(b64 "$redis_url")" \
+    "$(b64 "redis://:${redis_password}@testlookup-redis:6379/1")" \
+    > "$credentials_patch"
+kubectl -n testlookup patch secret testlookup-secrets --type=merge \
+    --patch-file "$credentials_patch"
+rm -f "$credentials_patch"
+trap - EXIT
+```
+
+Apply the new rendered manifest immediately, wait for MongoDB and Valkey to be
+ready, and then restore the application replicas and resume `testlookup-backup`.
+Until the authenticated pods are ready, do not start any workload admitted by
+the datastore NetworkPolicy.
 
 The MongoDB pod pulls `registry.internal/mongo:7`: mirror it first (§2a) or it
 stays in `ImagePullBackOff`.

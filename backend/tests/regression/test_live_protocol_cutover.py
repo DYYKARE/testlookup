@@ -488,9 +488,9 @@ def test_kubernetes_redis_has_aof_non_evictable_evidence_and_pvc(
     container = deployment["spec"]["template"]["spec"]["containers"][0]
     command = container["command"]
     if command[:2] == ["sh", "-c"]:
-        # The OpenShift overlay starts Valkey through `sh -c "exec valkey-server
-        # ..."` so it can add --requirepass when the Secret holds a password.
+        # The OpenShift overlay validates its required password before exec.
         command = command[2].split()
+        command = command[command.index("exec"):]
         assert command[:2] == ["exec", "valkey-server"]
     assert command[command.index("--appendonly") + 1] == "yes"
     assert command[command.index("--appendfsync") + 1] == "everysec"
