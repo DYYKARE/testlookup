@@ -11,8 +11,8 @@ Runners (behind the common interface):
 * :class:`NoRunner` — the ``type:"none"`` default. Always ``error`` "no
   runner configured". The Fixer can then only run shadow diagnostics.
 * :class:`DockerEphemeralRunner` — the flagship. Ephemeral container on the
-  worker: shallow clone at ref (scoped token in the clone argv only), apply
-  patch, run the command M times, destroy the workspace. CPU/mem/timeout
+  worker: acquire a ref through the connection-pinned GitHub archive API,
+  apply the patch, run the command M times, destroy the workspace. CPU/mem/timeout
   limits, ``--network=none`` by default, non-root user, no secret/DB mounts.
   Built via the ``docker`` CLI with a strict argv LIST — NEVER ``shell=True``
   and NEVER f-string-interpolating an untrusted test name/patch into a shell
@@ -31,18 +31,25 @@ pipeline agents, so they intentionally do not subclass ``BaseAgent``.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import os
+import posixpath
 import re
 import shlex
 import shutil
+import tarfile
 import tempfile
 import time
 import uuid
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Optional, Sequence
+from pathlib import PurePosixPath
+from typing import Any, BinaryIO, Iterator, Optional, Sequence
+from urllib.parse import quote, urljoin, urlsplit
 
+import httpx
 import structlog
 
 from app.agents.fixer.state import (
@@ -54,6 +61,7 @@ from app.agents.fixer.state import (
     ValidationSpec,
     is_valid_runner_image,
 )
+from app.core.http_client import create_integration_http_client
 from app.services.url_safety import IntegrationScope
 
 logger = structlog.get_logger("agents.fixer.runners")
@@ -71,12 +79,29 @@ _SHA_LIKE_RE = re.compile(r"^[0-9a-f]{7,40}$")
 # poisoned allowlist entry like ``-e`` smuggling extra docker flags).
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+_ARCHIVE_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_MAX_ARCHIVE_REDIRECTS = 5
+_MAX_ARCHIVE_DOWNLOAD_SECONDS = 120.0
+_MAX_ARCHIVE_DOWNLOAD_BYTES = 256 * 1024 * 1024
+_MAX_ARCHIVE_DECOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+_MAX_ARCHIVE_ENTRIES = 100_000
+_MAX_ARCHIVE_UNPACKED_BYTES = 1024 * 1024 * 1024
+
+_LOCAL_ONLY_GIT_OPTIONS = (
+    "-c", "protocol.allow=never",
+    "-c", "protocol.http.allow=never",
+    "-c", "protocol.https.allow=never",
+    "-c", "protocol.ssh.allow=never",
+    "-c", "protocol.git.allow=never",
+    "-c", "protocol.ext.allow=never",
+    "-c", "protocol.file.allow=always",
+)
+
 
 def redact_secrets(text: str, *secrets: Optional[str]) -> str:
     """Replace every known secret value in ``text`` with ``***``. Used on any
     captured output that can leave the runner (stored reasons are API-readable
-    via the fix-attempts endpoints — a clone error would otherwise echo the
-    token-bearing remote URL)."""
+    via the fix-attempts endpoints)."""
     out = text or ""
     for secret in secrets:
         if secret:
@@ -124,15 +149,417 @@ def build_command_tokens(command_template: str, test_selector: str) -> list[str]
 
 
 def build_clone_argv(repo_url: str, ref: str, workspace: str, token: Optional[str]) -> list[str]:
-    """Argv for the shallow clone. The scoped token is injected ONLY here (into
-    the remote URL), never into the container env. Returns a LIST; the caller
-    runs it with ``create_subprocess_exec`` (no shell)."""
-    url = repo_url
-    if token and repo_url.startswith("https://"):
-        # https://<token>@host/owner/repo.git — token confined to this argv.
-        url = "https://" + token + "@" + repo_url[len("https://"):]
+    """Argv for a local-only shallow clone used by fixture repositories.
+
+    Network repository acquisition belongs to the scoped archive transport,
+    never Git. Reject URL, UNC and scp-like forms, then disable every Git
+    protocol except ``file`` so config-based URL rewrites cannot reopen a
+    network path. ``token`` remains in the signature for caller compatibility
+    but is deliberately never placed in argv.
+    """
+    value = str(repo_url or "")
+    parsed = urlsplit(value)
+    if (
+        not value
+        or parsed.scheme
+        or parsed.netloc
+        or value.startswith(("//", "\\\\"))
+        or re.match(r"^[^/\\\\]+:", value)
+    ):
+        raise ValueError("remote repository URLs are not allowed for local Git acquisition")
     # ``--`` guards against a repo_url that begins with a dash.
-    return ["git", "clone", "--depth", "1", "--no-single-branch", "--", url, workspace]
+    return _local_git_argv(
+        "clone", "--depth", "1", "--no-single-branch", "--", value, workspace,
+    )
+
+
+def _local_git_argv(*args: str) -> list[str]:
+    """Run a Git helper with network protocols disabled."""
+    return ["git", *_LOCAL_ONLY_GIT_OPTIONS, *args]
+
+
+def _isolated_git_environment(control_dir: str, workspace: str) -> dict[str, str]:
+    """Build an environment that cannot inherit host or repository Git config."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith("GIT_")
+    }
+    env.update({
+        "HOME": control_dir,
+        "XDG_CONFIG_HOME": control_dir,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_COUNT": "0",
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_CEILING_DIRECTORIES": os.path.realpath(workspace),
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_ALLOW_PROTOCOL": "file",
+    })
+    return env
+
+
+@contextmanager
+def _staged_candidate_patch(patch: str, control_dir: str) -> Iterator[str]:
+    """Stage a 0600 patch outside repository-controlled files, then remove it."""
+    patch_fd, patch_path = tempfile.mkstemp(
+        prefix="candidate-", suffix=".patch", dir=control_dir,
+    )
+    try:
+        with os.fdopen(patch_fd, "w", encoding="utf-8") as patch_file:
+            patch_file.write(patch)
+        yield patch_path
+    finally:
+        try:
+            os.remove(patch_path)
+        except FileNotFoundError:
+            pass
+
+
+def _http_origin(url: str) -> tuple[str, str, int]:
+    """Return a normalized HTTP origin or reject a non-HTTP archive target."""
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError("repository archive target must be an HTTP(S) origin without userinfo")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        raise ValueError("repository archive target has an invalid port") from exc
+    return parsed.scheme, parsed.hostname.lower(), port
+
+
+class _BoundedArchiveReader:
+    """Expose at most ``limit`` decoded bytes to the tar parser.
+
+    The extra byte requested at the boundary distinguishes an exact-size
+    stream from an oversized one without allowing an unbounded source read.
+    """
+
+    def __init__(self, source: BinaryIO, limit: int) -> None:
+        if limit < 0:
+            raise ValueError("repository archive decompressed limit must be non-negative")
+        self._source = source
+        self._remaining = limit
+
+    def read(self, size: int = -1) -> bytes:
+        permitted = self._remaining + 1
+        read_size = permitted if size is None or size < 0 else min(size, permitted)
+        chunk = self._source.read(read_size)
+        if len(chunk) > self._remaining:
+            raise RuntimeError(
+                "repository archive exceeded its decompressed size limit"
+            )
+        self._remaining -= len(chunk)
+        return chunk
+
+
+async def _download_repository_archive(
+    archive_url: str,
+    ref: str,
+    token: Optional[str],
+    destination: str,
+) -> None:
+    """Download one repository tarball through GitHub-scoped pinned sockets.
+
+    Redirects are followed explicitly so every hop uses the same scoped
+    transport. The credential is retained only for HTTPS requests to the
+    configured origin; cross-origin archive links must be self-authorizing.
+    An outer deadline bounds the complete redirect and body-download sequence.
+    """
+    initial_url = f"{archive_url.rstrip('/')}/{quote(ref or 'main', safe='')}"
+    credential_origin = _http_origin(initial_url)
+    current_url = initial_url
+    base_headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "TestLookup/1.0",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    try:
+        async with asyncio.timeout(_MAX_ARCHIVE_DOWNLOAD_SECONDS):
+            async with create_integration_http_client(
+                scope=IntegrationScope.GITHUB,
+                timeout=httpx.Timeout(_MAX_ARCHIVE_DOWNLOAD_SECONDS, connect=10.0),
+            ) as client:
+                for redirect_count in range(_MAX_ARCHIVE_REDIRECTS + 1):
+                    current_origin = _http_origin(current_url)
+                    headers = dict(base_headers)
+                    if (
+                        token
+                        and current_origin == credential_origin
+                        and current_origin[0] == "https"
+                    ):
+                        headers["Authorization"] = f"Bearer {token}"
+
+                    async with client.stream(
+                        "GET", current_url, headers=headers, follow_redirects=False,
+                    ) as response:
+                        if response.status_code in _ARCHIVE_REDIRECT_STATUSES:
+                            location = response.headers.get("location")
+                            if not location:
+                                raise RuntimeError(
+                                    "repository archive redirect omitted its location"
+                                )
+                            if redirect_count >= _MAX_ARCHIVE_REDIRECTS:
+                                raise RuntimeError(
+                                    "repository archive exceeded its redirect limit"
+                                )
+                            next_url = urljoin(str(response.url), location)
+                            next_origin = _http_origin(next_url)
+                            if (
+                                current_origin[0] == "https"
+                                and next_origin[0] != "https"
+                            ):
+                                raise RuntimeError(
+                                    "repository archive refused an HTTPS downgrade"
+                                )
+                            current_url = next_url
+                            continue
+                        if response.status_code != 200:
+                            raise RuntimeError(
+                                f"repository archive HTTP {response.status_code}"
+                            )
+
+                        declared = response.headers.get("content-length")
+                        if declared:
+                            try:
+                                declared_bytes = int(declared)
+                            except ValueError as exc:
+                                raise RuntimeError(
+                                    "repository archive had an invalid content length"
+                                ) from exc
+                            if not 0 <= declared_bytes <= _MAX_ARCHIVE_DOWNLOAD_BYTES:
+                                raise RuntimeError(
+                                    "repository archive exceeded its download limit"
+                                )
+
+                        downloaded = 0
+                        with open(destination, "wb") as archive_file:
+                            async for chunk in response.aiter_bytes():
+                                downloaded += len(chunk)
+                                if downloaded > _MAX_ARCHIVE_DOWNLOAD_BYTES:
+                                    raise RuntimeError(
+                                        "repository archive exceeded its download limit"
+                                    )
+                                archive_file.write(chunk)
+                        return
+    except TimeoutError as exc:
+        raise RuntimeError(
+            "repository archive exceeded its download time limit"
+        ) from exc
+
+    raise RuntimeError("repository archive could not be downloaded")
+
+
+def _archive_path_parts(member: tarfile.TarInfo) -> tuple[str, ...]:
+    """Return one unambiguous POSIX member path without normalizing input."""
+    name = member.name
+    if not name or "\x00" in name or "\\" in name:
+        raise RuntimeError("repository archive contained an invalid path")
+    if name.endswith("/"):
+        if not member.isdir() or name.endswith("//"):
+            raise RuntimeError("repository archive contained an ambiguous path")
+        name = name[:-1]
+    if not name or name.startswith("/") or posixpath.normpath(name) != name:
+        raise RuntimeError("repository archive contained an ambiguous path")
+    parts = PurePosixPath(name).parts
+    if not parts or any(part in {"", ".", ".."} for part in parts):
+        raise RuntimeError("repository archive contained an invalid path")
+    return parts
+
+
+def _path_within_repository(repository_root: str, parts: tuple[str, ...]) -> str:
+    """Resolve a stripped archive path and require it to stay in the final root."""
+    root = os.path.abspath(repository_root)
+    target = os.path.abspath(os.path.join(root, *parts))
+    try:
+        contained = os.path.commonpath((root, target)) == root
+    except ValueError:
+        contained = False
+    if not contained:
+        raise RuntimeError("repository archive path escaped the repository root")
+    return target
+
+
+def _validate_archive_symlink(
+    member: tarfile.TarInfo,
+    relative_parts: tuple[str, ...],
+    repository_root: str,
+) -> None:
+    """Validate a symlink as it will resolve after the outer root is stripped."""
+    linkname = member.linkname
+    if (
+        not linkname
+        or "\x00" in linkname
+        or "\\" in linkname
+        or linkname.startswith("/")
+        or posixpath.normpath(linkname) != linkname
+    ):
+        raise RuntimeError("repository archive contained an unsafe link")
+    relative_parent = (
+        posixpath.join(*relative_parts[:-1]) if len(relative_parts) > 1 else "."
+    )
+    resolved = posixpath.normpath(posixpath.join(relative_parent, linkname))
+    if resolved == ".." or resolved.startswith("../") or resolved.startswith("/"):
+        raise RuntimeError("repository archive link escaped the repository root")
+    resolved_parts = () if resolved == "." else PurePosixPath(resolved).parts
+    if any(part.casefold() == ".git" for part in resolved_parts):
+        raise RuntimeError("repository archive link targeted Git metadata")
+    _path_within_repository(repository_root, resolved_parts)
+
+
+def _validate_materialized_repository(repository_root: str) -> None:
+    """Recheck extracted links and Git metadata at the final filesystem boundary."""
+    root = os.path.realpath(repository_root)
+    for current, directories, files in os.walk(root, followlinks=False):
+        for name in [*directories, *files]:
+            if name.casefold() == ".git":
+                raise RuntimeError("repository archive contained embedded Git metadata")
+            path = os.path.join(current, name)
+            if not os.path.islink(path):
+                continue
+            resolved = os.path.realpath(path)
+            try:
+                contained = os.path.commonpath((root, resolved)) == root
+            except ValueError:
+                contained = False
+            if not contained:
+                raise RuntimeError("repository archive link escaped the repository root")
+
+
+def _extract_repository_archive(archive_path: str, workspace: str) -> None:
+    """Safely materialize one stripped repository root from a GitHub tarball."""
+    if (
+        not os.path.isdir(workspace)
+        or os.path.islink(workspace)
+        or os.listdir(workspace)
+    ):
+        raise RuntimeError("repository workspace must be an empty directory")
+    final_root = os.path.realpath(workspace)
+    staging = tempfile.mkdtemp(prefix="fixer-archive-")
+    try:
+        root: Optional[str] = None
+        entry_count = 0
+        unpacked = 0
+        seen_paths: set[tuple[str, ...]] = set()
+        non_directory_paths: set[tuple[str, ...]] = set()
+        parent_paths: set[tuple[str, ...]] = set()
+        # Decode the normal GitHub tarball format before the parser and bound
+        # every read from that decoded stream. Tar must not auto-decompress
+        # behind the limiter because it parses PAX/GNU metadata before yielding
+        # a member to the entry and stored-size checks below.
+        with open(archive_path, "rb") as compressed_archive:
+            with gzip.GzipFile(fileobj=compressed_archive, mode="rb") as decoded_archive:
+                bounded_archive = _BoundedArchiveReader(
+                    decoded_archive, _MAX_ARCHIVE_DECOMPRESSED_BYTES,
+                )
+                # Stream members so an oversized entry table is rejected without
+                # retaining attacker-controlled TarInfo objects for the whole archive.
+                with tarfile.open(fileobj=bounded_archive, mode="r|") as archive:
+                    for member in archive:
+                        entry_count += 1
+                        if entry_count > _MAX_ARCHIVE_ENTRIES:
+                            raise RuntimeError("repository archive exceeded its entry limit")
+                        if getattr(member, "sparse", None) is not None:
+                            raise RuntimeError("repository archive contained sparse metadata")
+                        if member.isfile():
+                            if member.size < 0:
+                                raise RuntimeError("repository archive contained an invalid size")
+                            unpacked += member.size
+                            if unpacked > _MAX_ARCHIVE_UNPACKED_BYTES:
+                                raise RuntimeError(
+                                    "repository archive exceeded its unpacked size limit"
+                                )
+                        elif not member.isdir() and not member.issym():
+                            # Git trees contain files, directories and symlinks. Hard
+                            # links and special devices have no repository-tree
+                            # meaning and introduce order- or host-dependent behavior.
+                            raise RuntimeError(
+                                "repository archive contained an unsupported entry type"
+                            )
+
+                        parts = _archive_path_parts(member)
+                        current_root = parts[0]
+                        if root is None:
+                            root = current_root
+                        elif current_root != root:
+                            raise RuntimeError(
+                                "repository archive must contain one repository root"
+                            )
+                        relative_parts = parts[1:]
+                        if not relative_parts:
+                            if not member.isdir():
+                                raise RuntimeError(
+                                    "repository archive root was not a directory"
+                                )
+                        elif any(part.casefold() == ".git" for part in relative_parts):
+                            raise RuntimeError(
+                                "repository archive contained embedded Git metadata"
+                            )
+
+                        _path_within_repository(final_root, relative_parts)
+                        if relative_parts in seen_paths:
+                            raise RuntimeError(
+                                "repository archive contained a duplicate path"
+                            )
+                        if any(
+                            relative_parts[:index] in non_directory_paths
+                            for index in range(1, len(relative_parts))
+                        ):
+                            raise RuntimeError(
+                                "repository archive contained a path collision"
+                            )
+                        if not member.isdir() and relative_parts in parent_paths:
+                            raise RuntimeError(
+                                "repository archive contained a path collision"
+                            )
+                        seen_paths.add(relative_parts)
+                        for index in range(1, len(relative_parts)):
+                            parent_paths.add(relative_parts[:index])
+                        if not member.isdir():
+                            non_directory_paths.add(relative_parts)
+                        if member.issym():
+                            _validate_archive_symlink(member, relative_parts, final_root)
+
+                        # Python's data filter rejects absolute/traversing paths,
+                        # devices, and links escaping the extraction destination.
+                        archive.extract(member, staging, filter="data")
+
+        if root is None:
+            raise RuntimeError("repository archive was empty")
+        source_root = os.path.join(staging, root)
+        if not os.path.isdir(source_root) or os.path.islink(source_root):
+            raise RuntimeError("repository archive root was not a directory")
+        _validate_materialized_repository(source_root)
+        for name in os.listdir(source_root):
+            shutil.move(os.path.join(source_root, name), os.path.join(workspace, name))
+        # Relative links keep their meaning when the outer archive directory is
+        # stripped; verify that exact final layout before any host Git command.
+        _validate_materialized_repository(workspace)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+async def _acquire_repository_archive(spec: ValidationSpec, workspace: str) -> None:
+    """Download and extract the network repository without invoking Git."""
+    archive_fd, archive_path = tempfile.mkstemp(prefix="fixer-source-", suffix=".tar")
+    os.close(archive_fd)
+    try:
+        await _download_repository_archive(
+            str(spec.repository_archive_url), spec.ref, spec.clone_token, archive_path,
+        )
+        _extract_repository_archive(archive_path, workspace)
+    finally:
+        try:
+            os.remove(archive_path)
+        except FileNotFoundError:
+            pass
 
 
 def build_docker_run_argv(
@@ -152,12 +579,12 @@ def build_docker_run_argv(
 
     Enforced: ``--rm`` (ephemeral), ``--network=none`` unless the policy
     opened egress, cpu/memory caps, non-root ``--user``, read-write bind of
-    ONLY the cloned workspace (no secret/DB mounts), and an in-container
+    ONLY the acquired workspace (no secret/DB mounts), and an in-container
     ``timeout`` wrapper so a hung test cannot outlive its budget.
 
     Hardening: every capability dropped, ``no-new-privileges`` (a setuid
     binary in the image cannot raise privileges), and a read-only root
-    filesystem. The clone, checkout and ``git apply`` all happen on the worker
+    filesystem. Repository acquisition and ``git apply`` happen on the worker
     BEFORE the container starts, so the container only needs to write where
     the test run writes: ``/work`` (the bind-mounted workspace, still
     read-write — pytest caches, ``__pycache__``, build output) and ``/tmp``
@@ -255,13 +682,21 @@ class DockerEphemeralRunner(ValidationRunner):
         except Exception:  # noqa: BLE001
             return False
 
-    async def _run(self, argv: list[str], *, timeout_s: int, cwd: Optional[str] = None) -> tuple[int, str]:
+    async def _run(
+        self,
+        argv: list[str],
+        *,
+        timeout_s: int,
+        cwd: Optional[str] = None,
+        env: Optional[dict[str, str]] = None,
+    ) -> tuple[int, str]:
         """Run an argv list (NO shell) and return (returncode, combined_output)."""
         proc = await asyncio.create_subprocess_exec(
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             cwd=cwd,
+            env=env,
         )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
@@ -297,63 +732,88 @@ class DockerEphemeralRunner(ValidationRunner):
             )
 
         workspace = tempfile.mkdtemp(prefix="fixer-ws-")
+        control_dir: Optional[str] = None
         try:
-            # 1. Shallow clone at ref — token confined to the clone argv.
-            #    Any captured output is redacted before it can leave the
-            #    runner: a clone failure echoes the token-bearing remote URL,
-            #    and the stored reason is API-readable.
-            clone_argv = build_clone_argv(spec.repo_url, spec.ref, workspace, spec.clone_token)
-            rc, out = await self._run(clone_argv, timeout_s=min(120, spec.timeout_s))
-            if rc != 0:
-                safe_out = redact_secrets(out, spec.clone_token)
-                return ValidationResult(
-                    status=RESULT_ERROR, runs=[], error=f"clone failed: {safe_out[-300:]}",
-                )
-            # Checkout the exact ref and VERIFY it took — validating the wrong
-            # ref would be dishonest. SHA-like refs need an explicit fetch
-            # under --depth 1 (shallow clones don't carry arbitrary SHAs).
-            if _SHA_LIKE_RE.match(spec.ref or ""):
-                rc, out = await self._run(
-                    ["git", "-C", workspace, "fetch", "--depth", "1", "origin", spec.ref],
-                    timeout_s=min(120, spec.timeout_s),
-                )
-                if rc == 0:
-                    rc, out = await self._run(
-                        ["git", "-C", workspace, "checkout", "--quiet", "FETCH_HEAD"],
-                        timeout_s=60,
-                    )
+            control_dir = tempfile.mkdtemp(prefix="fixer-control-")
+            if os.path.commonpath((
+                os.path.realpath(workspace), os.path.realpath(control_dir),
+            )) == os.path.realpath(workspace):
+                raise RuntimeError("Fixer control directory overlapped the workspace")
+            git_env = _isolated_git_environment(control_dir, workspace)
+
+            # 1. Materialize the requested ref. Production GitHub/GHE sources
+            #    use the connection-pinned integration transport for every
+            #    request and redirect. Plain local paths remain available for
+            #    fixture repositories, with every network Git protocol denied.
+            if spec.repository_archive_url:
+                await _acquire_repository_archive(spec, workspace)
             else:
+                clone_argv = build_clone_argv(
+                    spec.repo_url, spec.ref, workspace, spec.clone_token,
+                )
                 rc, out = await self._run(
-                    ["git", "-C", workspace, "checkout", "--quiet", spec.ref],
-                    timeout_s=60,
+                    clone_argv,
+                    timeout_s=min(120, spec.timeout_s),
+                    env=git_env,
                 )
-            if rc != 0:
-                safe_out = redact_secrets(out, spec.clone_token)
-                return ValidationResult(
-                    status=RESULT_ERROR, runs=[],
-                    error=f"checkout of ref {spec.ref!r} failed: {safe_out[-300:]}",
-                )
+                if rc != 0:
+                    safe_out = redact_secrets(out, spec.clone_token)
+                    return ValidationResult(
+                        status=RESULT_ERROR, runs=[], error=f"clone failed: {safe_out[-300:]}",
+                    )
+                # Local SHA-like refs still need an explicit shallow fetch.
+                if _SHA_LIKE_RE.match(spec.ref or ""):
+                    rc, out = await self._run(
+                        _local_git_argv(
+                            "-C", workspace, "fetch", "--depth", "1", "origin", spec.ref,
+                        ),
+                        timeout_s=min(120, spec.timeout_s),
+                        env=git_env,
+                    )
+                    if rc == 0:
+                        rc, out = await self._run(
+                            _local_git_argv(
+                                "-C", workspace, "checkout", "--quiet", "FETCH_HEAD",
+                            ),
+                            timeout_s=60,
+                            env=git_env,
+                        )
+                else:
+                    rc, out = await self._run(
+                        _local_git_argv(
+                            "-C", workspace, "checkout", "--quiet", spec.ref, "--",
+                        ),
+                        timeout_s=60,
+                        env=git_env,
+                    )
+                if rc != 0:
+                    safe_out = redact_secrets(out, spec.clone_token)
+                    return ValidationResult(
+                        status=RESULT_ERROR, runs=[],
+                        error=f"checkout of ref {spec.ref!r} failed: {safe_out[-300:]}",
+                    )
 
             # 2. Apply the candidate patch.
-            patch_path = os.path.join(workspace, ".fixer.patch")
-            with open(patch_path, "w", encoding="utf-8") as fh:
-                fh.write(spec.patch)
-            rc, out = await self._run(
-                ["git", "-C", workspace, "apply", "--verbose", patch_path],
-                timeout_s=60,
-            )
+            with _staged_candidate_patch(spec.patch, control_dir) as patch_path:
+                rc, out = await self._run(
+                    _local_git_argv(
+                        "apply", "--no-index", "--verbose", patch_path,
+                    ),
+                    timeout_s=60,
+                    cwd=workspace,
+                    env=git_env,
+                )
             if rc != 0:
                 return ValidationResult(
                     status=RESULT_ERROR, runs=[], error=f"patch did not apply: {out[-300:]}",
                 )
-            os.remove(patch_path)
 
             # Workspace ownership: the worker runs as the fixed non-root UID
             # 1000 (backend/Dockerfile useradd -u 1000) and the container runs
-            # with --user 1000:1000 (self._user default), so the clone is
+            # with --user 1000:1000 (self._user default), so the workspace is
             # already writable by the container user (pytest caches etc.).
             # The previous 0o777 tree walk let ANY local user inject code
-            # into the workspace between clone and run — deliberately removed.
+            # into the workspace before the run — deliberately removed.
 
             # 3. Run the command M times in ephemeral containers.
             command_tokens = build_command_tokens(
@@ -397,6 +857,8 @@ class DockerEphemeralRunner(ValidationRunner):
             return ValidationResult(status=RESULT_ERROR, runs=[], error=safe[:300])
         finally:
             shutil.rmtree(workspace, ignore_errors=True)
+            if control_dir is not None:
+                shutil.rmtree(control_dir, ignore_errors=True)
 
 
 # ── WorkflowDispatchRunner ───────────────────────────────────────────────────

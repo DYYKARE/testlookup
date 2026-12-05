@@ -669,7 +669,7 @@ def _what_was_run(runner_type: str, reruns: int, passed: int) -> str:
         )
     if runner_type == "docker":
         return (
-            f"The patch was applied to a fresh clone of the default branch and the test "
+            f"The patch was applied to a fresh archive of the default branch and the test "
             f"was rerun {reruns} times, each in a new throwaway container ({passed} passed)."
         )
     return (
