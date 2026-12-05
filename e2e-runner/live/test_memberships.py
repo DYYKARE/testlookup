@@ -21,7 +21,13 @@ async def read_mcp_projects(auth):
         async with ClientSession(*transport) as session:
             await session.initialize()
             result = await session.read_resource("testlookup://projects")
-            return json.loads(result.contents[0].text)
+            document = json.loads(result.contents[0].text)
+            assert isinstance(document, dict), "MCP project index must be a JSON object"
+            notice = document.get("untrusted_content_notice")
+            assert isinstance(notice, str) and notice, "MCP project index must label untrusted content"
+            projects = document.get("data")
+            assert isinstance(projects, list), "MCP project index data must be a project list"
+            return projects
 
 
 def test_project_memberships(project, role_client, tmp_path, monkeypatch):
