@@ -90,10 +90,14 @@ class TestIdentity:
 class ValidationSpec:
     """Immutable request handed to a :class:`ValidationRunner`."""
 
+    # ``repo_url`` is retained for local fixture repositories. Network-backed
+    # Docker validation uses ``repository_archive_url`` so acquisition stays
+    # on the GitHub integration's connection-pinned HTTP transport.
     repo_url: str
     ref: str
     patch: str
     test_identity: TestIdentity
+    repository_archive_url: Optional[str] = None
     reruns: int = 5
     timeout_s: int = 300
     env_allowlist: tuple[str, ...] = ()
@@ -105,7 +109,8 @@ class ValidationSpec:
     # Default is NO network in the sandbox; policy may open egress. Recorded
     # in the ledger when True.
     allow_network_egress: bool = False
-    # Short-lived clone token (injected ONLY into the clone argv, never env).
+    # Short-lived repository token (sent only as an HTTP Authorization header
+    # to the configured archive origin, never in subprocess argv or env).
     clone_token: Optional[str] = None
 
 
