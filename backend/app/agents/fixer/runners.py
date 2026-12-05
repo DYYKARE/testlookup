@@ -45,8 +45,9 @@ import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from io import RawIOBase
 from pathlib import PurePosixPath
-from typing import Any, BinaryIO, Iterator, Optional, Sequence
+from typing import Any, Iterator, Optional, Protocol, Sequence
 from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
@@ -234,20 +235,28 @@ def _http_origin(url: str) -> tuple[str, str, int]:
     return parsed.scheme, parsed.hostname.lower(), port
 
 
-class _BoundedArchiveReader:
+class _ArchiveSource(Protocol):
+    def read(self, size: int, /) -> bytes: ...
+
+
+class _BoundedArchiveReader(RawIOBase):
     """Expose at most ``limit`` decoded bytes to the tar parser.
 
     The extra byte requested at the boundary distinguishes an exact-size
     stream from an oversized one without allowing an unbounded source read.
     """
 
-    def __init__(self, source: BinaryIO, limit: int) -> None:
+    def __init__(self, source: _ArchiveSource, limit: int) -> None:
+        super().__init__()
         if limit < 0:
             raise ValueError("repository archive decompressed limit must be non-negative")
         self._source = source
         self._remaining = limit
 
-    def read(self, size: int = -1) -> bytes:
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int | None = -1) -> bytes:
         permitted = self._remaining + 1
         read_size = permitted if size is None or size < 0 else min(size, permitted)
         chunk = self._source.read(read_size)
