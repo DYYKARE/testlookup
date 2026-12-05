@@ -43,7 +43,7 @@ import tempfile
 import time
 import uuid
 from abc import ABC, abstractmethod
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from io import RawIOBase
 from pathlib import PurePosixPath
@@ -165,7 +165,7 @@ def build_clone_argv(repo_url: str, ref: str, workspace: str, token: Optional[st
         or parsed.scheme
         or parsed.netloc
         or value.startswith(("//", "\\\\"))
-        or re.match(r"^[^/\\\\]+:", value)
+        or re.match(r"^[^/\\]+:", value)
     ):
         raise ValueError("remote repository URLs are not allowed for local Git acquisition")
     # ``--`` guards against a repo_url that begins with a dash.
@@ -212,10 +212,8 @@ def _staged_candidate_patch(patch: str, control_dir: str) -> Iterator[str]:
             patch_file.write(patch)
         yield patch_path
     finally:
-        try:
+        with suppress(FileNotFoundError):
             os.remove(patch_path)
-        except FileNotFoundError:
-            pass
 
 
 def _http_origin(url: str) -> tuple[str, str, int]:
@@ -236,7 +234,8 @@ def _http_origin(url: str) -> tuple[str, str, int]:
 
 
 class _ArchiveSource(Protocol):
-    def read(self, size: int, /) -> bytes: ...
+    def read(self, size: int, /) -> bytes:
+        raise NotImplementedError
 
 
 class _BoundedArchiveReader(RawIOBase):
@@ -565,10 +564,8 @@ async def _acquire_repository_archive(spec: ValidationSpec, workspace: str) -> N
         )
         _extract_repository_archive(archive_path, workspace)
     finally:
-        try:
+        with suppress(FileNotFoundError):
             os.remove(archive_path)
-        except FileNotFoundError:
-            pass
 
 
 def build_docker_run_argv(
