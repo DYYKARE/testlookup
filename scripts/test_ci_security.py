@@ -169,6 +169,7 @@ CYPRESS_BUNDLE = {
     "CVE-2026-4867", "CVE-2026-33671", "CVE-2026-69185", "CVE-2025-59343", "CVE-2026-76844", "CVE-2026-48779",
     # PR #564: published 2026-12 against the same binary (CI run 47186109572): cross-spawn,
     # engine.io, http-proxy-middleware, tar, websocket-driver and ws as bundled by Cypress.
+    "CVE-2026-137198",  # cross-spawn: Trivy's database added it after that run (CI run 47467553483)
     "CVE-2026-137199", "CVE-2026-137200", "CVE-2026-140102", "CVE-2026-140230", "CVE-2026-140231", "CVE-2026-140234",
     "CVE-2026-140235", "CVE-2026-140236", "CVE-2026-140238", "CVE-2026-140239", "CVE-2026-140240", "CVE-2026-140241",
     "CVE-2026-140242", "CVE-2026-140244", "CVE-2026-140245", "CVE-2026-140246", "CVE-2026-140247", "CVE-2026-140248",
