@@ -187,6 +187,20 @@ release the original response. Read the resulting Draft and its saved citations
 as an authorized project actor and check that the Draft still follows the
 normal review lifecycle. Use a separate request for readback.
 
+The release fixture has the two controls this needs, both off by default and
+reachable only on the disposable stack's private network. `POST
+/_release/generation-hold` holds the next grounded generation at the model,
+`GET` reports `entered` once the request is waiting there, and `DELETE`
+releases it (an abandoned hold releases itself after two minutes). A grounded
+prompt is answered with one Draft per evidence item, citing only that item.
+`POST /_release/semantic-index` turns the fixture's Chroma routes from 503
+into a small in-memory index for ten minutes, and `DELETE` clears it. Only
+the `knowledge_chunks` collections answer queries. No catalogued journey uses
+these controls yet: an indexed requirement on the disposable stack also needs
+the embedder switched to the fixture's Ollama route and a source the stack
+can sync, and that chain has not been run there. **TL-TCM-002** still covers
+refusal and the manual case only.
+
 Pilot triage and advisory release evidence read existing records and create
 no report jobs. Verify those reads on the paused profile. If the profile
 also uses legacy report generation, identify its separate admission control
