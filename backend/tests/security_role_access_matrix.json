@@ -273,6 +273,7 @@
  "POST /api/v1/reports/runs/{run_id}/share": ["QA_LEAD", "ADMIN"],
  "POST /api/v1/reviews/{review_id}/accept": ["QA_LEAD", "ADMIN"],
  "POST /api/v1/reviews/{review_id}/reject": ["QA_LEAD", "ADMIN"],
+ "POST /api/v1/runs/compare/report": ["QA_ENGINEER", "QA_LEAD", "ADMIN", "RELEASE_MANAGER", "DEVELOPER"],
  "POST /api/v1/runs/{run_id}/investigations": ["QA_ENGINEER", "QA_LEAD", "ADMIN"],
  "POST /api/v1/runs/{run_id}/recover-live": ["QA_ENGINEER", "QA_LEAD", "ADMIN"],
  "POST /api/v1/runs/{run_id}/release": ["QA_LEAD", "ADMIN"],

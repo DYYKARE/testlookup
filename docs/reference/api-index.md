@@ -503,6 +503,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/runs/compare` | Compare Two Runs | [Run Compare](api/run-compare.md) |
 | GET | `/api/v1/runs/compare/advisory` | Compare Run Advisory | [Run Compare](api/run-compare.md) |
 | GET | `/api/v1/runs/compare/latest` | Compare Latest Suite Runs | [Run Compare](api/run-compare.md) |
+| POST | `/api/v1/runs/compare/report` | Generate Run Compare Report | [Run Compare](api/run-compare.md) |
 | GET | `/api/v1/runs/failed-ids` | List Failed Run Ids | [Test Runs](api/test-runs.md) |
 | GET | `/api/v1/runs/failure-signatures` | Run Failure Signatures | [Test Runs](api/test-runs.md) |
 | DELETE | `/api/v1/runs/{run_id}` | Delete Run | [Test Runs](api/test-runs.md) |
@@ -775,4 +776,4 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/webhooks/minio` | Minio Webhook | [Webhooks](api/webhooks.md) |
 | POST | `/ws/events/{run_id}` | Ingest Live Event | [Live Reporting](api/live-reporting.md) |
 
-Total: **766 HTTP operations**, **648 paths**, **94 domain pages**.
+Total: **767 HTTP operations**, **649 paths**, **94 domain pages**.
