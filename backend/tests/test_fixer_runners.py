@@ -101,13 +101,12 @@ def test_docker_run_argv_opens_network_only_when_policy_allows():
     assert argv[argv.index("--network") + 1] == "bridge"
 
 
-def test_clone_argv_confines_token_to_the_url():
-    argv = build_clone_argv("https://github.com/o/r.git", "main", "/ws", "secret-token")
+def test_clone_argv_is_local_only_and_never_carries_token():
+    argv = build_clone_argv("/fixtures/repository", "main", "/ws", "secret-token")
     assert "git" == argv[0] and "clone" in argv
-    url = argv[-2]
-    assert url.startswith("https://secret-token@github.com/o/r.git")
-    # Token appears ONLY in the URL argv element, nowhere else.
-    assert sum("secret-token" in a for a in argv) == 1
+    assert "protocol.allow=never" in argv
+    assert "protocol.file.allow=always" in argv
+    assert not any("secret-token" in argument for argument in argv)
 
 
 # ── NoRunner + FakeRunner ────────────────────────────────────────────────────

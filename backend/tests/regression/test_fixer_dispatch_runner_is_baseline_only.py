@@ -331,7 +331,7 @@ def test_the_pull_request_body_says_what_the_docker_runner_ran():
         _candidate(), {"reruns": 5, "passed": 5}, "seed the rng", "/fixer/runs/x",
         runner_type="docker",
     )
-    assert "applied to a fresh clone" in body and "container" in body
+    assert "applied to a fresh archive" in body and "container" in body
     assert "5 times" in body and "5 passed" in body
     assert "not run" not in body.lower()
 
