@@ -89,6 +89,8 @@ class RecordingSession:
         self._check(stmt)
         names = [column.name for column in stmt.selected_columns]
         rows = self.rows.get(self._table(stmt), [])
+        if names == ["id", "run_id"]:
+            return _Result([(row.get("id"), row.get("run_id")) for row in rows])
         if names == ["id"] or names == ["run_id"]:
             return _Result([(row.get(names[0]),) for row in rows])
         return _Result([{name: row.get(name) for name in names} for row in rows])
@@ -154,10 +156,24 @@ class FakeCollection:
         self.calls = calls
 
     def _match(self, query: dict[str, Any]) -> list[dict[str, Any]]:
-        ((key, cond),) = query.items()
+        key, cond = next(
+            (name, value)
+            for name, value in query.items()
+            if isinstance(value, dict) and "$in" in value
+        )
         wanted = set(cond["$in"])
         assert len(wanted) <= vocab.MONGO_BATCH_DOCS, "one $in chunk holds at most MONGO_BATCH_DOCS keys"
-        return [doc for doc in self.docs if doc.get(key) in wanted]
+        equalities = {
+            name: value
+            for name, value in query.items()
+            if name != key
+        }
+        return [
+            doc
+            for doc in self.docs
+            if doc.get(key) in wanted
+            and all(doc.get(name) == value for name, value in equalities.items())
+        ]
 
     def find(self, query: dict[str, Any]) -> NoToListCursor:
         return NoToListCursor(self._match(query), self.calls, query)
@@ -194,6 +210,9 @@ class Spec:
     id_fields: Mapping[str, str] = field(default_factory=dict)
     project_field: Optional[str] = None
     slug_key: bool = False
+    export_project_scope: bool = False
+    export_filter: Mapping[str, str] = field(default_factory=dict)
+    export_key_aliases: bool = False
 
 
 class FakeObjectStore:
@@ -316,6 +335,7 @@ def test_a_release_window_counts_its_runs_and_names_the_release_in_the_manifest(
     assert "releases.project_id = " in sqls[2]                        # the path project's release only
     block = hx.history_block(window, {}, skipped=[], plan=None)
     assert block["window_days"] is None and block["release"] == {"id": str(release_id), "name": "2026.11"}
+    assert block["documents_schema_version"] == 2
     assert "release" not in hx.history_block(_window([uuid.uuid4()]), {}, skipped=[], plan=None)
 
 
@@ -406,7 +426,15 @@ def test_skipped_pipelines_and_their_stage_results_are_counted() -> None:
 # ── E-H3: documents (S-9) ───────────────────────────────────────────────────
 
 RAW = Spec("raw_allure_json", "test_run_id", "test_runs", id_fields={"test_case_id": "test_cases"})
-LIVE = Spec("live_execution_events", "run_id", "test_runs", slug_key=True)
+LIVE = Spec(
+    "live_execution_events",
+    "session_id",
+    "test_runs",
+    project_field="project_id",
+    export_project_scope=True,
+    export_filter={"retention_scope": "project_session"},
+    export_key_aliases=True,
+)
 PAYLOADS = Spec("ai_analysis_payloads", "test_case_id", "test_cases")
 PIPE_LOG = Spec("pipeline_event_log", "pipeline_run_id", "agent_pipeline_runs")
 
@@ -477,23 +505,74 @@ def test_a_document_is_scrubbed_and_its_ids_survive(monkeypatch: pytest.MonkeyPa
         str(run_id), str(case_id), str(project_id))
 
 
-def test_a_live_event_keyed_by_a_session_slug_travels_under_its_run(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_live_events_require_trusted_project_session_and_scope(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hx, "_mongo_specs", lambda: (LIVE,))
-    slug = "local-" + "slugRunAlpha"
-    run_id = uuid.uuid5(uuid.NAMESPACE_DNS, slug)          # stream_service.canonical_test_run_uuid
+    project_id = uuid.uuid4()
+    run_id = uuid.uuid4()
     other_run = uuid.uuid4()
-    db = RecordingSession({"live_sessions": [{"run_id": slug}, {"run_id": "local-" + "notInWindow"}]})
-    docs = [{"_id": "a", "run_id": slug, "session_id": slug, "kind": "step"},
-            {"_id": "b", "run_id": str(other_run), "kind": "step"},
-            {"_id": "c", "run_id": "local-" + "notInWindow", "kind": "step"}]
+    source_session = uuid.uuid4()
+    db = RecordingSession({
+        "live_sessions": [{"id": source_session, "run_id": str(run_id)}],
+    })
+    docs = [
+        {
+            "_id": "a",
+            "run_id": "build-42",
+            "session_id": str(source_session),
+            "project_id": str(project_id),
+            "retention_scope": "project_session",
+            "kind": "step",
+        },
+        {
+            "_id": "imported",
+            "run_id": "imported-build",
+            "session_id": str(other_run),
+            "project_id": str(project_id),
+            "retention_scope": "project_session",
+        },
+        {
+            "_id": "foreign",
+            "run_id": "build-42",
+            "session_id": str(run_id),
+            "project_id": str(uuid.uuid4()),
+            "retention_scope": "project_session",
+        },
+        {
+            "_id": "untrusted",
+            "run_id": "build-42",
+            "session_id": str(run_id),
+            "project_id": str(project_id),
+            "retention_scope": "legacy_unscoped",
+        },
+        {
+            "_id": "outside",
+            "run_id": "other",
+            "session_id": str(uuid.uuid4()),
+            "project_id": str(project_id),
+            "retention_scope": "project_session",
+        },
+    ]
     mongo = FakeMongo({"live_execution_events": docs})
-    members = _collect(hx.iter_documents(db, mongo, window=_window([run_id, other_run]), stats={}))
+    members = _collect(
+        hx.iter_documents(
+            db,
+            mongo,
+            window=_window([run_id, other_run], project_id),
+            stats={},
+        )
+    )
     lines = _lines(members, "documents/live_execution_events/")
-    # a slug-keyed event is written under its run's UUID string (the archive's key is always a run of the
-    # archive — G-C refuses a non-UUID key); the session outside the window does not travel at all
-    assert sorted(line["run_id"] for line in lines) == sorted([str(run_id), str(other_run)])
+    assert sorted(line["run_id"] for line in lines) == ["build-42", "imported-build"]
+    assert sorted(line["session_id"] for line in lines) == sorted([
+        str(run_id),
+        str(other_run),
+    ])
     (call,) = mongo.calls
-    assert sorted(call["query"]["run_id"]["$in"]) == sorted([str(run_id), str(other_run), slug])
+    assert call["query"] == {
+        "session_id": {"$in": [str(run_id), str(other_run), str(source_session)]},
+        "project_id": str(project_id),
+        "retention_scope": "project_session",
+    }
     assert any("FROM live_sessions" in _sql(statement) for statement in db.statements)
 
 
@@ -504,7 +583,7 @@ def test_the_real_mongo_specs_are_all_selectable() -> None:
     assert len(MONGO_COLLECTIONS) == 10
     for spec in MONGO_COLLECTIONS:
         assert spec.key_map in ("test_runs", "test_cases", "agent_pipeline_runs"), spec.collection
-        assert spec.key in ("test_run_id", "run_id", "test_case_id", "pipeline_run_id"), spec.collection
+        assert spec.key in ("test_run_id", "session_id", "test_case_id", "pipeline_run_id"), spec.collection
     from app.services.project_export_objects import ROOT_MINIO_PREFIX
 
     assert hx.OBJECT_ROOT == ROOT_MINIO_PREFIX

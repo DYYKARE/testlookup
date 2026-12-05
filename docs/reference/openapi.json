@@ -93250,13 +93250,13 @@
             }
           },
           {
-            "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+            "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
             "in": "query",
             "name": "include_ai_report",
             "required": false,
             "schema": {
               "default": true,
-              "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+              "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
               "title": "Include Ai Report",
               "type": "boolean"
             }
@@ -93445,13 +93445,13 @@
             }
           },
           {
-            "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+            "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
             "in": "query",
             "name": "include_ai_report",
             "required": false,
             "schema": {
               "default": true,
-              "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+              "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
               "title": "Include Ai Report",
               "type": "boolean"
             }
@@ -93501,6 +93501,99 @@
           }
         ],
         "summary": "Compare Latest Suite Runs",
+        "tags": [
+          "Run Compare"
+        ]
+      }
+    },
+    "/api/v1/runs/compare/report": {
+      "post": {
+        "description": "Explicitly generate or retrieve the AI comparison report for two runs.\n\nA signed-in user needs effective ``analysis.trigger`` permission in the\ntarget project. A scoped API key additionally needs ``project:write`` (or\n``project:admin``); legacy empty-scope keys keep their full-access behavior.\nExisting cached or queued reports are returned without starting duplicate\nwork.",
+        "operationId": "generate_run_compare_report_api_v1_runs_compare_report_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "left",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Left",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "right",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Right",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional suite scope; matched case-insensitively",
+            "in": "query",
+            "name": "suite_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional suite scope; matched case-insensitively",
+              "title": "Suite Name"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCompareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Generate Run Compare Report",
         "tags": [
           "Run Compare"
         ]

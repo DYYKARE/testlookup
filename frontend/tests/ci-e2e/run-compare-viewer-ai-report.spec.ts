@@ -1,9 +1,8 @@
 /**
  * D-0003 (GPT-6 exploratory, E2E-0003) on `/runs/compare?mode=latest&suite=Auth`, hermetic: a Viewer's
  * "Compare latest" on a pair with no saved AI report shows the diff and a note that no report exists yet,
- * "created when a QA engineer or above opens this comparison"; the server no longer generates a paid report
- * for a Viewer (`ai_report: null`). A Viewer still sees a report once one exists, and a QA engineer sees the
- * report and no note.
+ * names the project permission needed to request one; opening the page never generates a paid report
+ * (`ai_report: null`). A Viewer still sees a report once one exists, and a QA engineer sees a cached report.
  *
  * What a browser cannot prove: that no model call happened. The authoritative check is the backend regression
  * `backend/tests/regression/test_run_compare_viewer_does_not_generate.py` (the real handlers, the real
@@ -36,7 +35,7 @@ test('a Viewer on a pair with no AI report sees the diff and a note, never a rep
   const note = page.locator('[data-ai-report-not-generated]')
   await expect(note).toBeVisible()
   await expect(note).toContainText('No comparison report exists for these runs yet')
-  await expect(note).toContainText('QA engineer or above')
+  await expect(note).toContainText('analysis permission in this project')
   await expect(page.getByText('Comparison Report', { exact: true })).toHaveCount(0)
   // The comparison itself is served.
   await expect(page.locator('[data-delta-table]')).toBeVisible()
@@ -44,7 +43,7 @@ test('a Viewer on a pair with no AI report sees the diff and a note, never a rep
   await networkQuiet(page, api)
   const asked = requestsTo(api, LATEST)
   expect(asked.length).toBeGreaterThan(0)
-  // The page asks for the default (attach a report); the server decides by role.
+  // The page asks only to attach existing state; a miss stays read-only.
   expect(asked.every((line) => !line.includes('include_ai_report=false'))).toBe(true)
   assertHermetic(api, errors)
 })

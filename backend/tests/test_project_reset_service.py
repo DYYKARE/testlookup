@@ -294,7 +294,11 @@ class _MongoStub:
             if self._fail:
                 raise RuntimeError("mongo unavailable")
             self._journal.append(("mongo", name))
-            ((_field, cond),) = flt.items()
+            cond = next(
+                value
+                for value in flt.values()
+                if isinstance(value, dict) and "$in" in value
+            )
             return SimpleNamespace(deleted_count=len(cond["$in"]))
 
         return SimpleNamespace(delete_many=delete_many)
@@ -302,7 +306,7 @@ class _MongoStub:
 
 def _mongo_phase_db(*, project, run_ids, journal):
     """The ``_fake_db`` sequence with the Mongo phase's three reads (run ids,
-    pipeline ids, live-session slugs) between the count and the delete, and a
+    pipeline ids, live-session ids) between the count and the delete, and a
     one-page case stream. Every execute / commit is journaled."""
     results = iter([
         _Result(scalar=project),
