@@ -204,6 +204,8 @@ vulnerabilities:
   # e2e-runner image scan, CI run 47186109572). The lockfile copies of cross-spawn and ws
   # were fixed instead (cross-spawn 7.1.2, ws 7.5.14), so these entries cover the binary only.
   # cross-spawn (bundled)
+  - {id: CVE-2026-137198, statement: *cypress-bundle, expired_at: 2026-12-11,
+      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
   - {id: CVE-2026-137199, statement: *cypress-bundle, expired_at: 2026-12-11,
       paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
   # engine.io (bundled)
