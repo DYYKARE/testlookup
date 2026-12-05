@@ -388,7 +388,7 @@ def test_write_schema_field_bounds_422():
 
 def _purge_fixture(*, run_ages_days=(400,), policy=None):
     """A project with one (or more) runs, each with a test case, a pipeline
-    run, a live-session slug, and an uploads prefix."""
+    run, a live-session identity, and an uploads prefix."""
     events: list = []
     run_rows = []
     tc_rows = []
@@ -405,7 +405,10 @@ def _purge_fixture(*, run_ages_days=(400,), policy=None):
         run_rows=run_rows,
         tc_rows=tc_rows,
         pipeline_rows=pipeline_rows,
-        live_slugs=["slug-1"],
+        live_slugs=[(
+            uuid.UUID("dddddddd-0000-0000-0000-000000000001"),
+            "slug-1",
+        )],
         counts={"event_archive": 3, "access_audit": 2, "tc_audit": 1},
         delete_rowcounts={
             "test_runs": len(run_ages_days),
@@ -477,6 +480,15 @@ async def test_preview_writes_nothing_and_returns_all_count_keys():
     assert snapshot_collection.count_filters == [
         {"test_run_id": {"$in": ["aaaaaaaa-0000-0000-0000-000000000000"]}}
     ]
+    live_collection = mongo.collections["live_execution_events"]
+    assert live_collection.count_filters == [{
+        "project_id": str(PROJECT_ID),
+        "retention_scope": "project_session",
+        "session_id": {"$in": [
+            "aaaaaaaa-0000-0000-0000-000000000000",
+            "dddddddd-0000-0000-0000-000000000001",
+        ]},
+    }]
 
 
 async def test_preview_works_when_policy_disabled_or_missing():
@@ -590,10 +602,20 @@ async def test_cutoff_math_run_clock_vs_raw_events_clock():
     (filt,) = allure.delete_filters
     assert set(filt["test_run_id"]["$in"]) == {run_100, run_400}
 
-    # live_execution_events covers uuid keys AND the LiveSession slug.
+    # Live audit retention uses the trusted session UUID under the same raw
+    # clock. TestRun UUIDs cover imported history whose LiveSession row is
+    # deliberately excluded; the extra old session covers an active run.
     live = mongo.collections["live_execution_events"]
     (filt,) = live.delete_filters
-    assert set(filt["run_id"]["$in"]) == {run_100, run_400, "slug-1"}
+    assert filt == {
+        "project_id": str(PROJECT_ID),
+        "retention_scope": "project_session",
+        "session_id": {"$in": sorted({
+            run_100,
+            run_400,
+            "dddddddd-0000-0000-0000-000000000001",
+        })},
+    }
 
     # Only the 400d run row is deleted from Postgres.
     run_delete = next(

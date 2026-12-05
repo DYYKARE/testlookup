@@ -273,6 +273,7 @@
  "POST /api/v1/reports/runs/{run_id}/share": {"role": "QA_LEAD"},
  "POST /api/v1/reviews/{review_id}/accept": {"role": "QA_LEAD"},
  "POST /api/v1/reviews/{review_id}/reject": {"role": "QA_LEAD"},
+ "POST /api/v1/runs/compare/report": {"role": "QA_ENGINEER"},
  "POST /api/v1/runs/{run_id}/investigations": {"role": "QA_ENGINEER"},
  "POST /api/v1/runs/{run_id}/recover-live": {"role": "QA_ENGINEER"},
  "POST /api/v1/runs/{run_id}/release": {"role": "QA_LEAD"},

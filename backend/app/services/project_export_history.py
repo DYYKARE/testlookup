@@ -432,15 +432,19 @@ def _id_field_names(spec: Any) -> list[str]:
     return names
 
 
-def encode_document(spec: Any, doc: Mapping[str, Any], *, slugs: Optional[Mapping[str, str]] = None) -> bytes:
+def encode_document(
+    spec: Any,
+    doc: Mapping[str, Any],
+    *,
+    key_aliases: Optional[Mapping[str, str]] = None,
+) -> bytes:
     """One stored document as ONE relaxed Extended JSON line (with its ``\\n``, G-A's
     ``project_export_documents.encode_document``): ``_id`` removed, then ``scrub_document`` (S-9: ``redact_tree``
     + the phase-1 text / key pass). The fields the import rewrites or keys by — the spec's key and the
     uuid-shaped ``id_fields`` / ``kept_ids`` / ``run_fields`` / ``project_field`` — are ids, never secrets: they
-    are restored after the scrub so a scrubber can never break a document's join. A live event keyed by a
-    session SLUG (``slugs``: slug → canonical run id) is written under its run's UUID string — the archive's key
-    is always a run of the archive (G-C's import refuses a non-UUID key; G-A's validator accepts either). A BSON
-    type the archive does not carry raises ``UnsupportedDocumentType``."""
+    are restored after the scrub so a scrubber can never break a document's join. A trusted live-session UUID
+    in ``key_aliases`` is written under its TestRun UUID so the archive does not need the credential-bearing
+    ``live_sessions`` row. A BSON type the archive does not carry raises ``UnsupportedDocumentType``."""
     from app.services.project_export_documents import encode_document as encode_line
     from app.services.project_export_scrub import scrub_document
 
@@ -448,7 +452,11 @@ def encode_document(spec: Any, doc: Mapping[str, Any], *, slugs: Optional[Mappin
     scrubbed = scrub_document(body)
     key = body.get(spec.key)
     if isinstance(key, str):
-        scrubbed[spec.key] = (slugs or {}).get(key, key) if getattr(spec, "slug_key", False) else key
+        scrubbed[spec.key] = (
+            (key_aliases or {}).get(key, key)
+            if getattr(spec, "export_key_aliases", False)
+            else key
+        )
     for name in _id_field_names(spec):
         if _is_uuid_text(body.get(name)):
             scrubbed[name] = body[name]
@@ -472,42 +480,51 @@ async def _stream_ids(db: Any, statement: Any) -> AsyncIterator[list[str]]:
 
 
 async def live_session_keys(db: Any, window: RunWindow) -> dict[str, str]:
-    """``{session slug: canonical run id}`` of the source's live sessions whose run is in the window (read from
-    the EXCLUDED ``live_sessions`` rows, read-only): a live event is keyed by the CLIENT's run id (G-A's
-    ``canonical_run_uuid`` == ``stream_service.canonical_test_run_uuid``, asserted by G-A's guard)."""
+    """``{server session UUID: TestRun UUID}`` for sessions in the window.
+
+    Modern runs use ``LiveSession.id`` as ``TestRun.id``. Older runs derive the
+    TestRun UUID from the client slug. Both mappings are read under authenticated
+    project equality; imported history needs no mapping because its archived
+    session key is already its imported TestRun UUID.
+    """
     from app.services.project_export_documents import canonical_run_uuid as canonical_test_run_uuid
 
     sessions = _table("live_sessions")
     ids = window.id_set
     out: dict[str, str] = {}
     result = await db.stream(
-        select(sessions.c.run_id).where(sessions.c.project_id == window.project_id)
+        select(sessions.c.id, sessions.c.run_id).where(
+            sessions.c.project_id == window.project_id
+        )
         .execution_options(yield_per=vocab.CURSOR_BATCH_ROWS)
     )
     try:
         async for row in result:
-            slug = row[0]
-            if not slug:
-                continue
-            run_id = canonical_test_run_uuid(str(slug))
-            if run_id in ids and str(slug) != str(run_id):
-                out[str(slug)] = str(run_id)
+            session_id, client_run_id = row[0], row[1]
+            target = session_id if session_id in ids else (
+                canonical_test_run_uuid(str(client_run_id))
+                if client_run_id
+                else None
+            )
+            if target in ids:
+                out[str(session_id)] = str(target)
     finally:
         await result.close()
     return out
 
 
 async def document_key_chunks(
-    db: Any, spec: Any, window: RunWindow, *, slugs: Mapping[str, str],
+    db: Any, spec: Any, window: RunWindow, *, key_aliases: Mapping[str, str],
 ) -> AsyncIterator[list[str]]:
-    """The ``$in`` chunks of ``spec.key`` values (≤ ``MONGO_BATCH_DOCS`` each): window run ids (+ the live-session
-    slugs of window runs for a ``run_id`` key), a window run's case ids, or an exported pipeline's id — the
+    """The ``$in`` chunks of ``spec.key`` values (≤ ``MONGO_BATCH_DOCS`` each): window run ids (+ trusted source
+    session UUID aliases for a live-event key), a window run's case ids, or an exported pipeline's id — the
     case / pipeline ids streamed from the snapshot, never held as one list."""
     size = vocab.MONGO_BATCH_DOCS
     if spec.key_map == "test_runs":
         keys = [str(run_id) for run_id in window.run_ids]
-        if getattr(spec, "slug_key", False):
-            keys += sorted(slugs)
+        if getattr(spec, "export_key_aliases", False):
+            existing = set(keys)
+            keys += sorted(key for key in key_aliases if key not in existing)
         for start in range(0, len(keys), size):
             yield keys[start:start + size]
     elif spec.key_map in ("test_cases", "agent_pipeline_runs"):
@@ -518,6 +535,23 @@ async def document_key_chunks(
         raise ValueError(f"{spec.collection}: unknown key map {spec.key_map!r}")
 
 
+def document_filter(spec: Any, keys: list[str], window: RunWindow) -> dict[str, Any]:
+    """The Mongo selector for one export chunk.
+
+    Most collections are selected by their run/case/pipeline key.  A live
+    audit document additionally has to prove the authenticated source project
+    and trusted retention scope; neither equality may come from its body.
+    """
+    query: dict[str, Any] = {spec.key: {"$in": keys}}
+    if getattr(spec, "export_project_scope", False):
+        project_field = getattr(spec, "project_field", None)
+        if not project_field:
+            raise ValueError(f"{spec.collection}: project-scoped export needs project_field")
+        query[project_field] = str(window.project_id)
+    query.update(dict(getattr(spec, "export_filter", None) or {}))
+    return query
+
+
 def _mongo_specs() -> tuple[Any, ...]:
     from app.services.project_export_documents import MONGO_COLLECTIONS
 
@@ -525,16 +559,25 @@ def _mongo_specs() -> tuple[Any, ...]:
 
 
 async def count_documents(
-    db: Any, mongo: Any, window: RunWindow, *, slugs: Optional[Mapping[str, str]] = None,
+    db: Any, mongo: Any, window: RunWindow, *, key_aliases: Optional[Mapping[str, str]] = None,
 ) -> dict[str, int]:
     """``{collection: documents}`` the export would write (``count_documents`` per ``$in`` chunk)."""
-    if slugs is None:
-        slugs = await live_session_keys(db, window)
+    specs = _mongo_specs()
+    if key_aliases is None:
+        key_aliases = await live_session_keys(db, window) if any(
+            getattr(spec, "export_key_aliases", False) for spec in specs
+        ) else {}
     out: dict[str, int] = {}
-    for spec in _mongo_specs():
+    for spec in specs:
         total = 0
-        async for keys in document_key_chunks(db, spec, window, slugs=slugs):
-            total += int(await mongo[spec.collection].count_documents({spec.key: {"$in": keys}}))
+        async for keys in document_key_chunks(
+            db, spec, window, key_aliases=key_aliases
+        ):
+            total += int(
+                await mongo[spec.collection].count_documents(
+                    document_filter(spec, keys, window)
+                )
+            )
         out[spec.collection] = total
     return out
 
@@ -553,21 +596,30 @@ async def iter_documents(
     await ensure_pipeline_events_materialized(db, window)
     history = stats.setdefault("history", {})
     documents: dict[str, dict[str, int]] = history.setdefault("documents", {})
-    slugs = await live_session_keys(db, window)
+    specs = _mongo_specs()
+    key_aliases = await live_session_keys(db, window) if any(
+        getattr(spec, "export_key_aliases", False) for spec in specs
+    ) else {}
     total = 0
     if on_progress is not None:
-        total = sum((await count_documents(db, mongo, window, slugs=slugs)).values())
+        total = sum((await count_documents(
+            db, mongo, window, key_aliases=key_aliases
+        )).values())
         await on_progress("documents", 0, total)
     written = 0
-    for spec in _mongo_specs():
+    for spec in specs:
         writer = PartWriter(f"documents/{spec.collection}/")
         oversized = 0
         collection = mongo[spec.collection]
-        async for keys in document_key_chunks(db, spec, window, slugs=slugs):
-            cursor = collection.find({spec.key: {"$in": keys}}).sort("_id", 1).batch_size(vocab.MONGO_BATCH_DOCS)
+        async for keys in document_key_chunks(
+            db, spec, window, key_aliases=key_aliases
+        ):
+            cursor = collection.find(document_filter(spec, keys, window)).sort("_id", 1).batch_size(
+                vocab.MONGO_BATCH_DOCS
+            )
             async for doc in cursor:
                 try:
-                    line = encode_document(spec, doc, slugs=slugs)
+                    line = encode_document(spec, doc, key_aliases=key_aliases)
                 except UnsupportedDocumentType as exc:
                     _slog.warning("project_export_document_unsupported", collection=spec.collection,
                                   value_type=str(exc))
@@ -807,6 +859,8 @@ def _excluded_object_notes() -> tuple[str, ...]:
 def history_block(window: RunWindow, stats: dict[str, Any], *, skipped: list[dict[str, Any]],
                   plan: Optional[ObjectPlan]) -> dict[str, Any]:
     """The manifest's ``history`` block (contract §1.3)."""
+    from app.services.project_export_documents import DOCUMENTS_SCHEMA_VERSION
+
     history = stats.get("history") or {}
     rows = [dict(entry) for entry in skipped]
     for (entity, reason), count in sorted((plan.skipped if plan is not None else {}).items()):
@@ -821,6 +875,7 @@ def history_block(window: RunWindow, stats: dict[str, Any], *, skipped: list[dic
         "runs_over_cap": window.over_cap,
         "oldest_run_at": window.oldest_run_at.isoformat() if window.oldest_run_at else None,
         "newest_run_at": window.newest_run_at.isoformat() if window.newest_run_at else None,
+        "documents_schema_version": DOCUMENTS_SCHEMA_VERSION,
         "documents": dict(history.get("documents") or {}),
         "objects": dict(history.get("objects") or {"count": 0, "bytes": 0, "parts": 0}),
         "skipped": rows,
@@ -872,11 +927,10 @@ async def estimate(
             measured={"postgres": True, "documents": True, "objects": True},
         )
     measured = {"postgres": True, "documents": True, "objects": True}
-    slugs = await live_session_keys(db, window)
     prefixes = await run_prefixes(db, window)
     documents: Optional[dict[str, int]] = None
     try:
-        documents = await count_documents(db, mongo, window, slugs=slugs)
+        documents = await count_documents(db, mongo, window)
     except Exception as exc:  # noqa: BLE001 - an unreachable Mongo is "not measured", never 0
         measured["documents"] = False
         _slog.warning("project_export_estimate_unmeasured", store="documents", error_type=type(exc).__name__)
