@@ -14,6 +14,7 @@ import uuid
 import yaml
 from evidence import attach_logs
 from fakes_config import configure as configure_fixtures
+from worker_barrier import ENVIRONMENT as CONTROL_ENVIRONMENT, BarrierServer
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
@@ -193,6 +194,17 @@ def main():
                 [*compose, *arguments], cwd=directory, env=env, check=True, **kwargs
             )
 
+        def worker_barrier(control):
+            """Serve hold/release requests for this run's ingestion worker only."""
+            return BarrierServer(
+                control,
+                stop=lambda: invoke("stop", "--timeout", "30", "worker"),
+                start=lambda: invoke(
+                    "up", "-d", "--no-deps", "--no-recreate", "--wait",
+                    "--wait-timeout", str(args.startup_timeout), "worker",
+                ),
+            )
+
         try:
             invoke(
                 "up",
@@ -245,6 +257,8 @@ def main():
                         "TL_MCP=http://mcp:8002",
                         "-e",
                         "TL_MANIFEST=/candidate.json",
+                        "-e",
+                        CONTROL_ENVIRONMENT + "=/results/control",
                     ]
                     for role in ("VIEWER", "TESTER", "QA_ENGINEER", "QA_LEAD", "ADMIN"):
                         runner.extend(["-e", f"TL_USER_{role}={role.lower()}"])
@@ -256,16 +270,17 @@ def main():
                             folder if args.repeat == 1 else folder / f"run-{number:02}"
                         )
                         name = f"run-{number:02}"
-                        result = subprocess.run(
-                            [
-                                *runner,
-                                args.runner_image,
-                                "--out",
-                                "/results/" + name,
-                                "--tier",
-                                args.tier,
-                            ]
-                        )
+                        with worker_barrier(Path(staging) / "control"):
+                            result = subprocess.run(
+                                [
+                                    *runner,
+                                    args.runner_image,
+                                    "--out",
+                                    "/results/" + name,
+                                    "--tier",
+                                    args.tier,
+                                ]
+                            )
                         generated = Path(staging) / name
                         if not generated.is_dir():
                             raise RuntimeError(
@@ -307,7 +322,10 @@ def main():
             for role in ("VIEWER", "TESTER", "QA_ENGINEER", "QA_LEAD", "ADMIN"):
                 runner_env["TL_USER_" + role] = role.lower()
                 runner_env.pop("TL_TOKEN_" + role, None)
-            return subprocess.run(command, env=runner_env, cwd=ROOT).returncode
+            control = directory / "control"
+            runner_env[CONTROL_ENVIRONMENT] = str(control)
+            with worker_barrier(control):
+                return subprocess.run(command, env=runner_env, cwd=ROOT).returncode
         finally:
             invoke("down", "--volumes", "--remove-orphans", "--timeout", "10")
 

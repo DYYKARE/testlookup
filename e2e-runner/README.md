@@ -161,11 +161,25 @@ In a sealed profile, use the same operator record format for
 controls in the [offline model pack runbook](../user-guide/offline-model-pack.md).
 Retain the applicable network observations for both API and worker.
 
-For the Jenkins pause control, **TL-CLI-005** creates its own scoped key and
-submits an upload before revoking the key. An independent project session checks
-the accepted receipt and the one resulting run. The receipt can finish before
-the test revokes the key. During the operator rehearsal, record a genuinely
-pending receipt before revocation and verify the same task and run IDs afterward.
+The recovery record also needs a boolean `receipt_pending_at_revocation`. Set it
+to `true` only if an authorized read showed the accepted receipt in state
+`pending` both before and after the key was revoked. Set it to `false` if the
+receipt had already settled. The checker refuses a record without it and
+repeats the value in its output, so the owner can see which kind of recovery
+was observed.
+
+For the Jenkins pause control, **TL-CLI-005** creates its own scoped key, asks
+the orchestrator to hold this run's ingestion worker and waits for the
+acknowledgement, then submits an upload. An independent project session reads
+the receipt as `pending` before the key is revoked and again after. The
+revoked key is refused for a new upload and for the receipt. The test then
+asks for the worker's release and follows the same task and run IDs to one
+persisted run. The hold is a file handshake in the directory named by
+`TL_CONTROL_DIR` (`e2e-runner/worker_barrier.py`): `ephemeral.py` stops and
+starts only the `worker` service of its own Compose project and restarts it if
+the runner exits during a hold. Without that directory the case reports
+BLOCKED. During the operator rehearsal on the pilot profile, record the same
+observations with the profile's own controls.
 
 For grounded generation, hold the synthetic model response until the pause is
 effective for the pilot project. Confirm a fresh request is refused, then
