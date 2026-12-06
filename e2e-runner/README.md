@@ -170,7 +170,11 @@ was observed.
 
 For the Jenkins pause control, **TL-CLI-005** creates its own scoped key, asks
 the orchestrator to hold this run's ingestion worker and waits for the
-acknowledgement, then submits an upload. An independent project session reads
+acknowledgement, then submits an upload. While the worker is held, the API can
+answer 503 "Upload queue confirmation is unavailable" instead of 202; the test
+then repeats the same request with the same `Idempotency-Key`, which is the
+supported recovery, and requires every such answer to name the task that is
+finally accepted. An independent project session reads
 the receipt as `pending` before the key is revoked and again after. The
 revoked key is refused for a new upload and for the receipt. The test then
 asks for the worker's release and follows the same task and run IDs to one

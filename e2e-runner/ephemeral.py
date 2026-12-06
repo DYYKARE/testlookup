@@ -288,15 +288,6 @@ def main():
                             )
                         generated.rename(target)
                         attach_logs(target, invoke)
-                        if result.returncode:  # WIP-DIAGNOSTIC: remove before merge
-                            dump = invoke(
-                                "logs", "--no-color", "--tail", "4000", "backend",
-                                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                            )
-                            lines = (dump.stdout + dump.stderr).splitlines()
-                            hits = [i for i, line in enumerate(lines) if "unconfirmed" in line or "ingest/file" in line and " 503" in line]
-                            keep = sorted({j for i in hits for j in range(max(0, i - 25), i + 3)})
-                            print("WIP-BACKEND\n" + "\n".join(lines[j][:400] for j in keep[:160]), flush=True)
                         code = result.returncode
                         if code == 1 and args.defer_upgrade:
                             from merge_upgrade import pending_only_upgrade
