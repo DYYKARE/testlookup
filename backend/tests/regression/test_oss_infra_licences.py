@@ -192,8 +192,9 @@ def test_k8s_broker_is_valkey_under_the_redis_names(overlay):
     assert container["image"] == VALKEY
     assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}]
     command = container["command"]
-    if command[:2] == ["sh", "-c"]:  # OpenShift: `sh -c "exec valkey-server ..."`
-        command = command[2].split()[1:]
+    if command[:2] == ["sh", "-c"]:  # OpenShift validates the password before exec.
+        words = command[2].split()
+        command = words[words.index("exec") + 1:]
     assert command[0] in ("valkey-server", "redis-server")
 
 
