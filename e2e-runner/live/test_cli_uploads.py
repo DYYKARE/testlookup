@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import uuid
 
 import httpx
 import pytest
@@ -260,9 +261,24 @@ def test_revoked_jenkins_writer_preserves_accepted_receipt(project, role_client)
                 "project_id": project_id, "build_number": build,
                 "format": "junit", "run_ai": "false", "ci_provider": "jenkins",
             }
-            accepted = writer.post("ingest/file", data=data, files={"file": report})
-            assert accepted.status_code == 202, (accepted.status_code, accepted.text[:200])
+            # Stopping the worker can briefly disturb the private network, and
+            # the API then answers 503 with the reserved task ID because it
+            # could not confirm the queue write. The supported recovery is the
+            # same keyed request, which never reserves a second upload.
+            keyed = {"Idempotency-Key": uuid.uuid4().hex}
+            unconfirmed = set()
+            deadline = time.monotonic() + 30
+            while True:
+                accepted = writer.post("ingest/file", data=data, files={"file": report}, headers=keyed)
+                if accepted.status_code == 202:
+                    break
+                assert accepted.status_code == 503, (accepted.status_code, accepted.text[:200])
+                assert "queue confirmation is unavailable" in accepted.json()["detail"]
+                unconfirmed.add(accepted.headers["X-Upload-Task-ID"])
+                assert time.monotonic() < deadline, "The held upload was never accepted"
+                time.sleep(1)
             task = accepted.json()
+            assert unconfirmed <= {task["task_id"]}
             receipt_path = f'ingest/uploads/{task["task_id"]}'
             before = owner.get(receipt_path)
             assert before.status_code == 200
