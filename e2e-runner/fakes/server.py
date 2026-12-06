@@ -55,6 +55,7 @@ async def _wait_at_generation_hold():
     try:
         await asyncio.wait_for(generation_hold["release"].wait(), max(remaining, 0))
     except asyncio.TimeoutError:
+        # Nobody released the hold in time: let the generation continue.
         pass
     generation_hold["armed"] = False
 

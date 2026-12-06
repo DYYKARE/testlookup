@@ -84,7 +84,8 @@ def test_generation_hold_is_observable_and_released_only_on_request(origin):
     assert "test_cases" not in chat(origin, "Summarize this run as json")
     assert held.is_alive()
 
-    assert httpx.delete(hold).json() == {"armed": False, "entered": True}
+    released = httpx.delete(hold)
+    assert released.json() == {"armed": False, "entered": True}
     held.join(timeout=10)
     assert json.loads(result["body"])["test_cases"][0]["evidence_ids"] == ["EVIDENCE-1"]
     # The hold is single use: the next grounded request is answered at once.
@@ -103,7 +104,8 @@ def test_semantic_index_is_disabled_unless_armed(origin):
     assert httpx.get(route).status_code == 503
     assert httpx.post(origin + "/_release/semantic-index").json() == {"armed": True, "collections": {}}
     assert httpx.get(route).status_code == 200
-    assert httpx.delete(origin + "/_release/semantic-index").json() == {"armed": False, "collections": {}}
+    disarmed = httpx.delete(origin + "/_release/semantic-index")
+    assert disarmed.json() == {"armed": False, "collections": {}}
     assert httpx.get(route).status_code == 503
     assert httpx.get(origin + "/api/version").json() == {"version": "0.13.0"}
 
