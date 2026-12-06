@@ -9,6 +9,7 @@ contain breaking changes; [UPGRADING.md](UPGRADING.md) lists them).
 
 ### Added
 
+- Release journey **TL-TCM-003**: on the disposable stack, one grounded generation over an indexed synthetic requirement is held at the fixture model, generation is paused for the project, and a fresh request is refused while the first is still held. Once released, the admitted request saves one cited Draft that a second actor reads and approves through the normal review lifecycle. The pilot readiness checker now requires this case.
 - The pilot readiness checker binds an existing disposable release campaign, upgrade proof, deployment profile, recovery observations and applicable measured model results to one candidate. The disposable lane verifies that revoking a Jenkins uploader blocks fresh submissions while the accepted receipt stays readable.
 - Offline document connections use a bounded probe of the configured storage. Connection and sync failures report stable missing-object, timeout or unavailable states without recording provider or storage details. Grounded Draft and source preview distinguish unavailable retrieval from an empty result and keep dependency errors out of telemetry.
 - Run comparison surfaces advisory evidence for new skips, missing results, retry-to-pass and recorded quarantine or retirement changes. Reviewers can copy a scoped evidence brief from a current comparison.
