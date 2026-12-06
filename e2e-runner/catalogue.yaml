@@ -377,7 +377,7 @@
     "use_case": "UC-002",
     "eligibility": "ephemeral-only",
     "status": "implemented",
-    "oracle": "Revocation denies a new upload through that project key. The authorized project reader follows an accepted receipt to the original persisted run."
+    "oracle": "With this run's ingestion worker held by an acknowledged request, the accepted receipt reads pending before and after the key is revoked. Revocation denies a new upload and the receipt through that project key. After the acknowledged release, the authorized project reader follows the same receipt to the original persisted run."
   },
   {
     "id": "TL-MCP-002",

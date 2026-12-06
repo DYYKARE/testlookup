@@ -237,7 +237,8 @@ jobs:
           e2e-runner/upgrade_test.py e2e-runner/test_release_campaign.py e2e-runner/test_pilot_readiness.py
           e2e-runner/test_fixture_probe.py e2e-runner/test_bootstrap_admin.py
           e2e-runner/test_monitored_ephemeral.py e2e-runner/test_infrastructure_image_mirror.py
-          e2e-runner/test_release_image_copies_spec_imports.py
+          e2e-runner/test_release_image_copies_spec_imports.py e2e-runner/test_worker_barrier.py
+          e2e-runner/test_fixture_server.py
       - name: Build the reporter loaded by the Playwright fixture config
         working-directory: client/js
         run: |

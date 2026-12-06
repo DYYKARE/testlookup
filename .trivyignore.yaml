@@ -269,3 +269,18 @@ vulnerabilities:
   # ws (bundled)
   - {id: CVE-2026-140009, statement: *cypress-bundle, expired_at: 2026-12-11,
       paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  # 2026-12-05: five ids published after the block above, same bundle, same expiry.
+  # cross-spawn
+  - {id: CVE-2026-137197, statement: *cypress-bundle, expired_at: 2026-12-11,
+      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  # engine.io
+  - {id: CVE-2026-144306, statement: *cypress-bundle, expired_at: 2026-12-11,
+      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  # tar
+  - {id: CVE-2026-140229, statement: *cypress-bundle, expired_at: 2026-12-11,
+      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  # websocket-driver
+  - {id: CVE-2026-144302, statement: *cypress-bundle, expired_at: 2026-12-11,
+      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-144303, statement: *cypress-bundle, expired_at: 2026-12-11,
+      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}

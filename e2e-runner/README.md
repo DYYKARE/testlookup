@@ -90,9 +90,20 @@ exit code as `--suite-exit` and the operator's actual exit code as
 upgrade is the only pending obligation. Promotion still requires the verified
 upgrade result and the combined release verdict.
 
+## Repeat independent campaigns
+
+To check whether results hold across fresh stacks, set `repeat` to `2` or `3` when dispatching **Release functional verification**. Use `regression` or `full` for release evidence. The equivalent command on a runner with Podman and access to the verified images and Actions artifacts is
+
+```bash
+python e2e-runner/release_campaign.py --manifest /path/to/release-manifest.json \
+  --tier regression --repeat 3 --out /path/to/new-results
+```
+
+Every iteration uses the same verified candidate manifest and starts a fresh campaign, including its previous-build upgrade and rollback rehearsal. An iteration failure leaves the remaining iterations running and keeps the overall result failed. Find the progress record and summary at the output root. Each individual report is under `iterations/run-NN/`. Nightly and promotion runs use one campaign.
+
 ## Read the report
 
-For stability measurements, add `--repeat 10` to the ephemeral regression command. Use `python e2e-runner/history.py /path/to/repeated-results --out /path/to/stability.json` to summarize completed runs of the same manifest, target and tier. The reported times cover test execution and exclude provisioning.
+For stability measurements on one disposable stack, add `--repeat 10` to the ephemeral regression command. Use `python e2e-runner/history.py /path/to/repeated-results --out /path/to/stability.json` to summarize completed runs of the same manifest, target and tier. The reported times cover test execution and exclude provisioning.
 
 Start with index.html or summary.md, then results.json. Compare observed_build.revision with the verified manifest and check manifest_hash. Review each priority's blocked and retry counts. A retry pass is FLAKY. Local Playwright HTML, JSON, JUnit, client JUnit and private logs retain diagnostic detail under the run directory. Keep raw outputs private. Publish only public summary artifacts; use release-junit.xml for a sanitized CI test display.
 
@@ -150,17 +161,45 @@ In a sealed profile, use the same operator record format for
 controls in the [offline model pack runbook](../user-guide/offline-model-pack.md).
 Retain the applicable network observations for both API and worker.
 
-For the Jenkins pause control, **TL-CLI-005** creates its own scoped key and
-submits an upload before revoking the key. An independent project session checks
-the accepted receipt and the one resulting run. The receipt can finish before
-the test revokes the key. During the operator rehearsal, record a genuinely
-pending receipt before revocation and verify the same task and run IDs afterward.
+The recovery record also needs a boolean `receipt_pending_at_revocation`. Set it
+to `true` only if an authorized read showed the accepted receipt in state
+`pending` both before and after the key was revoked. Set it to `false` if the
+receipt had already settled. The checker refuses a record without it and
+repeats the value in its output, so the owner can see which kind of recovery
+was observed.
+
+For the Jenkins pause control, **TL-CLI-005** creates its own scoped key, asks
+the orchestrator to hold this run's ingestion worker and waits for the
+acknowledgement, then submits an upload. An independent project session reads
+the receipt as `pending` before the key is revoked and again after. The
+revoked key is refused for a new upload and for the receipt. The test then
+asks for the worker's release and follows the same task and run IDs to one
+persisted run. The hold is a file handshake in the directory named by
+`TL_CONTROL_DIR` (`e2e-runner/worker_barrier.py`): `ephemeral.py` stops and
+starts only the `worker` service of its own Compose project and restarts it if
+the runner exits during a hold. Without that directory the case reports
+BLOCKED. During the operator rehearsal on the pilot profile, record the same
+observations with the profile's own controls.
 
 For grounded generation, hold the synthetic model response until the pause is
 effective for the pilot project. Confirm a fresh request is refused, then
 release the original response. Read the resulting Draft and its saved citations
 as an authorized project actor and check that the Draft still follows the
 normal review lifecycle. Use a separate request for readback.
+
+The release fixture has the two controls this needs, both off by default and
+reachable only on the disposable stack's private network. `POST
+/_release/generation-hold` holds the next grounded generation at the model,
+`GET` reports `entered` once the request is waiting there, and `DELETE`
+releases it (an abandoned hold releases itself after two minutes). A grounded
+prompt is answered with one Draft per evidence item, citing only that item.
+`POST /_release/semantic-index` turns the fixture's Chroma routes from 503
+into a small in-memory index for ten minutes, and `DELETE` clears it. Only
+the `knowledge_chunks` collections answer queries. No catalogued journey uses
+these controls yet: an indexed requirement on the disposable stack also needs
+the embedder switched to the fixture's Ollama route and a source the stack
+can sync, and that chain has not been run there. **TL-TCM-002** still covers
+refusal and the manual case only.
 
 Pilot triage and advisory release evidence read existing records and create
 no report jobs. Verify those reads on the paused profile. If the profile
