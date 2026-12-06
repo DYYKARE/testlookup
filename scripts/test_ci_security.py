@@ -176,6 +176,9 @@ CYPRESS_BUNDLE = {
     "CVE-2026-140242", "CVE-2026-140244", "CVE-2026-140245", "CVE-2026-140246", "CVE-2026-140247", "CVE-2026-140248",
     "CVE-2026-140249", "CVE-2026-140250", "CVE-2026-140251", "CVE-2026-140252", "CVE-2026-140000", "CVE-2026-140001",
     "CVE-2026-140002", "CVE-2026-140003", "CVE-2026-140004", "CVE-2026-140005", "CVE-2026-140009",
+    # PR #569: Trivy's database added five more against the same binary (CI run 47601715299):
+    # cross-spawn, engine.io, tar and websocket-driver x2.
+    "CVE-2026-137197", "CVE-2026-144306", "CVE-2026-140229", "CVE-2026-144302", "CVE-2026-144303",
 }
 CYPRESS_LOCK = ROOT / "e2e-runner" / "reporters" / "js" / "package-lock.json"
 
