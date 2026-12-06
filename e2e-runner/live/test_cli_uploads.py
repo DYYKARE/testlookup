@@ -261,7 +261,7 @@ def test_revoked_jenkins_writer_preserves_accepted_receipt(project, role_client)
                 "format": "junit", "run_ai": "false", "ci_provider": "jenkins",
             }
             accepted = writer.post("ingest/file", data=data, files={"file": report})
-            assert accepted.status_code == 202
+            assert accepted.status_code == 202, (accepted.status_code, accepted.text[:200])
             task = accepted.json()
             receipt_path = f'ingest/uploads/{task["task_id"]}'
             before = owner.get(receipt_path)

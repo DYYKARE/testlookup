@@ -605,6 +605,13 @@ def main():
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
+        if client_process.returncode:  # WIP-DIAGNOSTIC: remove before merge
+            wanted = [
+                line for line in (directory / "pytest-private.log").read_text(
+                    encoding="utf-8", errors="replace").splitlines()
+                if line.startswith(("E  ", "FAILED", "ERROR")) or ".py:" in line[:60]
+            ]
+            print("WIP-DIAGNOSTIC\n" + "\n".join(line[:300] for line in wanted[:40]), flush=True)
         seen_clients = set()
         for test_case in ET.parse(xml).iter("testcase"):
             key = clients.get(test_case.get("name"))
