@@ -170,7 +170,11 @@ was observed.
 
 For the Jenkins pause control, **TL-CLI-005** creates its own scoped key, asks
 the orchestrator to hold this run's ingestion worker and waits for the
-acknowledgement, then submits an upload. An independent project session reads
+acknowledgement, then submits an upload. While the worker is held, the API can
+answer 503 "Upload queue confirmation is unavailable" instead of 202; the test
+then repeats the same request with the same `Idempotency-Key`, which is the
+supported recovery, and requires every such answer to name the task that is
+finally accepted. An independent project session reads
 the receipt as `pending` before the key is revoked and again after. The
 revoked key is refused for a new upload and for the receipt. The test then
 asks for the worker's release and follows the same task and run IDs to one
@@ -195,11 +199,17 @@ releases it (an abandoned hold releases itself after two minutes). A grounded
 prompt is answered with one Draft per evidence item, citing only that item.
 `POST /_release/semantic-index` turns the fixture's Chroma routes from 503
 into a small in-memory index for ten minutes, and `DELETE` clears it. Only
-the `knowledge_chunks` collections answer queries. No catalogued journey uses
-these controls yet: an indexed requirement on the disposable stack also needs
-the embedder switched to the fixture's Ollama route and a source the stack
-can sync, and that chain has not been run there. **TL-TCM-002** still covers
-refusal and the manual case only.
+the `knowledge_chunks` collections answer queries.
+
+**TL-TCM-003** uses both controls on the disposable stack. It files one
+synthetic requirement on the private Jira fixture, makes the fixture's model
+route the embedder (the stack has no model file for the built-in one, and the
+test leaves the fixture embedder in place), syncs the issue as a knowledge
+source and checks it is retrievable. It then holds one admitted generation at
+the model, pauses the project, sees a fresh request refused while the first is
+still held, releases it, and reads the saved Draft, batch, coverage and review
+lifecycle with a second actor. **TL-TCM-002** covers refusal and the manual
+case.
 
 Pilot triage and advisory release evidence read existing records and create
 no report jobs. Verify those reads on the paused profile. If the profile
@@ -240,8 +250,9 @@ Give the case a stable TL ID, priority, journey, area, role, tier and environmen
 
 **TL-GATE-003** checks advisory release evidence against a stored decision. **TL-AI-002** checks the scoped failure evidence read and confirms it does not create analysis.
 **TL-TCM-002** checks the paused grounded-generation boundary with authorized
-manual case readback and review. Successful generation still needs a supported
-semantic search and inference fixture or a measured approved model lane.
+manual case readback and review. **TL-TCM-003** checks a successful grounded
+generation admitted before the pause, against the release fixture's model and
+index. Neither measures a real model: that needs an approved model lane.
 **TL-FLAKY-002** checks that stored runs produce a sourced advisory skip and
 that an incompatible comparison returns insufficient evidence.
 

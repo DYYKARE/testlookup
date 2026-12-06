@@ -367,6 +367,19 @@
     "oracle": "A scoped Draft request is refused while generation is paused. Authorized authors and reviewers can still read and review a persisted manual case."
   },
   {
+    "id": "TL-TCM-003",
+    "title": "A grounded Draft admitted before a pause is saved, cited and reviewable",
+    "journey": "J09",
+    "priority": "P0",
+    "role": "QA_ENGINEER + QA_LEAD",
+    "area": "test-management",
+    "layer": "API",
+    "use_case": "UC-009",
+    "eligibility": "ephemeral-only",
+    "status": "implemented",
+    "oracle": "One grounded generation over an indexed synthetic requirement is held at the fixture model. Generation is paused for the project and a fresh request is refused while the first is still held. Once released, the admitted request saves one Draft that cites only that requirement's source, an independent reviewer reads the same Draft, batch and coverage, and the separate review lifecycle approves it."
+  },
+  {
     "id": "TL-CLI-005",
     "title": "Revoked Jenkins writer leaves its accepted upload recoverable",
     "journey": "J02",

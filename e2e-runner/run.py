@@ -72,6 +72,7 @@ LIVE_CLIENT_JOURNEYS = {
     "test_admin_delivery_retention": "TL-ADMIN-001",
     "test_managed_case_lifecycle": "TL-TCM-001",
     "test_grounded_draft_flag_pause_preserves_manual_case": "TL-TCM-002",
+    "test_paused_grounded_generation_keeps_admitted_draft": "TL-TCM-003",
     "test_project_memberships": "TL-ROLE-001",
     "test_jenkins_upload_receipt_replay": "TL-CLI-004",
     "test_revoked_jenkins_writer_preserves_accepted_receipt": "TL-CLI-005",

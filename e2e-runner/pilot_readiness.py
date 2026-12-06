@@ -20,7 +20,7 @@ from release_manifest import SCHEMA_VERSION, require_schema_version, validate_ma
 
 REQUIRED_JOURNEYS = (
     "TL-AI-002", "TL-CLI-004", "TL-CLI-005", "TL-DEPLOY-001",
-    "TL-GATE-003", "TL-TCM-001", "TL-TCM-002",
+    "TL-GATE-003", "TL-TCM-001", "TL-TCM-002", "TL-TCM-003",
 )
 OFFLINE_OUTCOMES = (
     "allowed_storage_succeeded",
