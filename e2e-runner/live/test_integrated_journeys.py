@@ -417,21 +417,15 @@ def test_admin_delivery_retention(project, role_client, receiver):
         201,
     )
     endpoint = "webhooks/" + hook["id"]
-    # WIP-DIAGNOSTIC: remove before merge (keep a plain bounded wait if it proves the cause)
-    started = time.monotonic()
-    polls = 0
-    while True:
-        polls += 1
-        seen = client.get(endpoint)
-        if seen.status_code == 200 or time.monotonic() - started > 30:
-            break
-        time.sleep(0.02)
-    with open("/tmp/wip-webhook.txt", "w", encoding="utf-8") as note:
-        note.write(
-            f"WIP-WEBHOOK visible={seen.status_code} polls={polls} "
-            f"ms={int((time.monotonic() - started) * 1000)}"
-        )
-    assert seen.status_code == 200, "The created webhook never became readable"
+    # The API commits after it has answered 201, and another of its processes
+    # can serve the next request first. A subscription that never becomes
+    # readable is still a failure.
+    until(
+        lambda: client.get(endpoint),
+        lambda seen: seen.status_code == 200,
+        "the created webhook to be readable",
+        seconds=30,
+    )
     try:
 
         def received():
