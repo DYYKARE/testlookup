@@ -25,6 +25,7 @@ from app.bootstrap import (
 from app.core.config import settings
 from app.core.demo_mode import install_demo_mode
 from app.core.request_path import routed_path
+from app.middleware.commit_before_response import CommitBeforeResponseMiddleware
 from app.middleware.request_hardening import (
     RequestBodyLimitMiddleware,
     StrictTransportSecurityMiddleware,
@@ -293,6 +294,10 @@ app.add_exception_handler(VaultReferenceError, _vault_reference_error_handler)
 # Last resort: a JSON body with the request id for analytics routes, Starlette's
 # plain "Internal Server Error" everywhere else. Never a trace.
 app.add_exception_handler(Exception, unhandled_exception_handler)
+# Commit before the response is sent. Registered FIRST of all on purpose: the
+# first middleware registered is the innermost, and this one has to run in the
+# endpoint's own task. See app/middleware/commit_before_response.py.
+app.add_middleware(CommitBeforeResponseMiddleware)
 # The body-size limit for every content type. Registered BEFORE
 # configure_middlewares on purpose: add_middleware makes each new middleware
 # the outermost, so the first one registered is the innermost. Its 413 then
