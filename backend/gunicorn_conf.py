@@ -18,9 +18,10 @@ worker_class = "uvicorn.workers.UvicornWorker"
 # written here could have caught it.
 #
 # gunicorn 24.1 accepts CIDRs, but with strict ipaddress.ip_network(), so a
-# value with host bits set ("10.42.0.5/16") still kills startup the same way,
-# and docker-compose.gcp-vm.yml runs a bare uvicorn that never reads this file.
-# The boundary therefore stays inside the ASGI app, using the same uvicorn
+# value with host bits set ("10.42.0.5/16") still kills startup the same way.
+# The GCP VM now inherits this release command, but other entry points may run
+# uvicorn directly. The boundary therefore stays inside the ASGI app, using the
+# same uvicorn
 # ProxyHeadersMiddleware gunicorn's setting would have configured, read from
 # TRUSTED_PROXY_IPS -- a name gunicorn does not touch. Leaving
 # forwarded_allow_ips unset keeps gunicorn's own default of loopback-only,

@@ -28,7 +28,7 @@ COMPOSE_PROFILES = {
     "compose-source": ("docker-compose.yml",),
     "compose-release": ("docker-compose.release.yml",),
     "compose-dev-lite": ("docker-compose.dev-lite.yml",),
-    "compose-gcp-vm": ("docker-compose.yml", "docker-compose.gcp-vm.yml"),
+    "compose-gcp-vm": ("docker-compose.release.yml", "docker-compose.gcp-vm.yml"),
     "compose-airgap": ("docker-compose.release.yml", "docker-compose.airgap.yml"),
     "compose-demo": ("docker-compose.release.yml", "docker-compose.demo.yml"),
 }
@@ -47,6 +47,29 @@ COMPOSE_PROFILES["compose-release-observability-auth-last"] = (
     "docker-compose.release.yml", "docker-compose.monitoring.yml", "docker-compose.telemetry.yml",
     "docker-compose.alerting.yml", "docker-compose.objectives.yml", "docker-compose.monitoring-auth.yml",
 )
+
+# install.sh generates this final override from the authenticated schema-v2
+# release manifest. CI uses synthetic digests so it can inspect the exact
+# merged production shape without contacting a registry or trusting a local
+# docker-compose.images.yml left by an operator.
+GCP_RELEASE_IMAGES = {
+    "postgres": "postgres:16-alpine",
+    "mongo": "mongo:7",
+    "redis": "valkey/valkey:8.1-alpine",
+    "minio": "ghcr.io/versity/versitygw:v1.8.0",
+    "ollama": "ollama/ollama:0.40.10",
+    "chromadb": "chromadb/chroma:1.5.9",
+    "db-budget-check": "registry.invalid/policy-fixture/backend",
+    "minio-setup": "registry.invalid/policy-fixture/backend",
+    "db-migrate": "registry.invalid/policy-fixture/backend",
+    "backend": "registry.invalid/policy-fixture/backend",
+    "worker": "registry.invalid/policy-fixture/backend",
+    "worker-children": "registry.invalid/policy-fixture/backend",
+    "beat": "registry.invalid/policy-fixture/backend",
+    "seed-init": "registry.invalid/policy-fixture/backend",
+    "frontend": "registry.invalid/policy-fixture/frontend",
+    "mcp": "registry.invalid/policy-fixture/mcp",
+}
 
 
 def _environment() -> dict[str, str]:
@@ -77,7 +100,7 @@ def _fixture_environment(root: Path, scratch: Path, profile: str, files: tuple[s
         for key in re.findall(r"\$\{([A-Z][A-Z0-9_]*):\?", text):
             values[key] = uuid.uuid4().hex
     values.update({"APP_ENV": "development" if profile in {"compose-source", "compose-dev-lite", "compose-source-monitoring", "compose-source-telemetry"} else "production",
-                   "GCP_PROJECT_ID": "policy-fixture", "IMAGE_TAG": "policy-fixture", "TESTLOOKUP_VERSION": "policy-fixture",
+                   "TESTLOOKUP_VERSION": "policy-fixture",
                    "TESTLOOKUP_REGISTRY": "registry.invalid/policy-fixture", "OBSERVABILITY_INSTALLATION": "policy-fixture",
                    "SLO_PROMETHEUS_RETENTION_SIZE": "1GB"})
     secret = scratch / "synthetic-secret"
@@ -120,6 +143,58 @@ def defensive_controls(data: bytes, kind: str) -> dict[str, bool]:
             "privileged_container_rejected": rejected(privileged, "CTR001")}
 
 
+def gcp_release_controls(data: bytes) -> dict[str, bool]:
+    """Assert supply-chain and compatibility properties of the merged GCP stack."""
+    document = policy.load_render(data, "compose")
+    services = document.get("services", {})
+    images = [str(service.get("image") or "") for service in services.values()]
+    app_services = {
+        "db-budget-check", "minio-setup", "db-migrate", "backend", "worker",
+        "worker-children", "beat", "seed-init", "frontend", "mcp",
+    }
+
+    def has_volume(service: str, target: str) -> bool:
+        return any(
+            volume.get("type") == "volume" and volume.get("target") == target
+            for volume in services.get(service, {}).get("volumes", [])
+            if isinstance(volume, dict)
+        )
+
+    frontend_ports = services.get("frontend", {}).get("ports", [])
+    route_preserved = any(
+        str(port.get("published")) == "80"
+        and port.get("target") == 8080
+        and port.get("host_ip") in (None, "", "0.0.0.0")
+        for port in frontend_ports
+        if isinstance(port, dict)
+    )
+    immutable = bool(images) and all(re.search(r"@sha256:[0-9a-f]{64}$", image) for image in images)
+    return {
+        "immutable_release_images": immutable,
+        "source_builds_absent": all(service.get("build") is None for service in services.values()),
+        "private_app_registry_preserved": all(
+            str(services.get(name, {}).get("image") or "").startswith("registry.invalid/policy-fixture/")
+            for name in app_services
+        ),
+        "worker_topology_preserved": {"worker", "worker-children", "beat"} <= set(services),
+        "profile_topology_preserved": (
+            services.get("worker", {}).get("profiles") == ["async"]
+            and services.get("worker-children", {}).get("profiles") == ["async"]
+            and services.get("beat", {}).get("profiles") == ["async"]
+            and set(services.get("ollama", {}).get("profiles", [])) >= {"ai", "local-llm"}
+            and set(services.get("chromadb", {}).get("profiles", [])) >= {"ai", "local-llm"}
+            and services.get("seed-init", {}).get("profiles") == ["demo"]
+        ),
+        "persistent_volumes_preserved": all((
+            has_volume("postgres", "/var/lib/postgresql/data"),
+            has_volume("mongo", "/data/db"),
+            has_volume("redis", "/data"),
+            has_volume("minio", "/data"),
+        )),
+        "gcp_frontend_route_preserved": route_preserved,
+    }
+
+
 def run_matrix(root: Path, *, source_sha: str | None = None, profiles: list[str] | None = None, exceptions=None) -> dict:
     if source_sha is not None and re.fullmatch(r"[0-9a-f]{40}", source_sha) is None:
         raise policy.PolicyInputError("Source SHA must be a complete lowercase Git object ID.")
@@ -140,6 +215,7 @@ def run_matrix(root: Path, *, source_sha: str | None = None, profiles: list[str]
     with tempfile.TemporaryDirectory(prefix="testlookup-infrastructure-policy-") as name:
         scratch = Path(name).resolve(strict=True)
         for profile in sorted(selected):
+            missing_gcp_override_rejected = None
             if profile in COMPOSE_PROFILES:
                 files = COMPOSE_PROFILES[profile]
                 envfile = _fixture_environment(root, scratch, profile, files)
@@ -155,6 +231,34 @@ def run_matrix(root: Path, *, source_sha: str | None = None, profiles: list[str]
                         encoding="utf-8",
                     )
                     command.extend(["--file", str(override)])
+                elif profile == "compose-gcp-vm":
+                    # The GCP layer resets every inherited image. Exercise the
+                    # real Compose merge without the generated final layer and
+                    # require model validation to reject that incomplete stack.
+                    try:
+                        _run(
+                            [*command, "config", "--format", "json", "--no-env-resolution"],
+                            root,
+                            environment,
+                        )
+                    except policy.PolicyInputError:
+                        missing_gcp_override_rejected = True
+                    else:
+                        missing_gcp_override_rejected = False
+                    # Mirror install.sh's final, authenticated image override
+                    # with local synthetic identities. The post-render checks
+                    # below reject a missing service, source build or mutable
+                    # reference across every profile.
+                    override = scratch / "docker-compose.images.yml"
+                    digest = "0" * 64
+                    override.write_text(
+                        json.dumps({"services": {
+                            service: {"image": f"{image}@sha256:{digest}"}
+                            for service, image in GCP_RELEASE_IMAGES.items()
+                        }}, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8",
+                    )
+                    command.extend(["--file", str(override)])
                 # Per-service env_file entries are not read. The global envfile
                 # above is synthetic, so neither form reads the local .env.
                 command.extend(["config", "--format", "json", "--no-env-resolution"])
@@ -166,6 +270,12 @@ def run_matrix(root: Path, *, source_sha: str | None = None, profiles: list[str]
             report = policy.evaluate(data, kind, profile, exceptions=exceptions, source_sha=source_sha)
             report["defensive_controls"] = defensive_controls(data, kind)
             report["passed"] = report["passed"] and all(report["defensive_controls"].values())
+            if profile == "compose-gcp-vm":
+                report["release_controls"] = gcp_release_controls(data)
+                report["release_controls"]["missing_image_override_rejected"] = (
+                    missing_gcp_override_rejected is True
+                )
+                report["passed"] = report["passed"] and all(report["release_controls"].values())
             results.append(report)
     return {"schema_version": 1, "policy_version": policy.POLICY_VERSION, "source_sha": source_sha,
             "created_at": datetime.now(timezone.utc).isoformat(),

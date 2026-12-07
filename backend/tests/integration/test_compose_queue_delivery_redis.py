@@ -22,7 +22,7 @@ TOPOLOGIES = (
     ("source-dev", ("docker-compose.yml",)),
     ("release", ("docker-compose.release.yml",)),
     ("dev-lite", ("docker-compose.dev-lite.yml",)),
-    ("gcp-vm", ("docker-compose.yml", "docker-compose.gcp-vm.yml")),
+    ("gcp-vm", ("docker-compose.release.yml", "docker-compose.gcp-vm.yml")),
     ("airgap", ("docker-compose.release.yml", "docker-compose.airgap.yml")),
 )
 # The broker every Compose stack ships (Valkey), pulled from ECR Public rather
@@ -160,8 +160,6 @@ def test_supported_compose_topology_delivers_one_task_per_queue(
         "TESTLOOKUP_VERSION": source_sha[:12],
         "TESTLOOKUP_REGISTRY": "testlookup-h07",
         "TESTLOOKUP_MONGO_IMAGE": AIRGAP_MONGO_IMAGE,
-        "GCP_PROJECT_ID": "h07-contract",
-        "IMAGE_TAG": source_sha[:12],
     }
     try:
         rendered = subprocess.run(

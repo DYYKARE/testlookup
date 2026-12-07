@@ -53,6 +53,7 @@ FILES = (
 )
 RELEASE_FILES = ("docker-compose.demo-images.yml",)
 ALL_FILES = FILES + RELEASE_FILES
+GCP_FILES = ("docker-compose.gcp-vm.yml",)
 SOURCE_SHA = "a" * 40
 APP_COMPONENTS = ("backend", "frontend", "mcp")
 INFRA_NAMES = {
@@ -102,21 +103,33 @@ def _bash() -> str | None:
 _BASH = _bash()
 
 
-def _release(tmp_path: Path, ref: str, *, sums: bool = True, tamper: str | None = None) -> dict[str, str]:
+def _release(
+    tmp_path: Path,
+    ref: str,
+    *,
+    sums: bool = True,
+    tamper: str | None = None,
+    gcp: bool = False,
+    gcp_checksum: bool = True,
+) -> dict[str, str]:
     """A fake repository + release under tmp_path; returns the installer's environment."""
     raw = tmp_path / "served" / "raw" / ref
     lines = []
-    for index, relative in enumerate(FILES):
+    selected_files = FILES + (GCP_FILES if gcp else ())
+    for index, relative in enumerate(selected_files):
         target = raw / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         if relative.endswith("gen-dev-env.sh"):
             body = FAKE_GENERATOR
+        elif relative in GCP_FILES:
+            body = (ROOT / relative).read_text(encoding="utf-8")
         elif relative == "deploy/demo/cloudflared-image.txt":
             body = "cloudflare/cloudflared:2026.10.7\n"
         else:
             body = f"# released file {index}: {relative}\n"
         target.write_bytes(body.encode())
-        lines.append(f"{hashlib.sha256(body.encode()).hexdigest()}  {relative}\n")
+        if relative not in GCP_FILES or gcp_checksum:
+            lines.append(f"{hashlib.sha256(body.encode()).hexdigest()}  {relative}\n")
         if tamper == relative:
             target.write_bytes(body.encode() + b"# changed after the release\n")
     published = tmp_path / "served" / "releases" / ref
@@ -149,7 +162,30 @@ def _release(tmp_path: Path, ref: str, *, sums: bool = True, tamper: str | None 
         )
     stubs = tmp_path / "stubs"
     stubs.mkdir()
-    (stubs / "docker").write_bytes(b"#!/usr/bin/env bash\nexit 0\n")
+    (stubs / "docker").write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' \"$*\" >> \"$FAKE_DOCKER_LOG\"\n"
+        "has_gcp=0; has_override=0; is_config=0; list_images=0\n"
+        "for arg in \"$@\"; do\n"
+        "  case \"$arg\" in\n"
+        "    *docker-compose.gcp-vm.yml) has_gcp=1 ;;\n"
+        "    *docker-compose.images.yml) has_override=1 ;;\n"
+        "    config) is_config=1 ;;\n"
+        "    --images) list_images=1 ;;\n"
+        "  esac\n"
+        "done\n"
+        "if [ \"$is_config\" = 1 ]; then\n"
+        "  if [ \"$has_gcp\" = 1 ] && [ \"$has_override\" = 0 ]; then exit 1; fi\n"
+        "  if [ \"$has_gcp\" = 1 ] && [ \"${FAKE_GCP_MERGE_FAIL:-0}\" = 1 ]; then exit 1; fi\n"
+        "  if [ \"$list_images\" = 1 ]; then\n"
+        f"    printf '%s\\n' 'postgres:16-alpine@sha256:{DIGESTS['postgres']}'\n"
+        "  else\n"
+        "    printf '%s\\n' 'services: {}'\n"
+        "  fi\n"
+        "fi\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
     (stubs / "docker").chmod(0o755)
     (stubs / "gh").write_text(
         "#!/usr/bin/env bash\n"
@@ -166,8 +202,12 @@ def _release(tmp_path: Path, ref: str, *, sums: bool = True, tamper: str | None 
         TL_DIR="install",
         TL_NO_UP="1",
         FAKE_GH_LOG=str(tmp_path / "gh.log"),
+        FAKE_DOCKER_LOG=str(tmp_path / "docker.log"),
     )
-    for name in ("TL_REF", "TESTLOOKUP_VERSION", "TESTLOOKUP_IMAGE", "TL_PROFILE"):
+    for name in (
+        "TL_REF", "TESTLOOKUP_VERSION", "TESTLOOKUP_IMAGE", "TL_PROFILE",
+        "TL_GCP_VM", "FAKE_GCP_MERGE_FAIL",
+    ):
         env.pop(name, None)
     return env
 
@@ -197,8 +237,83 @@ def test_a_release_install_checks_every_file_then_runs(tmp_path):
         assert (installed / relative).is_file(), relative
     for relative in RELEASE_FILES:
         assert (installed / relative).is_file(), relative
+    assert not (installed / GCP_FILES[0]).exists(), "ordinary releases must not require the GCP artifact"
     assert "the-downloaded-script-ran" in (installed / ".env").read_text(encoding="utf-8")
     assert "docker compose -f docker-compose.release.yml -f docker-compose.images.yml" in result.stdout
+
+
+def test_an_ordinary_signed_release_keeps_legacy_manifest_and_checksum_compatibility(tmp_path):
+    env = _release(tmp_path, TAG)
+    env["TL_REF"] = TAG
+    manifest_path = tmp_path / "served" / "releases" / TAG / "release-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = 1
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    result = _install(tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    assert f"Checked {len(ALL_FILES)} downloaded files" in result.stdout
+    assert not (tmp_path / "install" / GCP_FILES[0]).exists()
+
+
+def test_gcp_release_requires_and_stages_the_complete_digest_merge(tmp_path):
+    env = _release(tmp_path, TAG, gcp=True)
+    env.update(TL_REF=TAG, TL_GCP_VM="1")
+
+    result = _install(tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    assert f"Checked {len(ALL_FILES + GCP_FILES)} downloaded files" in result.stdout
+    assert "Checked the staged GCP merge and every profile" in result.stdout
+    assert (tmp_path / "install" / GCP_FILES[0]).is_file()
+    assert "up -d --no-build" in result.stdout
+    docker_calls = (tmp_path / "docker.log").read_text(encoding="utf-8").splitlines()
+    missing = [line for line in docker_calls if GCP_FILES[0] in line and "docker-compose.images.yml" not in line]
+    complete = [line for line in docker_calls if GCP_FILES[0] in line and "docker-compose.images.yml" in line]
+    assert missing and len(complete) == 2
+
+
+def test_gcp_release_refuses_a_pre_gcp_checksum_set(tmp_path):
+    env = _release(tmp_path, TAG, gcp=True, gcp_checksum=False)
+    env.update(TL_REF=TAG, TL_GCP_VM="1")
+
+    result = _install(tmp_path, env)
+
+    assert result.returncode != 0
+    assert f"do not uniquely list a lowercase SHA-256 for {GCP_FILES[0]}" in result.stderr
+    assert not (tmp_path / "install" / GCP_FILES[0]).exists()
+
+
+def test_gcp_merge_failure_preserves_an_existing_install(tmp_path):
+    env = _release(tmp_path, TAG, gcp=True)
+    env.update(TL_REF=TAG, TL_GCP_VM="1", FAKE_GCP_MERGE_FAIL="1")
+    installed = tmp_path / "install"
+    installed.mkdir()
+    existing = installed / GCP_FILES[0]
+    existing.write_text("# existing authenticated deployment\n", encoding="utf-8")
+
+    result = _install(tmp_path, env)
+
+    assert result.returncode != 0
+    assert "do not render together" in result.stderr
+    assert existing.read_text(encoding="utf-8") == "# existing authenticated deployment\n"
+    assert not (installed / "scripts").exists()
+
+
+def test_gcp_release_rejects_a_pre_schema_two_manifest(tmp_path):
+    env = _release(tmp_path, TAG, gcp=True)
+    env.update(TL_REF=TAG, TL_GCP_VM="1")
+    manifest_path = tmp_path / "served" / "releases" / TAG / "release-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = 1
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    result = _install(tmp_path, env)
+
+    assert result.returncode != 0
+    assert "not schema version 2" in result.stderr
+    assert not (tmp_path / "install" / GCP_FILES[0]).exists()
 
 
 def test_a_release_uses_only_authenticated_digest_refs_for_every_release_service(tmp_path):
@@ -441,11 +556,16 @@ def test_the_installer_checks_the_files_the_release_publishes_checksums_for():
         assert relative in sums_step, f"the release does not publish a checksum for {relative}"
     for relative in RELEASE_FILES:
         assert relative in sums_step, f"the release does not publish a checksum for {relative}"
+    for relative in GCP_FILES:
+        assert relative in sums_step, f"the GCP release does not publish a checksum for {relative}"
     script = INSTALLER.read_text(encoding="utf-8")
     for relative in FILES:
         assert f'"{relative}"' in script, f"install.sh does not authenticate {relative}"
     for relative in RELEASE_FILES:
         assert f'"{relative}"' in script, f"install.sh does not authenticate {relative}"
+    for relative in GCP_FILES:
+        assert f'GCP_COMPOSE_FILE="{relative}"' in script
+    assert 'FILES+=("$GCP_COMPOSE_FILE")' in script
     assert 'REF="${TL_REF:-}"' in script and 'REF="$(latest_release_tag)"' in script, (
         "the default ref is the latest published release, never a branch"
     )

@@ -1081,6 +1081,7 @@ _INSTALL_BOOTSTRAP_DOCS = (
     "docs/operations/deploy-compose.md",
 )
 _PUBLIC_DEMO_GUIDE = "docs/operations/public-demo.md"
+_GCP_GUIDE = "docs/operations/deploy-single-vm.md"
 _BASH_BOOTSTRAP_ONLY = pytest.mark.skipif(
     os.name == "nt",
     reason="installer bootstrap behavioral fixture requires /bin/bash and POSIX executable stubs",
@@ -1206,13 +1207,52 @@ def test_install_guides_pin_the_same_bootstrap_in_one_command() -> None:
     public_demo = (ROOT / _PUBLIC_DEMO_GUIDE).read_text(encoding="utf-8")
     assert fetch in public_demo
     assert 'TL_DEMO=1 TL_DIR=/opt/testlookup TL_NO_UP=1 bash -c "$installer"' in public_demo
+    gcp = (ROOT / _GCP_GUIDE).read_text(encoding="utf-8")
+    assert fetch in gcp
+    assert 'TL_GCP_VM=1 TL_NO_UP=1 bash -c "$installer"' in gcp
+
+
+def test_gcp_single_vm_uses_only_the_authenticated_release_stack() -> None:
+    """The production VM path must not regain branch builds or mutable images."""
+    guide = (ROOT / _GCP_GUIDE).read_text(encoding="utf-8")
+    override = (ROOT / "docker-compose.gcp-vm.yml").read_text(encoding="utf-8")
+    installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github/workflows/offline-bundle.yml").read_text(encoding="utf-8")
+
+    assert "TL_GCP_VM=1 TL_NO_UP=1" in guide
+    assert "git clone https://github.com/test-intelligence/testlookup.git" not in guide
+    assert "| Upgrade | `git pull`" not in guide and "--build" not in guide
+    assert "up -d --no-build" in guide
+    assert "docker-compose.release.yml:docker-compose.gcp-vm.yml:docker-compose.images.yml" in guide
+    image_lines = [line.strip() for line in override.splitlines() if line.strip().startswith("image:")]
+    assert len(image_lines) == 16 and set(image_lines) == {"image: !reset null"}
+    build_lines = [line.strip() for line in override.splitlines() if line.strip().startswith("build:")]
+    assert build_lines and set(build_lines) == {"build: !reset null"}
+    assert 'GCP_COMPOSE_FILE="docker-compose.gcp-vm.yml"' in installer
+    assert 'FILES+=("$GCP_COMPOSE_FILE")' in installer
+    assert 'if [ "${TL_GCP_VM:-0}" = "1" ] && ! is_release_tag "$REF"' in installer
+    assert 'manifest_schema="$(manifest_integer "$manifest" schema_version)"' in installer
+    assert '[ "$manifest_schema" = "2" ]' in installer
+    assert 'verify_gcp_compose_merge "$STAGE"' in installer
+    assert '-f "$stage/$IMAGE_OVERRIDE_FILE" --profile "*" config --images)' in installer
+    assert "grep -q '^[[:space:]]*build:'" in installer
+    assert '[[ "$ref" =~ @sha256:[0-9a-f]{64}$ ]]' in installer
+    stage_gate = installer.index('verify_gcp_compose_merge "$STAGE"')
+    install_copy = installer.index('cp "$STAGE/$path" "$path"', stage_gate)
+    deploy = installer.index("$DC $COMPOSE_ARGS $PROFILE_ARGS up $UP_ARGS", install_copy)
+    assert stage_gate < install_copy < deploy
+    assert 'UP_ARGS="$UP_ARGS --no-build"' in installer
+    sums = workflow.split("Installer artifact and checksums", 1)[1].split("done > dist/SHA256SUMS", 1)[0]
+    assert "docker-compose.gcp-vm.yml" in sums
+    assert "dist/testlookup-gcp-vm-v1" in workflow
 
 
 def _write_installer_bootstrap_stubs(directory: Path) -> Path:
     """Provide deterministic gh and Bash boundaries for the documented command.
 
     The gh API stub returns post-`--jq` output: v0.2.0 is a standard eligible
-    release, while v0.3.0 is the first release with signed demo capability.
+    release, v0.3.0 is the first signed demo release, and v0.4.0 is the first
+    release with authenticated GCP single-VM capability.
     """
     bin_dir = directory / "bin"
     bin_dir.mkdir(parents=True)
@@ -1235,6 +1275,9 @@ case "$1:$2" in
       *) exit 90 ;;
     esac
     case "$*" in
+      *'testlookup-gcp-vm-v1'*)
+        [ "$GH_SCENARIO" = no_gcp_candidates ] || printf '%s\n' v0.4.0
+        ;;
       *'testlookup-public-demo-v1'*)
         [ "$GH_SCENARIO" = no_demo_candidates ] || printf '%s\n' v0.3.0
         ;;
@@ -1246,11 +1289,12 @@ case "$1:$2" in
   api:repos/*/releases/tags/*)
     tag=${2##*/}
     case "$tag" in
+      v0.4.0) printf '%s\n' "$tag" ;;
       v0.3.0)
-        case "$*" in *'testlookup-public-demo-v1'*) printf '%s\n' "$tag" ;; esac
+        case "$*" in *'testlookup-gcp-vm-v1'*) : ;; *) printf '%s\n' "$tag" ;; esac
         ;;
       v0.2.0)
-        case "$*" in *'testlookup-public-demo-v1'*) : ;; *) printf '%s\n' "$tag" ;; esac
+        case "$*" in *'testlookup-public-demo-v1'*|*'testlookup-gcp-vm-v1'*) : ;; *) printf '%s\n' "$tag" ;; esac
         ;;
       v0.1.0) : ;; # Existing, but removed by --jq because both assets are absent.
       *) exit 1 ;;
@@ -1267,7 +1311,9 @@ case "$1:$2" in
     mkdir -p "$destination"
     cat > "$destination/install.sh" <<'INSTALLER'
 printf 'bash\tTL_REF=%s\tTESTLOOKUP_VERSION=%s\tTL_PROFILE=%s\t%s\n' \
-  "${TL_REF:-}" "${TESTLOOKUP_VERSION:-}" "${TL_PROFILE:-}" "$*" >> "$GH_LOG"
+  "${TL_REF:-}" "${TESTLOOKUP_VERSION:-}" "${TL_PROFILE:-}" \
+  "TL_GCP_VM=${TL_GCP_VM:-} TL_NO_UP=${TL_NO_UP:-} $*" >> "$GH_LOG"
+mkdir -p "${TL_DIR:-testlookup}"
 INSTALLER
     : > "$destination/testlookup-offline-${tag#v}.intoto.jsonl"
     if [ "$tag" = v0.3.0 ]; then
@@ -1292,6 +1338,29 @@ DEMO_OVERLAY
         digest=$(sha256sum "$destination/$path" | cut -d' ' -f1)
         printf '%s  %s\n' "$digest" "$path" >> "$destination/SHA256SUMS"
       done
+    fi
+    if [ "$tag" = v0.4.0 ]; then
+      cat > "$destination/docker-compose.gcp-vm.yml" <<'GCP_COMPOSE'
+name: testlookup
+services:
+  backend:
+    image: !reset null
+    build: !reset null
+GCP_COMPOSE
+      printf '%s\n' testlookup-gcp-vm-v1 > "$destination/testlookup-gcp-vm-v1"
+      cat > "$destination/release-manifest.json" <<'GCP_MANIFEST'
+{
+  "schema_version": 2
+}
+GCP_MANIFEST
+      : > "$destination/SHA256SUMS"
+      for path in docker-compose.gcp-vm.yml testlookup-gcp-vm-v1; do
+        digest=$(sha256sum "$destination/$path" | cut -d' ' -f1)
+        printf '%s  %s\n' "$digest" "$path" >> "$destination/SHA256SUMS"
+      done
+      if [ "$GH_SCENARIO" = gcp_checksum_failure ]; then
+        printf '%s\n' '# tampered' >> "$destination/docker-compose.gcp-vm.yml"
+      fi
     fi
     ;;
   release:verify-asset)
@@ -1337,6 +1406,8 @@ def _run_documented_installer_bootstrap(
         "TL_BOOTSTRAP_SOURCE": str(_INSTALL_BOOTSTRAP),
     })
     env.pop("TL_PROFILE", None)
+    env.pop("TL_GCP_VM", None)
+    env.pop("TL_NO_UP", None)
     if demo:
         env["TL_DEMO"] = "1"
     else:
@@ -1415,6 +1486,52 @@ def test_demo_bootstrap_rejects_requested_pre_demo_release_before_download(tmp_p
     assert "authenticated public-demo-v1 assets and checksums" in completed.stderr
     assert "gh\tapi repos/test-intelligence/testlookup/releases/tags/v0.2.0" in commands
     assert "release download" not in commands
+    assert "bash\t" not in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_gcp_bootstrap_skips_older_installers_and_stages_capable_release(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "gcp_capable", doc=_GCP_GUIDE
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert 'index("testlookup-gcp-vm-v1")' in commands
+    assert "gh\trelease download v0.4.0" in commands
+    assert "release download v0.3.0" not in commands and "release download v0.2.0" not in commands
+    command_lines = commands.splitlines()
+    for asset in ("SHA256SUMS", "release-manifest.json", "docker-compose.gcp-vm.yml", "testlookup-gcp-vm-v1"):
+        assert any(
+            "gh\trelease verify-asset v0.4.0" in line and f"/{asset} --repo" in line
+            for line in command_lines
+        )
+        assert any("gh\tattestation verify" in line and f"/{asset} " in line for line in command_lines)
+    assert "bash\tTL_REF=v0.4.0\tTESTLOOKUP_VERSION=v0.4.0" in commands
+    assert "TL_GCP_VM=1 TL_NO_UP=1" in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_gcp_bootstrap_rejects_requested_pre_gcp_release_before_download(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "explicit", "v0.3.0", doc=_GCP_GUIDE
+    )
+
+    assert completed.returncode != 0
+    assert "authenticated GCP single-VM assets and checksums" in completed.stderr
+    assert "gh\tapi repos/test-intelligence/testlookup/releases/tags/v0.3.0" in commands
+    assert "release download" not in commands
+    assert "bash\t" not in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_gcp_bootstrap_stops_before_installer_on_checksum_mismatch(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "gcp_checksum_failure", doc=_GCP_GUIDE
+    )
+
+    assert completed.returncode != 0
+    assert "authenticated checksum mismatch for GCP asset docker-compose.gcp-vm.yml" in completed.stderr
+    assert "release verify-asset v0.4.0" in commands
     assert "bash\t" not in commands
 
 
@@ -1527,6 +1644,8 @@ def test_a_release_bundle_run_attaches_signed_provenance() -> None:
         "dist/install.sh",
         "dist/SHA256SUMS",
         "dist/release-manifest.json",
+        "dist/docker-compose.gcp-vm.yml",
+        "dist/testlookup-gcp-vm-v1",
         "dist/docker-compose.demo-images.yml",
         "dist/testlookup-public-demo-v1",
     ]
@@ -1537,6 +1656,8 @@ def test_a_release_bundle_run_attaches_signed_provenance() -> None:
     assert "dist/*.intoto.jsonl" in upload["with"]["path"]
     assert "dist/install.sh" in upload["with"]["path"]
     assert "dist/release-manifest.json" in upload["with"]["path"]
+    assert "dist/docker-compose.gcp-vm.yml" in upload["with"]["path"]
+    assert "dist/testlookup-gcp-vm-v1" in upload["with"]["path"]
     assert "dist/docker-compose.demo-images.yml" in upload["with"]["path"]
     assert "dist/testlookup-public-demo-v1" in upload["with"]["path"]
     installer = next(i for i, s in enumerate(steps) if "git show HEAD:install.sh > dist/install.sh" in s.get("run", ""))

@@ -1,126 +1,97 @@
 name: testlookup
 
-# GCP VM override for testlookup.
-# Usage:
-#   docker compose -f docker-compose.yml -f docker-compose.gcp-vm.yml up -d --build
+# GCP single-VM release override.
 #
-# This override switches app services to production targets,
-# avoids bind mounts, and keeps resource-heavy services optional.
+# This file is supported only on top of the authenticated release stack:
+#   docker compose \
+#     -f docker-compose.release.yml \
+#     -f docker-compose.gcp-vm.yml \
+#     -f docker-compose.images.yml \
+#     --profile async up -d
 #
-# `volumes: !reset []` drops the development file's source bind mounts; a
-# plain `[]` would not, because Compose merges volumes from every file.
-# Needs Docker Compose 2.24.4 or newer.
+# install.sh assembles that order when TL_GCP_VM=1. The final generated file
+# pins every application and infrastructure image from the signed schema-v2
+# release manifest. Never run this override with docker-compose.yml or omit
+# docker-compose.images.yml: the former is rejected by the build-reset barrier,
+# and the latter leaves every runtime service without an image. The generated
+# override is therefore required for the merge to be valid at all.
 #
-# The frontend is published on port 80 of every interface over plain HTTP and
-# nothing here terminates TLS: put a TLS-terminating load balancer or reverse
-# proxy in front of it before people sign in over a network you do not control.
+# The release file owns the persistent volumes, private application registry
+# prefix (TESTLOOKUP_IMAGE), application topology, health checks and network.
+# This override keeps the GCP listener/profile behavior without replacing any
+# authenticated image reference. The explicit image and build resets form a
+# compatibility barrier: neither release tags nor stale source builds remain
+# executable until the authenticated image override supplies every image.
 
 services:
-  # A password is required on this stack: Redis is the Celery broker, the
-  # token-revocation store and the authorisation cache. Compose stops here
-  # when REDIS_PASSWORD is missing or empty; docker-compose.yml then starts
-  # the server with --requirepass.
+  postgres:
+    image: !reset null
+
+  mongo:
+    image: !reset null
+
   redis:
-    environment:
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD is required — set it in .env (openssl rand -hex 24)}
+    image: !reset null
+
+  minio:
+    image: !reset null
+
+  db-budget-check:
+    image: !reset null
+    build: !reset null
+
+  minio-setup:
+    image: !reset null
+    build: !reset null
 
   db-migrate:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-backend:${IMAGE_TAG:?IMAGE_TAG must be set}
-    build:
-      target: production
-    volumes: !reset []
+    image: !reset null
+    build: !reset null
 
   backend:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-backend:${IMAGE_TAG:?IMAGE_TAG must be set}
-    build:
-      target: production
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
-    volumes: !reset []
-    environment:
-      - APP_ENV=${APP_ENV:-production}
-      - APP_DEBUG=${APP_DEBUG:-false}
-      # Re-audit H2. This override runs uvicorn DIRECTLY, not gunicorn, so
-      # backend/gunicorn_conf.py never loads here — the uvicorn CLI reads this
-      # variable itself (default 127.0.0.1). Without it the API sees the
-      # frontend nginx as every caller whenever traffic arrives through the
-      # proxy, collapsing the login rate limiter onto one bucket and recording
-      # that one address for every audit event. Trust the Docker bridge range
-      # the nginx container connects from, never "*": under a wildcard uvicorn
-      # returns the leftmost X-Forwarded-For entry, i.e. whatever the caller
-      # sent.
-      - TRUSTED_PROXY_IPS=${TRUSTED_PROXY_IPS:-172.16.0.0/12}
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - MONGO_URI=mongodb://${MONGO_USER:-testlookup}:${MONGO_PASSWORD}@mongo:27017/${MONGO_DB:-testlookup_logs}?authSource=admin
-      - REDIS_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
-      - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/1
-      - MINIO_ENDPOINT=minio:9000
-      - OLLAMA_BASE_URL=http://ollama:11434
-      - CHROMA_HOST=chromadb
-      - CHROMA_PORT=8000
+    image: !reset null
+    build: !reset null
 
   frontend:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-frontend:${IMAGE_TAG:?IMAGE_TAG must be set}
-    build:
-      target: production
-      args:
-        # Same-origin by default: nginx proxies /api to the backend, which stays
-        # on 127.0.0.1:8000 (BACKEND_PUBLISH_ADDR in docker-compose.yml).
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
-    ports:
-      # Host port 80 as before; nginx listens on 8080 inside the container.
-      - "80:8080"
-    volumes: !reset []
-    environment: []
+    image: !reset null
+    build: !reset null
+    ports: !override
+      # Preserve the single-VM public listener. Nothing here terminates TLS;
+      # put a TLS proxy or load balancer in front before users sign in.
+      - "${FRONTEND_PUBLISH_ADDR:-0.0.0.0}:80:8080"
 
+  # Uploads require both worker pools and the scheduler. install.sh always
+  # enables this profile in TL_GCP_VM mode, including when another optional
+  # profile is selected.
   worker:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-backend:${IMAGE_TAG:?IMAGE_TAG must be set}
-    build:
-      target: production
+    image: !reset null
+    build: !reset null
     profiles: ["async"]
-    volumes: !reset []
-    command: python -m app.worker.worker_process celery -A app.worker.celery_app worker --loglevel=info --concurrency=${CELERY_WORKER_CONCURRENCY:-1} -Q default,critical,ingestion,ai_analysis
 
   worker-children:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-backend:${IMAGE_TAG:?IMAGE_TAG must be set}
-    build:
-      target: production
+    image: !reset null
+    build: !reset null
     profiles: ["async"]
-    volumes: !reset []
 
   beat:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-backend:${IMAGE_TAG:?IMAGE_TAG must be set}
-    build:
-      target: production
+    image: !reset null
+    build: !reset null
     profiles: ["async"]
-    volumes: !reset []
 
   seed-init:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-backend:${IMAGE_TAG:?IMAGE_TAG must be set}
-    build:
-      target: production
-    volumes: !reset []
-
-  # Bucket setup (scripts/s3_setup.py) runs from the same production image.
-  minio-setup:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-backend:${IMAGE_TAG:?IMAGE_TAG must be set}
-    build:
-      target: production
+    image: !reset null
+    build: !reset null
 
   mcp:
-    image: gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/testlookup-mcp:${IMAGE_TAG:?IMAGE_TAG must be set}
+    image: !reset null
+    build: !reset null
 
-  flower:
-    profiles: ["async"]
-
+  # Keep the former GCP `ai` profile as an alias while also accepting the
+  # release stack's documented `local-llm` profile.
   ollama:
-    profiles: ["ai"]
+    image: !reset null
+    profiles: ["ai", "local-llm"]
 
   chromadb:
-    profiles: ["ai"]
-
-  # The S3 endpoint (the `minio` service, versitygw) publishes only its API
-  # port 9000; there is no web console. Keep it off the internet: firewall
-  # port 9000 on the VM, or remove the published port with an override like:
-  # minio:
-  #   ports: !reset []
+    image: !reset null
+    profiles: ["ai", "local-llm"]

@@ -302,9 +302,12 @@ jobs:
         run: |
           set -euo pipefail
           git show HEAD:install.sh > dist/install.sh
+          git show HEAD:docker-compose.gcp-vm.yml > dist/docker-compose.gcp-vm.yml
+          printf '%s\n' testlookup-gcp-vm-v1 > dist/testlookup-gcp-vm-v1
           for path in \
             install.sh \
             docker-compose.release.yml \
+            docker-compose.gcp-vm.yml \
             docker-compose.demo.yml \
             deploy/demo/nginx-demo-edge.conf \
             deploy/demo/cloudflared-image.txt \
@@ -317,7 +320,7 @@ jobs:
             scripts/release/install-bootstrap.sh; do
             printf '%s  %s\n' "$(git show "HEAD:$path" | sha256sum | cut -d' ' -f1)" "$path"
           done > dist/SHA256SUMS
-          for path in docker-compose.demo-images.yml testlookup-public-demo-v1; do
+          for path in docker-compose.demo-images.yml testlookup-public-demo-v1 testlookup-gcp-vm-v1; do
             printf '%s  %s\n' "$(sha256sum "dist/$path" | cut -d' ' -f1)" "$path"
           done >> dist/SHA256SUMS
           cat dist/SHA256SUMS
@@ -352,6 +355,8 @@ jobs:
             dist/install.sh
             dist/SHA256SUMS
             dist/release-manifest.json
+            dist/docker-compose.gcp-vm.yml
+            dist/testlookup-gcp-vm-v1
             dist/docker-compose.demo-images.yml
             dist/testlookup-public-demo-v1
 
@@ -403,6 +408,8 @@ jobs:
             dist/install.sh
             dist/SHA256SUMS
             dist/release-manifest.json
+            dist/docker-compose.gcp-vm.yml
+            dist/testlookup-gcp-vm-v1
             dist/docker-compose.demo-images.yml
             dist/testlookup-public-demo-v1
             dist/*.intoto.jsonl
