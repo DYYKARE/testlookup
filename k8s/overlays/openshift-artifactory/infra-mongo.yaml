@@ -61,7 +61,11 @@ spec:
                   key: MONGO_ROOT_PASSWORD
       containers:
         - name: mongo
-          image: mongo:7
+          # import-bundle.sh replaces this with the authenticated private
+          # repository@sha256 identity. The connected deploy script first
+          # restores the catalogue source name, then Kustomize replaces it with
+          # the same release-manifest digest. Direct rendering fails closed.
+          image: MONGO_SOURCE_IMAGE_PLACEHOLDER
           # The image starts with authentication and creates this user on an
           # EMPTY data directory. For an existing volume, the deploy script
           # creates the user in the legacy running server before applying this

@@ -28,10 +28,11 @@
 #      (identical to openshiftsetup/mirror-images.sh, so the OpenShift overlay
 #       and this bundle agree on where images live)
 #   4. optionally push them to that registry
-#   5. substitute the *_PLACEHOLDER tokens in the rendered k8s manifest — the
+#   5. bind external prerequisites to the release-approved destination digest
+#   6. substitute the *_PLACEHOLDER tokens in the rendered k8s manifest — the
 #      same mechanism deploy-openshift-artifactory.sh uses — and write a
 #      ready-to-apply file
-#   6. print the exact next steps for Compose / Kubernetes / OpenShift
+#   7. print the exact next steps for Compose / Kubernetes / OpenShift
 #
 # Flags:
 #   --registry <reg>        target registry base (required to retag/push)
@@ -43,13 +44,15 @@
 #   --storage-class <sc>    substitute STORAGE_CLASS_PLACEHOLDER
 #   --apps-domain <d>       derive the three route hosts from one domain
 #   --route-host-frontend|--route-host-api|--route-host-mcp <host>
-#   --output <file>         rendered output (default k8s/testlookup-airgap.rendered.yaml)
+#   --output-dir <dir>      generated files (default: sibling <bundle>.generated/)
+#   --output <file>         rendered manifest (default: <output-dir>/k8s/testlookup-airgap.rendered.yaml)
 #   -h | --help
 #
 # Container CLI: set DOCKER=podman (or any docker-compatible CLI) if needed.
 # ============================================================================
 set -euo pipefail
 
+CALLER_DIR="$(pwd -P)"
 BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOCKER="${DOCKER:-docker}"
 
@@ -63,7 +66,7 @@ usage()  { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 REGISTRY=""; PUSH=false; VERIFY_ONLY=false; LOAD_ONLY=false; SKIP_VERIFY=false
 REG_USER=""; REG_PASS=""; STORAGE_CLASS=""; APPS_DOMAIN=""
 RH_FRONTEND=""; RH_API=""; RH_MCP=""
-OUT_FILE="$BUNDLE_DIR/k8s/testlookup-airgap.rendered.yaml"
+OUTPUT_ROOT="${BUNDLE_DIR}.generated"; OUT_FILE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -79,11 +82,37 @@ while [ $# -gt 0 ]; do
     --route-host-frontend)  RH_FRONTEND="${2:?}"; shift 2 ;;
     --route-host-api)       RH_API="${2:?}"; shift 2 ;;
     --route-host-mcp)       RH_MCP="${2:?}"; shift 2 ;;
+    --output-dir)           OUTPUT_ROOT="${2:?--output-dir needs a value}"; shift 2 ;;
     --output)               OUT_FILE="${2:?}"; shift 2 ;;
     -h|--help)              usage ;;
     *) error "Unknown flag: $1 (try --help)" ;;
   esac
 done
+
+absolute_from_caller() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *)  printf '%s/%s\n' "$CALLER_DIR" "$1" ;;
+  esac
+}
+
+OUTPUT_ROOT="$(absolute_from_caller "$OUTPUT_ROOT")"
+if [ -n "$OUT_FILE" ]; then
+  OUT_FILE="$(absolute_from_caller "$OUT_FILE")"
+fi
+
+reject_bundle_output() {
+  case "$1" in
+    "$BUNDLE_DIR"|"$BUNDLE_DIR"/*)
+      error "Generated output must be outside the checksummed bundle tree: $1"
+      ;;
+  esac
+}
+
+# Reject the common in-tree forms before creating any directory. Canonical
+# checks after mkdir also catch `..` and symlink aliases of the bundle.
+reject_bundle_output "$OUTPUT_ROOT"
+[ -z "$OUT_FILE" ] || reject_bundle_output "$OUT_FILE"
 
 [ -f "$BUNDLE_DIR/images.list" ]       || error "images.list not found — run this from inside the unpacked bundle."
 [ -f "$BUNDLE_DIR/checksums.sha256" ]  || error "checksums.sha256 not found — this does not look like a TestLookup bundle."
@@ -148,6 +177,148 @@ if [ -z "$REGISTRY" ]; then
   exit 0
 fi
 REGISTRY="${REGISTRY%/}"
+[[ "$REGISTRY" =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] \
+  && [[ "$REGISTRY" != *"//"* ]] \
+  || error "--registry must be a registry/path without a scheme, digest, whitespace, or shell metacharacters."
+
+# All generated files live outside BUNDLE_DIR. This keeps every member named in
+# checksums.sha256 byte-identical, so the same authenticated bundle can be run
+# again with different storage classes or route hosts.
+mkdir -p "$OUTPUT_ROOT" || error "Could not create output directory: $OUTPUT_ROOT"
+if ! OUTPUT_ROOT="$(cd "$OUTPUT_ROOT" && pwd -P)"; then
+  error "Could not resolve output directory: $OUTPUT_ROOT"
+fi
+reject_bundle_output "$OUTPUT_ROOT"
+if [ -z "$OUT_FILE" ]; then
+  OUT_FILE="$OUTPUT_ROOT/k8s/testlookup-airgap.rendered.yaml"
+else
+  OUT_PARENT="$(dirname "$OUT_FILE")"
+  mkdir -p "$OUT_PARENT" || error "Could not create rendered-manifest directory: $OUT_PARENT"
+  if ! OUT_PARENT="$(cd "$OUT_PARENT" && pwd -P)"; then
+    error "Could not resolve rendered-manifest directory: $OUT_PARENT"
+  fi
+  reject_bundle_output "$OUT_PARENT"
+  OUT_FILE="$OUT_PARENT/$(basename "$OUT_FILE")"
+  [ ! -L "$OUT_FILE" ] || error "Refusing a symlink as --output: $OUT_FILE"
+fi
+
+# An existing hard link outside the tree could still alias a checksummed input.
+# Refuse that edge case before the render redirect can truncate it.
+if [ -e "$OUT_FILE" ]; then
+  while read -r _ checksummed_file; do
+    [ -n "${checksummed_file:-}" ] || continue
+    [ ! "$OUT_FILE" -ef "$BUNDLE_DIR/$checksummed_file" ] \
+      || error "Refusing to overwrite checksummed bundle input: $checksummed_file"
+  done < "$BUNDLE_DIR/checksums.sha256"
+fi
+
+# Official bundles retain the external prerequisite identities from the
+# schema-v2 release manifest. The outer bundle provenance authenticates these
+# checksummed rows; every command below copies and deploys the same digest.
+# Custom organisation-signed bundles made without a release manifest retain
+# the legacy tag path for compatibility, but are clearly identified as such.
+EXTERNAL_STEPS="  (none)"
+MONGO_IMAGE=""
+MONGO_CATALOGUE_REF=""
+if [ -f "$BUNDLE_DIR/release-manifest.json" ] && [ ! -s "$BUNDLE_DIR/external-images.list" ]; then
+  error "Official bundle contains release-manifest.json but no external-images.list; refusing a mutable prerequisite fallback."
+fi
+if [ -s "$BUNDLE_DIR/external-images.list" ]; then
+  EXTERNAL_STEPS=""
+  while IFS=$'\t' read -r component catalogue_ref source_ref upstream_ref extra; do
+    [ -n "${component:-}" ] || continue
+    [ -z "${extra:-}" ] \
+      && [[ "$component" =~ ^[a-z0-9._-]+$ ]] \
+      && [[ "$catalogue_ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/:+-]*:[A-Za-z0-9._-]+$ ]] \
+      && [[ "$source_ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/:+-]*@sha256:[0-9a-f]{64}$ ]] \
+      && [ "${source_ref%@sha256:*}" = "$catalogue_ref" ] \
+      && [[ "$upstream_ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/:+-]*@sha256:[0-9a-f]{64}$ ]] \
+      && [ "${upstream_ref##*@}" = "${source_ref##*@}" ] \
+      || error "Invalid external image identity in external-images.list."
+    digest="${source_ref##*@}"
+    catalogue_name="${catalogue_ref%:*}"
+    destination_tag="${REGISTRY}/${catalogue_ref}"
+    destination_ref="${REGISTRY}/${catalogue_name}@${digest}"
+    if [ "$component" = mongo ]; then
+      [ -z "$MONGO_IMAGE" ] || error "external-images.list contains MongoDB more than once."
+      MONGO_CATALOGUE_REF="$catalogue_ref"
+      MONGO_IMAGE="$destination_ref"
+    fi
+    warn "Not in this bundle: $catalogue_ref — copy authenticated $source_ref to $destination_ref (see next steps)."
+    EXTERNAL_STEPS="${EXTERNAL_STEPS}  # ${catalogue_ref} — connected host
+      set -o pipefail
+      if ! gh attestation verify release-manifest.json \\
+          --repo test-intelligence/testlookup \\
+          --signer-workflow test-intelligence/testlookup/.github/workflows/offline-bundle.yml \\
+          --source-ref refs/heads/main \\
+          --bundle testlookup-offline-${VERSION}.intoto.jsonl \\
+          --custom-trusted-root /path/to/trusted_root.jsonl; then
+        echo \"MongoDB release-manifest publisher attestation failed; refusing source copy.\" >&2
+        exit 1
+      fi
+      if ! release_source_ref=\"\$(jq -er --arg component \"${component}\" '.images[\$component].source_ref' release-manifest.json)\"; then
+        echo \"Could not read ${component} from the authenticated release manifest; refusing source copy.\" >&2
+        exit 1
+      fi
+      if [ \"\$release_source_ref\" != \"${source_ref}\" ]; then
+        echo \"The authenticated release manifest does not match the bundled ${component} digest; refusing source copy.\" >&2
+        exit 1
+      fi
+      if ! observed_source_digest=\"\$(skopeo inspect --raw docker://${upstream_ref} | sha256sum | awk '{print \$1}')\"; then
+        echo \"Could not inspect and hash ${upstream_ref}; refusing source copy.\" >&2
+        exit 1
+      fi
+      if [ \"\$observed_source_digest\" != \"${digest#sha256:}\" ]; then
+        echo \"${upstream_ref} did not match the authenticated release digest; refusing source copy.\" >&2
+        exit 1
+      fi
+      if ! skopeo copy --all --preserve-digests docker://${upstream_ref} oci-archive:external-${component}.oci.tar:${component}; then
+        echo \"Digest-preserving ${component} source copy failed; refusing transfer.\" >&2
+        exit 1
+      fi
+      if ! sha256sum external-${component}.oci.tar > external-${component}.oci.tar.sha256; then
+        echo \"Could not checksum the ${component} transfer archive; refusing transfer.\" >&2
+        exit 1
+      fi
+      # air-gapped host, after transfer
+      if ! sha256sum -c external-${component}.oci.tar.sha256; then
+        echo \"${component} transfer checksum failed; refusing destination copy.\" >&2
+        exit 1
+      fi
+      if ! skopeo copy --all --preserve-digests oci-archive:external-${component}.oci.tar:${component} docker://${destination_tag}; then
+        echo \"Digest-preserving ${component} destination copy failed; refusing deployment.\" >&2
+        exit 1
+      fi
+      if ! skopeo inspect --raw docker://${destination_ref} >/dev/null; then
+        echo \"Destination does not expose authenticated digest ${destination_ref}; refusing deployment.\" >&2
+        exit 1
+      fi
+      echo \"Verified ${component} destination: ${destination_ref}\"
+"
+  done < "$BUNDLE_DIR/external-images.list"
+else
+  EXTERNAL_REFS=""
+  if [ -f "$BUNDLE_DIR/images.manifest.txt" ]; then
+    EXTERNAL_REFS="$(awk '/^[[:space:]]*#/ {next} NF == 4 && $4 == "external" {print $1}' "$BUNDLE_DIR/images.manifest.txt")"
+  fi
+  if [ -n "$EXTERNAL_REFS" ]; then
+    EXTERNAL_STEPS=""
+    for ref in $EXTERNAL_REFS; do
+      warn "Custom bundle has no release digest for $ref — authenticate an immutable image under your organisation's policy."
+      if [ "${ref%:*}" = mongo ]; then
+        MONGO_CATALOGUE_REF="$ref"
+        MONGO_IMAGE="${REGISTRY}/${ref}"
+      fi
+      EXTERNAL_STEPS="${EXTERNAL_STEPS}  ${ref} (custom bundle only; authenticate this prerequisite under your organisation's policy):
+      docker pull ${ref} && docker save -o external.tar ${ref}
+    then here:
+      docker load -i external.tar && docker tag ${ref} ${REGISTRY}/${ref} && docker push ${REGISTRY}/${ref}
+"
+    done
+  fi
+fi
+[ -n "$MONGO_IMAGE" ] || error "Bundle did not provide one MongoDB deployment identity."
+[ -n "$MONGO_CATALOGUE_REF" ] || error "Bundle did not provide the MongoDB catalogue identity."
 
 header "Step 3 — Retag for $REGISTRY"
 RETAGGED=""
@@ -187,18 +358,53 @@ fi
 # ImagePull instead of silently pulling from the wrong registry.
 header "Step 5 — Render k8s manifests"
 SRC_YAML="$BUNDLE_DIR/k8s/testlookup-airgap.yaml"
+
+# Preserve a complete, independently renderable Kustomize source tree in the
+# generated location. The bundle's own base, components, and overlay remain
+# untouched and continue to match checksums.sha256 on every rerun.
+GENERATED_K8S_DIR="$OUTPUT_ROOT/k8s"
+GENERATED_OVERLAY_DIR="$GENERATED_K8S_DIR/overlay"
+[ ! -L "$GENERATED_K8S_DIR" ] || error "Refusing a symlink as generated Kubernetes output: $GENERATED_K8S_DIR"
+for source_tree in base components overlay; do
+  [ -d "$BUNDLE_DIR/k8s/$source_tree" ] \
+    || error "Bundle is missing required raw Kubernetes tree: k8s/$source_tree"
+  target_tree="$GENERATED_K8S_DIR/$source_tree"
+  [ ! -L "$target_tree" ] || error "Refusing a symlink in generated Kubernetes output: $target_tree"
+  if [ -d "$target_tree" ]; then
+    if ! existing_symlink="$(find "$target_tree" -type l -print -quit)"; then
+      error "Could not inspect generated Kubernetes output: $target_tree"
+    fi
+    if [ -n "$existing_symlink" ]; then
+      error "Refusing nested symlinks in generated Kubernetes output: $target_tree"
+    fi
+    while read -r _ checksummed_file; do
+      [ -n "${checksummed_file:-}" ] || continue
+      while IFS= read -r existing_output; do
+        [ ! "$existing_output" -ef "$BUNDLE_DIR/$checksummed_file" ] \
+          || error "Generated Kubernetes output aliases checksummed input: $checksummed_file"
+      done < <(find "$target_tree" -type f)
+    done < "$BUNDLE_DIR/checksums.sha256"
+  fi
+  mkdir -p "$target_tree"
+  cp -R "$BUNDLE_DIR/k8s/$source_tree/." "$target_tree/" \
+    || error "Could not copy k8s/$source_tree to generated output."
+done
+
+if [ -n "$APPS_DOMAIN" ]; then
+  RH_FRONTEND="${RH_FRONTEND:-testlookup.${APPS_DOMAIN}}"
+  RH_API="${RH_API:-testlookup-api.${APPS_DOMAIN}}"
+  RH_MCP="${RH_MCP:-testlookup-mcp.${APPS_DOMAIN}}"
+fi
+
 if [ ! -f "$SRC_YAML" ]; then
   warn "k8s/testlookup-airgap.yaml is not in this bundle (MANIFEST.json records why)."
-  warn "Render it yourself from the shipped sources: kubectl kustomize k8s/overlay > out.yaml"
+  warn "Render the generated sources: kubectl kustomize $GENERATED_OVERLAY_DIR > out.yaml"
+  K8S_APPLY_COMMAND="kubectl apply -k ${GENERATED_OVERLAY_DIR}"
 else
-  if [ -n "$APPS_DOMAIN" ]; then
-    RH_FRONTEND="${RH_FRONTEND:-testlookup.${APPS_DOMAIN}}"
-    RH_API="${RH_API:-testlookup-api.${APPS_DOMAIN}}"
-    RH_MCP="${RH_MCP:-testlookup-mcp.${APPS_DOMAIN}}"
-  fi
   mkdir -p "$(dirname "$OUT_FILE")"
   sed -e "s|ARTIFACTORY_REGISTRY_PLACEHOLDER|${REGISTRY}|g" \
       -e "s|APP_TAG_PLACEHOLDER|${VERSION}|g" \
+      -e "s|MONGO_SOURCE_IMAGE_PLACEHOLDER|${MONGO_IMAGE}|g" \
       -e "s|STORAGE_CLASS_PLACEHOLDER|${STORAGE_CLASS}|g" \
       -e "s|ROUTE_HOST_FRONTEND_PLACEHOLDER|${RH_FRONTEND}|g" \
       -e "s|ROUTE_HOST_API_PLACEHOLDER|${RH_API}|g" \
@@ -213,28 +419,42 @@ else
   else
     log "Rendered: $OUT_FILE (no placeholders left)"
   fi
+  K8S_APPLY_COMMAND="kubectl apply -f ${OUT_FILE}"
 fi
 
-# ── External prerequisites (deliberately not in the bundle) ─────────────────
-# images.manifest.txt rows of bundle class `external` (today MongoDB, which is
-# SSPL-1.0 and therefore not redistributed). The stack needs them, so the
-# operator mirrors them into the same registry, under the same naming contract.
-EXTERNAL_REFS=""
-if [ -f "$BUNDLE_DIR/images.manifest.txt" ]; then
-  EXTERNAL_REFS="$(awk '/^[[:space:]]*#/ {next} NF == 4 && $4 == "external" {print $1}' "$BUNDLE_DIR/images.manifest.txt")"
+# Render the generated raw fallback with the same operator choices. MongoDB's
+# source name stays the catalogue identity long enough for Kustomize's images
+# transformer to replace it with the authenticated destination digest below.
+while IFS= read -r -d '' yaml; do
+  sed -e "s|ARTIFACTORY_REGISTRY_PLACEHOLDER|${REGISTRY}|g" \
+      -e "s|APP_TAG_PLACEHOLDER|${VERSION}|g" \
+      -e "s|MONGO_SOURCE_IMAGE_PLACEHOLDER|${MONGO_CATALOGUE_REF}|g" \
+      -e "s|STORAGE_CLASS_PLACEHOLDER|${STORAGE_CLASS}|g" \
+      -e "s|ROUTE_HOST_FRONTEND_PLACEHOLDER|${RH_FRONTEND}|g" \
+      -e "s|ROUTE_HOST_API_PLACEHOLDER|${RH_API}|g" \
+      -e "s|ROUTE_HOST_MCP_PLACEHOLDER|${RH_MCP}|g" \
+      "$yaml" > "$yaml.generated.tmp" \
+    || error "Could not render generated Kubernetes source: $yaml"
+  mv "$yaml.generated.tmp" "$yaml"
+done < <(find "$GENERATED_K8S_DIR" -type f \( -name '*.yaml' -o -name '*.yml' \) -print0)
+
+mongo_kustomization="$GENERATED_OVERLAY_DIR/kustomization.yaml"
+[ -f "$mongo_kustomization" ] || error "Generated raw Kubernetes overlay has no kustomization.yaml."
+if grep -Rq 'MONGO_SOURCE_IMAGE_PLACEHOLDER' "$GENERATED_K8S_DIR"; then
+  error "Generated raw Kubernetes sources retain an unresolved MongoDB image placeholder."
 fi
-EXTERNAL_STEPS="  (none)"
-if [ -n "$EXTERNAL_REFS" ]; then
-  EXTERNAL_STEPS=""
-  for ref in $EXTERNAL_REFS; do
-    warn "Not in this bundle: $ref — mirror it to ${REGISTRY}/${ref} yourself (see next steps)."
-    EXTERNAL_STEPS="${EXTERNAL_STEPS}  ${ref}  (on a connected host, after reviewing its licence):
-      docker pull ${ref} && docker save -o external.tar ${ref}
-    then here:
-      docker load -i external.tar && docker tag ${ref} ${REGISTRY}/${ref} && docker push ${REGISTRY}/${ref}
-"
-  done
+if [[ "$MONGO_IMAGE" == *@sha256:* ]]; then
+  mongo_destination_name="${MONGO_IMAGE%@sha256:*}"
+  mongo_destination_digest="${MONGO_IMAGE##*@}"
+  sed "/^[[:space:]]*- name: mongo$/,/^[[:space:]]*- name:/ {
+    s|newName: ${REGISTRY}/mongo|newName: ${mongo_destination_name}|
+    s|newTag: \"7\"|digest: ${mongo_destination_digest}|
+  }" "$mongo_kustomization" > "$mongo_kustomization.mongo.tmp"
+  mv "$mongo_kustomization.mongo.tmp" "$mongo_kustomization"
+  grep -Fq "digest: ${mongo_destination_digest}" "$mongo_kustomization" \
+    || error "Could not bind the raw Kubernetes overlay to the MongoDB release digest."
 fi
+log "Generated raw Kustomize fallback: $GENERATED_OVERLAY_DIR"
 
 # ── Step 6 — Next steps ─────────────────────────────────────────────────────
 header "Next steps"
@@ -252,6 +472,7 @@ Pick your target:
   cat >> .env <<'ENV'
   TESTLOOKUP_REGISTRY=${REGISTRY}
   TESTLOOKUP_VERSION=${VERSION}
+  TESTLOOKUP_MONGO_IMAGE=${MONGO_IMAGE}
 ENV
   docker compose -f docker-compose.release.yml -f docker-compose.airgap.yml up -d
 
@@ -272,7 +493,7 @@ ENV
     had_backend=1
     bash ./run-k8s-migrations.sh testlookup "\$backend_image"
   fi
-  kubectl apply -f ${OUT_FILE#"$BUNDLE_DIR"/}
+  ${K8S_APPLY_COMMAND}
   if [ "\$had_backend" -eq 0 ]; then
     bash ./run-k8s-migrations.sh testlookup "\$backend_image"
   fi
@@ -286,6 +507,11 @@ ENV
   The rendered manifests already include the Routes (edge TLS + redirect).
   Re-run this script with --apps-domain <your apps domain> if the route hosts
   above still show a placeholder.
+
+── Raw Kustomize fallback ─────────────────────────────────────────────────
+  kubectl kustomize ${GENERATED_OVERLAY_DIR} > my-manifests.yaml
+  # base and component resources are beside that generated overlay; the
+  # checksummed sources under ${BUNDLE_DIR}/k8s remain unchanged.
 
 Verify afterwards:  kubectl -n testlookup get pods
 Full procedure:     user-guide/air-gapped-install.md

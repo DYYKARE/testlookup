@@ -110,7 +110,7 @@ Setting either release input selects verified-release mode and requires both. Om
 
 `openshiftsetup/mirror-images.sh` (or `make k8s-mirror-images-openshift`) mirrors only the third-party images, for teams that seed Artifactory ahead of time. Pass the selected release's `release-manifest.json` and `.intoto.jsonl` bundle with `--manifest` and `--provenance` (or set `RELEASE_MANIFEST` and `RELEASE_PROVENANCE_BUNDLE`). The script requires `ARTIFACTORY_REGISTRY`, GitHub CLI and `skopeo`, authenticates schema v2, and copies exact multi-platform indexes to digest-addressed destination repositories. `--dry-run` prints that digest-only plan without invoking `skopeo`.
 
-MongoDB (`mongo:7`) is mirrored from its upstream image like the other datastores; it is licensed SSPL-1.0, so check that this fits your organization before mirroring it.
+MongoDB (`mongo:7` in the reviewed catalogue) is mirrored by its authenticated release digest like the other datastores; it is licensed SSPL-1.0, so check that this fits your organization before mirroring it.
 
 ### When the build host cannot reach both sides
 

@@ -539,6 +539,7 @@ Compose also reads these variables, which `.env.example` does not list:
 | `MONITORING_PUBLISH_ADDR` | `127.0.0.1` | Host address for Jaeger, the OTLP receivers, Prometheus and Grafana in `docker-compose.monitoring.yml`. |
 | `TESTLOOKUP_IMAGE`, `TESTLOOKUP_VERSION` | see `docker-compose.release.yml` | Image prefix and tag for the no-build release stack. |
 | `REGISTRY`, `TESTLOOKUP_REGISTRY` | see `docker-compose.airgap.yml` | Registry the air-gapped override pulls from. |
+| `TESTLOOKUP_MONGO_IMAGE` | emitted by `import-bundle.sh` | Private MongoDB `repository@sha256` identity from the authenticated offline release manifest. |
 
 The PostgreSQL, Valkey and S3 server containers take their credentials from `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`, `REDIS_PASSWORD` and `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` in the same `.env`.
 

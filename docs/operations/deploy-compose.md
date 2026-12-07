@@ -163,10 +163,11 @@ On a host without internet access, load the images from the offline bundle into 
 ```bash
 export TESTLOOKUP_REGISTRY=registry.internal/testlookup
 export TESTLOOKUP_VERSION=0.1.0
+export TESTLOOKUP_MONGO_IMAGE=registry.internal/testlookup/mongo@sha256:<release-approved-digest>
 docker compose -f docker-compose.release.yml -f docker-compose.airgap.yml up -d
 ```
 
-The override re-points every image, including PostgreSQL, Valkey and the object store, at `${TESTLOOKUP_REGISTRY}`. Both variables are required, so a missing value fails instead of silently pulling from a public registry. MongoDB is not in the bundle (it is licensed SSPL-1.0): mirror `mongo:7` into the same registry yourself or point `MONGO_URI` at an existing MongoDB. The full procedure, including bundle verification and model weights, is the [air-gapped install guide](../../user-guide/air-gapped-install.md); models are covered by the [offline model pack](../../user-guide/offline-model-pack.md).
+The override re-points every image, including PostgreSQL, Valkey and the object store, at `${TESTLOOKUP_REGISTRY}`. MongoDB is not in the bundle (it is licensed SSPL-1.0); `import-bundle.sh` supplies `${TESTLOOKUP_MONGO_IMAGE}` as the private repository plus the release-approved digest after you mirror it. All three variables are required, so a missing value fails instead of silently pulling a mutable or public image. The full procedure, including bundle verification and model weights, is the [air-gapped install guide](../../user-guide/air-gapped-install.md); models are covered by the [offline model pack](../../user-guide/offline-model-pack.md).
 
 ## Monitoring add-on
 
