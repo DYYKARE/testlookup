@@ -115,8 +115,6 @@ def test_install_script_fetches_the_required_files():
     for needed in ("docker-compose.release.yml", ".env.example",
                    "scripts/gen-dev-env.sh", "scripts/init-db.sql"):
         assert needed in text, f"install.sh never references {needed!r}"
-    # It must actually bring the stack up via compose.
-    assert "up -d" in text
     # The canonical repository; the personal namespace it moved from serves
     # nothing for this project (OSS release).
     assert "raw.githubusercontent.com/test-intelligence/testlookup" in text

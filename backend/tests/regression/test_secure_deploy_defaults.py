@@ -232,10 +232,12 @@ def test_prometheus_has_no_unauthenticated_lifecycle_api():
 
 def test_the_single_vm_frontend_calls_the_api_same_origin():
     """The VM guide keeps 8000 on loopback; the browser must not need it."""
-    build = _services("docker-compose.gcp-vm.yml")["frontend"]["build"]["args"]
-    assert _resolve_unset(str(build["VITE_API_BASE_URL"])) == ""
+    release = _services("docker-compose.release.yml")["frontend"]
+    assert release["environment"] == ["BACKEND_UPSTREAM=backend:8000"]
+    override = _services("docker-compose.gcp-vm.yml")["frontend"]
+    assert override.get("build") is None and override.get("image") is None
     example = (ROOT / ".env.gcp-vm.example").read_text(encoding="utf-8")
-    url = re.search(r"^VITE_API_BASE_URL=(.*)$", example, re.MULTILINE).group(1).strip()
+    url = re.search(r"^PUBLIC_BASE_URL=(.*)$", example, re.MULTILINE).group(1).strip()
     assert ":8000" not in url, ".env.gcp-vm.example points browsers at the backend port"
 
 

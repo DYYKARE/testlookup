@@ -12,7 +12,7 @@ Docker Compose runs the whole stack on one host. There are four Compose files yo
 | `docker-compose.airgap.yml` (override) | Re-points every image at your registry | Air-gapped hosts, layered on the release file |
 | `docker-compose.monitoring.yml` (override) | Pulls Prometheus, Grafana, Jaeger | Metrics, dashboards and traces next to the stack |
 | `docker-compose.telemetry.yml` (override) | Adds Collector, persistent Jaeger and Loki | [Durable logs and traces](durable-telemetry.md) |
-| `docker-compose.gcp-vm.yml` (override) | Production build targets | A cloud VM; see [single VM](deploy-single-vm.md) |
+| `docker-compose.gcp-vm.yml` (override) | Pulls the authenticated release digests | A cloud VM, layered between the release file and generated image override; see [single VM](deploy-single-vm.md) |
 
 ## Prerequisites
 
@@ -83,10 +83,10 @@ The lite stack omits Ollama, ChromaDB, Flower, the MCP server and the beat sched
 `install.sh` installs TestLookup from published images, with nothing built from source. Published releases require Docker with Compose v2, Bash, `curl` or `wget`, and a current [GitHub CLI](https://cli.github.com/) that provides `gh api`, `gh release download`, `gh release verify-asset`, and `gh attestation verify`. Ubuntu 24.04's stock `gh` 2.45 is not sufficient; use GitHub's official signed package channel. The bootstrap checks both verification commands before release selection. Authenticate with `gh auth login` or set `GH_TOKEN` with Contents and Attestations read access to this repository. Run this command to install the latest eligible release.
 
 ```bash
-(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/0eabaab2f9d837cfdbfe9e994a178df0e9bbab94)" && bash -c "$installer")
+(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/d7bc661d3b22a6628cf1d8b008521cacede88261)" && bash -c "$installer")
 ```
 
-The command fetches the [bootstrap](../../scripts/release/install-bootstrap.sh) by its Git blob ID. Standard selection remains limited to immutable, non-prerelease releases with the installer and matching provenance bundle. It checks `install.sh` against the selected release's recorded digest and verifies that the same bytes were signed by `offline-bundle.yml` on `main`, then pins the install to that tag before Bash interprets the file. The installer then checks for Docker and Compose v2, downloads the release Compose, environment, database and public-demo deployment files into `./testlookup`, authenticates every file against the release checksums and the complete application-and-infrastructure digest set, generates `.env` with `scripts/gen-dev-env.sh --release` (an existing `.env` is reused), and starts Compose with a generated `docker-compose.images.yml` digest override. The public-demo runbook separately enables the stricter signed demo-capability filter.
+The command fetches the [bootstrap](../../scripts/release/install-bootstrap.sh) by its Git blob ID. Standard selection remains limited to immutable, non-prerelease releases with the installer and matching provenance bundle. It checks `install.sh` against the selected release's recorded digest and verifies that the same bytes were signed by `offline-bundle.yml` on `main`, then pins the install to that tag before Bash interprets the file. The installer then checks for Docker and Compose v2, downloads the ordinary release, environment, database and public-demo deployment files into `./testlookup`, authenticates the files that release installs against its checksums and digest manifest, generates `.env` with `scripts/gen-dev-env.sh --release` (an existing `.env` is reused), and starts Compose with a generated `docker-compose.images.yml` digest override. The public-demo and GCP single-VM runbooks separately enable their stricter signed-capability filters and profile-specific validation; ordinary signed releases keep their existing artifact and startup behavior.
 
 `--release` fills every secret with a random value and keeps the secure defaults: `APP_ENV=production` and `DEV_AUTO_LOGIN_ENABLED=false`, so there is no passwordless login. It also writes a random `INITIAL_ADMIN_PASSWORD` into `.env`. On first start the `db-migrate` service runs `alembic upgrade head` and then `scripts/create_admin.py`, which creates the user `admin` with that password on a new database only (an existing admin is never modified) and requires a password change at the first sign-in.
 
@@ -101,7 +101,8 @@ The installer also explains that port 3000 is plain HTTP bound to `127.0.0.1` by
 | `TESTLOOKUP_VERSION` | the release in `TL_REF` | Release to install. With a release tag (`vX.Y.Z`) and no `TL_REF`, files follow the same release; when both are release tags they must match |
 | `TL_RAW_BASE` | `https://raw.githubusercontent.com/test-intelligence/testlookup` | Where the files are downloaded from (a mirror) |
 | `TL_RELEASE_BASE` | `https://github.com/test-intelligence/testlookup/releases/download` | Where `SHA256SUMS`, `release-manifest.json`, and the release's Sigstore bundle are downloaded from (a mirror) |
-| `TL_PROFILE` | none | Adds a Compose profile: `demo` (seed data) or `local-llm` (Ollama and ChromaDB) |
+| `TL_PROFILE` | none | Adds Compose profiles: `demo` (seed data) or `local-llm` (Ollama and ChromaDB); comma-separate multiple names |
+| `TL_GCP_VM` | `0` | `1` requires an authenticated release, layers `docker-compose.gcp-vm.yml`, always enables its `async` workers, and rejects mutable images in the merged stack |
 | `TL_NO_UP` | `0` | `1` downloads and generates `.env` but does not start anything |
 
 Export installer options before running the command. The bootstrap sets `TL_REF` and `TESTLOOKUP_VERSION` to the selected tag. Those two overrides are for running an already verified `install.sh` directly. Set `TL_PROFILE=demo` for an evaluation with sample projects. The default team install starts with an empty dashboard. The images are about 1 GB to download (0.95 GB for linux/amd64, measured on 11 November 2026).

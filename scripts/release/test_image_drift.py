@@ -305,6 +305,19 @@ def test_untagged_image_in_compose_fails(repo: Path):
     assert "unpinned image" in errors
 
 
+def test_compose_image_reset_is_a_directive_not_a_reference(repo: Path):
+    overlay = repo / "docker-compose.gcp-vm.yml"
+    overlay.write_text(
+        'services:\n'
+        '  backend:\n    image: !reset null # cleared by the overlay\n'
+        '  mcp:\n    image: "!reset null"\n',
+        encoding="utf-8",
+    )
+    errors = check_latest_tags(repo)
+    assert len(errors) == 1
+    assert "docker-compose.gcp-vm.yml:5: unpinned image" in errors[0]
+
+
 def test_interpolated_release_tag_is_not_flagged(repo: Path):
     # docker-compose.release.yml legitimately ends app image lines with
     # `:${TESTLOOKUP_VERSION:-latest}` — a deploy-time choice, not a pin bug.
