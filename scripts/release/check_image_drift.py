@@ -134,14 +134,17 @@ def load_manifest(path: Path) -> list[Row]:
 
 
 def compose_image_refs(path: Path) -> list[tuple[int, str]]:
-    """Literal ``image:`` refs in a compose file (interpolated ones dropped)."""
+    """Collect ``image:`` refs, skipping directives that clear inherited images."""
     out = []
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         match = IMAGE_LINE.match(raw)
         if not match:
             continue
-        ref = match.group("ref").split(" #", 1)[0].strip().strip('"').strip("'")
-        out.append((lineno, ref))
+        ref = match.group("ref").split(" #", 1)[0].strip()
+        # This Compose directive removes the image field during a merge.
+        if re.fullmatch(r"!reset[ \t]+null", ref):
+            continue
+        out.append((lineno, ref.strip('"').strip("'")))
     return out
 
 

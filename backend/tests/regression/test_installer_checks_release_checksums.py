@@ -228,7 +228,7 @@ def _install(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProcess
 def test_a_release_install_checks_every_file_then_runs(tmp_path):
     """Positive case, through TESTLOOKUP_VERSION alone: files and images follow the tag."""
     env = _release(tmp_path, TAG)
-    env["TESTLOOKUP_VERSION"] = TAG
+    env.update(TESTLOOKUP_VERSION=TAG, TL_NO_UP="0")
     result = _install(tmp_path, env)
     assert result.returncode == 0, result.stderr
     assert f"Checked {len(ALL_FILES)} downloaded files against the {TAG} SHA256SUMS" in result.stdout
@@ -239,7 +239,8 @@ def test_a_release_install_checks_every_file_then_runs(tmp_path):
         assert (installed / relative).is_file(), relative
     assert not (installed / GCP_FILES[0]).exists(), "ordinary releases must not require the GCP artifact"
     assert "the-downloaded-script-ran" in (installed / ".env").read_text(encoding="utf-8")
-    assert "docker compose -f docker-compose.release.yml -f docker-compose.images.yml" in result.stdout
+    docker_calls = (tmp_path / "docker.log").read_text(encoding="utf-8").splitlines()
+    assert "compose -f docker-compose.release.yml -f docker-compose.images.yml up -d" in docker_calls
 
 
 def test_an_ordinary_signed_release_keeps_legacy_manifest_and_checksum_compatibility(tmp_path):

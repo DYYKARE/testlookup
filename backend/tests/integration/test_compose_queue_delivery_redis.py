@@ -31,6 +31,7 @@ BROKER_IMAGE = "public.ecr.aws/valkey/valkey:8.1-alpine"
 # Compose renders MongoDB in the air-gap profile, but the queue proof only
 # starts the broker and workers. This reference is never pulled.
 AIRGAP_MONGO_IMAGE = "registry.invalid/h07/mongo@sha256:" + "a" * 64
+GCP_FIXTURE_IMAGE = "registry.invalid/h07/unused@sha256:" + "a" * 64
 
 
 def _proof_requested() -> bool:
@@ -55,11 +56,12 @@ def h07_backend_image() -> str:
     return image
 
 
-def _compose_base(project: str, compose_files: tuple[str, ...], override: Path) -> list[str]:
+def _compose_base(project: str, compose_files: tuple[str, ...], *overrides: Path) -> list[str]:
     command = ["docker", "compose", "--project-name", project, "--profile", "async"]
     for name in compose_files:
         command.extend(("-f", str(ROOT / name)))
-    command.extend(("-f", str(override)))
+    for override in overrides:
+        command.extend(("-f", str(override)))
     return command
 
 
@@ -131,15 +133,25 @@ def test_supported_compose_topology_delivers_one_task_per_queue(
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     override = EVIDENCE_DIR / f"{topology_name}-override.yml"
     topology = load_compose_topology(ROOT / name for name in compose_files)
+    services = topology["services"]
     env_file_services = {
-        str(name)
-        for name, service in topology.get("services", {}).items()
+        name for name, service in services.items()
         if service.get("env_file")
     }
     _write_override(
         override, image=h07_backend_image, env_file_services=env_file_services
     )
-    compose = _compose_base(project, compose_files, override)
+    if topology_name == "gcp-vm":
+        # GCP clears the inherited refs. Supply a complete synthetic image
+        # layer for Compose validation; only the broker and workers ever run,
+        # using the real images in the final proof override.
+        images = EVIDENCE_DIR / "gcp-vm-images.yml"
+        images.write_text(json.dumps({
+            "services": {name: {"image": GCP_FIXTURE_IMAGE} for name in services}
+        }), encoding="utf-8")
+        compose = _compose_base(project, compose_files, images, override)
+    else:
+        compose = _compose_base(project, compose_files, override)
     shard_count = live_ingest_shard_count(topology, environment={})
     expected_queues = required_queues(shard_count)
     assert set().union(*celery_worker_queues(topology).values()) == expected_queues
@@ -164,9 +176,10 @@ def test_supported_compose_topology_delivers_one_task_per_queue(
     try:
         rendered = subprocess.run(
             [*compose, "config", "--format", "json"], cwd=ROOT,
-            env=compose_environment, check=True, text=True,
+            env=compose_environment, check=False, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
         )
+        assert rendered.returncode == 0, rendered.stderr
         document = json.loads(rendered.stdout)
         assert {"redis", "worker", "worker-children"} <= set(document["services"])
         assert document["services"]["redis"]["image"] == BROKER_IMAGE
@@ -174,6 +187,8 @@ def test_supported_compose_topology_delivers_one_task_per_queue(
         assert document["services"]["worker-children"]["image"] == h07_backend_image
         if topology_name == "airgap":
             assert document["services"]["mongo"]["image"] == AIRGAP_MONGO_IMAGE
+        if topology_name == "gcp-vm":
+            assert document["services"]["mcp"]["image"] == GCP_FIXTURE_IMAGE
 
         subprocess.run(
             [*compose, "up", "-d", "--no-build", "--no-deps", "redis", "worker",
