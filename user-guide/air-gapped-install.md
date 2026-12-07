@@ -18,7 +18,7 @@ yourself — see [§2a](#2a-not-in-the-bundle-mongodb).
 ```mermaid
 flowchart LR
     A["Connected staging host<br/>obtain or build bundle"] --> B["Bundle + publisher provenance"]
-    M["mongo:7, pulled by you<br/>(SSPL-1.0)"] --> E
+    M["release-approved MongoDB digest<br/>copied by you (SSPL-1.0)"] --> E
     B --> C["Physical or reviewed transfer"]
     C --> V["Authenticate provenance<br/>before extraction"]
     V --> D["Air-gapped host<br/>import-bundle.sh"]
@@ -37,6 +37,7 @@ flowchart LR
 | Requirement | Notes |
 |---|---|
 | `docker` (or `podman`) | Podman works unchanged — the scripts only use flags both implement. `DOCKER=podman` if it isn't behind a `docker` shim. |
+| `skopeo`, `jq` | Required to copy MongoDB's complete release-approved index by digest without redistributing it in the bundle. |
 | `bash`, `tar`, `gzip` | Git Bash is fine on Windows. |
 | `sha256sum` / `shasum` / `openssl` | Required. The build **fails** rather than producing an unverifiable bundle. |
 | `kubectl` or `kustomize` | Optional — used to pre-render the Kubernetes manifests. Without it the bundle contains the raw Kustomize sources instead. |
@@ -50,6 +51,7 @@ flowchart LR
 | Trusted `gh` and Sigstore trust material | Required to verify an official release on the import workstation. Provision them through your managed base image or another channel independent of the bundle. An approved boundary host can perform this gate instead ([§4](#4-transfer-and-verify)). |
 | `sha256sum` / `shasum` / `openssl` | Checks transfer integrity after publisher authentication. A checksum carried beside the bundle is not an identity check. |
 | `docker` (or `podman`) | To `docker load` the images. |
+| `skopeo`, `jq` | To import MongoDB's separately transferred multi-platform archive and verify its private-registry digest. |
 | A container registry the target can pull from | Harbor, Artifactory, Nexus, the OpenShift internal registry, a plain `registry:2` — anything. Compose can also run straight off the loaded local images. |
 | MongoDB 7 image in that registry | Not in the bundle — mirror it yourself ([§2a](#2a-not-in-the-bundle-mongodb)). |
 | `kubectl` / `oc` | Kubernetes and OpenShift targets only. |
@@ -62,7 +64,9 @@ flowchart LR
 testlookup-offline-<version>/
 ├── README.md                  # a condensed copy of this procedure
 ├── MANIFEST.json              # images, sha256, image ids, per-image SBOM status,
-│                              #   external_prerequisites (images NOT included)
+│                              #   exact external prerequisite identities
+├── release-manifest.json       # authenticated schema-v2 identity (official release)
+├── external-images.list        # release-locked external refs (official release)
 ├── images.manifest.txt        # the source-of-truth manifest it was built from
 ├── checksums.sha256           # every other file in the bundle
 ├── images.list                # "<tar>\t<image ref>" — what import-bundle.sh reads
@@ -70,7 +74,7 @@ testlookup-offline-<version>/
 ├── sbom/*.spdx.json           # only when the build host had syft
 ├── compose/                   # docker-compose.release.yml + .airgap.yml + .env.example
 ├── k8s/testlookup-airgap.yaml # rendered manifests, placeholders intact
-├── k8s/base/, k8s/overlay/    # raw Kustomize sources, for customizing
+├── k8s/base/, k8s/components/, k8s/overlay/  # complete raw Kustomize sources
 ├── LICENSE, NOTICE, THIRD_PARTY_NOTICES.md   # licence texts
 └── import-bundle.sh           # verify → load → retag → push → next steps
 ```
@@ -99,35 +103,81 @@ image: it is `scripts/s3_setup.py` inside the backend image.
 
 ### 2a. Not in the bundle: MongoDB
 
-TestLookup stores documents in **MongoDB 7** (`mongo:7`), which compose and the
-Kubernetes manifests reference exactly as before. MongoDB Community Server is
+TestLookup stores documents in **MongoDB 7** (`mongo:7`). MongoDB Community Server is
 licensed under the **Server Side Public License (SSPL-1.0)**, which is not an
 OSI-approved licence, so the bundle does not redistribute it. In the manifest
 it is the bundle class `external`; the bundle's `README.md` and `MANIFEST.json`
-(`external_prerequisites`) list it, and `import-bundle.sh` prints the commands
-below.
+list its exact release digest, and `import-bundle.sh` prints the digest-preserving
+commands below.
 
-Review the SSPL against your organisation's policy, then mirror the image
-yourself, under the same naming contract as everything else
-(`<registry>/mongo:7`):
+Review the SSPL against your organisation's policy. For an official release,
+authenticate `release-manifest.json` against the separately provisioned trust
+root before it selects any bytes. Then verify and copy the complete MongoDB
+index by the release digest; `--all --preserve-digests` retains all platforms:
 
 ```bash
 # connected host
-docker pull mongo:7
-docker save -o mongo-7.tar mongo:7
-sha256sum mongo-7.tar > mongo-7.tar.sha256
+set -o pipefail
+if ! gh attestation verify release-manifest.json \
+    --repo test-intelligence/testlookup \
+    --signer-workflow test-intelligence/testlookup/.github/workflows/offline-bundle.yml \
+    --source-ref refs/heads/main \
+    --bundle testlookup-offline-X.Y.Z.intoto.jsonl \
+    --custom-trusted-root /path/to/trusted_root.jsonl; then
+  echo "MongoDB release-manifest publisher attestation failed; refusing source copy." >&2
+  exit 1
+fi
+if ! mongo_source_ref="$(jq -er '.images.mongo.source_ref | select(startswith("mongo:7@sha256:"))' release-manifest.json)"; then
+  echo "Authenticated release manifest has no MongoDB 7 digest; refusing source copy." >&2
+  exit 1
+fi
+mongo_upstream_ref="docker.io/library/${mongo_source_ref}"
+mongo_digest="${mongo_source_ref##*@}"
+if ! observed_source_digest="$(skopeo inspect --raw "docker://${mongo_upstream_ref}" | sha256sum | awk '{print $1}')"; then
+  echo "Could not inspect and hash the MongoDB source descriptor; refusing source copy." >&2
+  exit 1
+fi
+if [ "$observed_source_digest" != "${mongo_digest#sha256:}" ]; then
+  echo "MongoDB source descriptor does not match the authenticated release digest; refusing source copy." >&2
+  exit 1
+fi
+if ! skopeo copy --all --preserve-digests \
+    "docker://${mongo_upstream_ref}" "oci-archive:mongo-7.oci.tar:mongo"; then
+  echo "Digest-preserving MongoDB source copy failed; refusing transfer." >&2
+  exit 1
+fi
+if ! sha256sum mongo-7.oci.tar > mongo-7.oci.tar.sha256; then
+  echo "Could not checksum the MongoDB transfer archive; refusing transfer." >&2
+  exit 1
+fi
 
 # air-gapped host, after transfer
-sha256sum -c mongo-7.tar.sha256
-docker load -i mongo-7.tar
-docker tag mongo:7 registry.internal/mongo:7
-docker push registry.internal/mongo:7
+if ! mongo_source_ref="$(jq -er '.images.mongo.source_ref | select(startswith("mongo:7@sha256:"))' release-manifest.json)"; then
+  echo "Authenticated release manifest has no MongoDB 7 digest; refusing destination copy." >&2
+  exit 1
+fi
+mongo_digest="${mongo_source_ref##*@}"
+if ! sha256sum -c mongo-7.oci.tar.sha256; then
+  echo "MongoDB transfer checksum failed; refusing destination copy." >&2
+  exit 1
+fi
+if ! skopeo copy --all --preserve-digests \
+    "oci-archive:mongo-7.oci.tar:mongo" "docker://registry.internal/mongo:7"; then
+  echo "Digest-preserving MongoDB destination copy failed; refusing deployment." >&2
+  exit 1
+fi
+if ! skopeo inspect --raw "docker://registry.internal/mongo@${mongo_digest}" >/dev/null; then
+  echo "Private registry does not expose the authenticated MongoDB digest; refusing deployment." >&2
+  exit 1
+fi
+echo "Verified MongoDB destination: registry.internal/mongo@${mongo_digest}"
 ```
 
-If your registry can proxy Docker Hub from the connected side, mirroring it
-there works just as well. `openshiftsetup/mirror-images.sh` (and
-`make k8s-deploy-openshift-artifactory`) include it automatically, because they
-run on your connected host and pull from upstream.
+The final inspect addresses the private repository by the signed digest and
+fails if that descriptor was not preserved. If your registry can reach Docker
+Hub from the connected side, `openshiftsetup/mirror-images.sh` (and
+`make k8s-deploy-openshift-artifactory`) performs the same authenticated,
+digest-preserving copy directly.
 
 ---
 
@@ -135,18 +185,20 @@ run on your connected host and pull from upstream.
 
 ### Official release
 
-For a production install, download these three assets for the same version from
+For a production install, download these four assets for the same version from
 the TestLookup GitHub release:
 
 ```
 testlookup-offline-X.Y.Z.tar.gz
 testlookup-offline-X.Y.Z.tar.gz.sha256
 testlookup-offline-X.Y.Z.intoto.jsonl
+release-manifest.json
 ```
 
 The `.intoto.jsonl` file is signed build provenance emitted by
-`.github/workflows/offline-bundle.yml`. Carry it so the receiving side can
-authenticate the tarball without network access; do not treat the adjacent
+`.github/workflows/offline-bundle.yml`. It covers both the tarball and
+`release-manifest.json`; carry it so every host that selects or imports bytes
+can authenticate both assets without network access. Do not treat the adjacent
 `.sha256` file as proof of who published either file.
 
 ### Custom build
@@ -205,13 +257,19 @@ once and re-run with `--skip-build`.
 
 ## 4. Transfer and verify
 
-Carry the tarball, checksum, and signed provenance across. On the far side,
+Carry the tarball, checksum, release manifest, and signed provenance across. On the far side,
 authenticate the official release **before extracting it or executing any file
 from it**. Use a trusted GitHub CLI installation and trust material provisioned
 independently of this transfer:
 
 ```bash
 gh attestation verify testlookup-offline-X.Y.Z.tar.gz \
+  --repo test-intelligence/testlookup \
+  --signer-workflow test-intelligence/testlookup/.github/workflows/offline-bundle.yml \
+  --source-ref refs/heads/main \
+  --bundle testlookup-offline-X.Y.Z.intoto.jsonl \
+  --custom-trusted-root /path/to/trusted_root.jsonl &&
+gh attestation verify release-manifest.json \
   --repo test-intelligence/testlookup \
   --signer-workflow test-intelligence/testlookup/.github/workflows/offline-bundle.yml \
   --source-ref refs/heads/main \
@@ -269,9 +327,17 @@ What happens, in order:
    which is what makes the step work with zero egress;
 3. each image is retagged into your registry;
 4. with `--push`, they are pushed there;
-5. the Kubernetes manifests are rendered with your registry substituted in;
-6. the external prerequisites (`mongo:7`) are listed with the commands to
-   mirror them, followed by the exact next commands for each target.
+5. the Kubernetes manifests and complete raw Kustomize fallback are written to
+   the sibling `testlookup-offline-X.Y.Z.generated/` tree with your options;
+6. external prerequisites are listed by their release-approved source digest,
+   copied with descriptor preservation, and rendered as private digest refs;
+7. the exact next commands for each target are printed with those generated paths.
+
+The importer never writes into the authenticated bundle directory. A second run
+with a different `--storage-class` or `--apps-domain` verifies the same input
+checksums again and replaces only files under the generated sibling tree. Use
+`--output-dir <dir>` to choose another generated root, or `--output <file>` to
+choose a rendered-manifest path; both must be outside the bundle directory.
 
 ### The naming contract
 
@@ -283,7 +349,7 @@ What happens, in order:
     → registry.internal/postgres:16-alpine
     → registry.internal/valkey/valkey:8.1-alpine
     → registry.internal/ghcr.io/versity/versitygw:v1.8.0
-    → registry.internal/mongo:7          (mirrored by you, §2a)
+    → registry.internal/mongo@sha256:…   (mirrored by you, §2a)
 ```
 
 An image that comes from a registry other than Docker Hub keeps its registry
@@ -310,6 +376,7 @@ bash scripts/gen-dev-env.sh --release  # or copy .env.example and fill it in
 cat >> .env <<'ENV'
 TESTLOOKUP_REGISTRY=registry.internal
 TESTLOOKUP_VERSION=0.1.0
+TESTLOOKUP_MONGO_IMAGE=registry.internal/mongo@sha256:<release-approved-digest>
 ENV
 
 docker compose -f docker-compose.release.yml -f docker-compose.airgap.yml up -d
@@ -319,10 +386,11 @@ docker compose -f docker-compose.release.yml -f docker-compose.airgap.yml up -d
 An optional `--with-telemetry` bundle includes configuration and redistributable images for [durable Compose monitoring](../docs/operations/durable-telemetry.md#offline-compose). Its prerequisite list pins the Grafana and Loki images operators must transfer separately.
 `docker-compose.release.yml` alone names Docker Hub (postgres, mongo, valkey)
 and GHCR (versitygw) with no way to redirect them; the override re-points
-**every** image — app and third-party, MongoDB included — at
-`$TESTLOOKUP_REGISTRY`, so `registry.internal/mongo:7` must exist (§2a). Both
-variables are mandatory: Compose refuses to start rather than silently falling
-back to `docker.io`, which is the exact failure this file prevents.
+**every** image — app and third-party, MongoDB included — at the private
+registry. MongoDB is supplied separately as the complete
+`$TESTLOOKUP_MONGO_IMAGE` digest ref from `import-bundle.sh` (§2a). All three
+variables are mandatory: Compose refuses to start rather than resolving a
+mutable private tag or silently falling back to `docker.io`.
 
 The one-shot `minio-setup` service runs `scripts/s3_setup.py` from the backend
 image: it waits for the object store and creates every bucket the backend
@@ -386,7 +454,7 @@ if kubectl -n testlookup get deployment testlookup-backend >/dev/null 2>&1; then
     had_backend=1
     bash ./run-k8s-migrations.sh testlookup "$backend_image"
 fi
-kubectl apply -f k8s/testlookup-airgap.rendered.yaml
+kubectl apply -f ../testlookup-offline-X.Y.Z.generated/k8s/testlookup-airgap.rendered.yaml
 if [ "$had_backend" -eq 0 ]; then
     bash ./run-k8s-migrations.sh testlookup "$backend_image"
 fi
@@ -460,18 +528,19 @@ ready, and then restore the application replicas and resume `testlookup-backup`.
 Until the authenticated pods are ready, do not start any workload admitted by
 the datastore NetworkPolicy.
 
-The MongoDB pod pulls `registry.internal/mongo:7`: mirror it first (§2a) or it
-stays in `ImagePullBackOff`.
+The MongoDB pod pulls `registry.internal/mongo@sha256:<release digest>`: preserve
+that descriptor while mirroring it (§2a) or it stays in `ImagePullBackOff`.
 
 Re-run `import-bundle.sh` with `--storage-class <your class>` if the rendered
 file still contains `STORAGE_CLASS_PLACEHOLDER`; the script warns and lists any
 placeholder it could not resolve rather than letting you apply a broken
 manifest.
 
-To customize before applying, edit `k8s/overlay/` and re-render:
+To customize before applying, edit the generated copy and re-render it. Its
+`../base` and `../components` references are included beside the overlay:
 
 ```bash
-kubectl kustomize k8s/overlay > my-manifests.yaml
+kubectl kustomize ../testlookup-offline-X.Y.Z.generated/k8s/overlay > my-manifests.yaml
 ```
 
 ### 6c. OpenShift
@@ -633,10 +702,10 @@ defaults to `true`, so no outbound integration is attempted regardless.
 |---|---|
 | `CHECKSUM MISMATCH` on import | The bundle was corrupted or altered in transit. Re-transfer; do not install it. |
 | `No sha256 tool available` | Install `coreutils` or `openssl` on the target. `--skip-verify` exists but leaves you unverified. |
-| `ImagePullBackOff` / pull error for `<registry>/mongo:7` | MongoDB is not in the bundle. Mirror it (§2a). |
+| `ImagePullBackOff` / pull error for `<registry>/mongo@sha256:…` | MongoDB is not in the bundle, or its release descriptor was not preserved. Mirror and verify it (§2a). |
 | `ImagePullBackOff` referencing `docker.io/...` | Something bypassed the retag. On Compose, you forgot `-f docker-compose.airgap.yml`; on Kubernetes, you applied the raw overlay instead of the rendered file. |
 | `..._PLACEHOLDER` in a manifest | Re-run `import-bundle.sh` with `--storage-class` / `--apps-domain`. The placeholders deliberately do not resolve so an un-rendered apply fails loudly instead of pulling from the wrong registry. |
-| Compose exits with "TESTLOOKUP_REGISTRY must be set" | Working as designed — set both `TESTLOOKUP_REGISTRY` and `TESTLOOKUP_VERSION` in `.env`. |
+| Compose exits with a required-variable message | Working as designed — set `TESTLOOKUP_REGISTRY`, `TESTLOOKUP_VERSION`, and the `TESTLOOKUP_MONGO_IMAGE` digest emitted by `import-bundle.sh`. |
 | `testlookup-minio` restarts with `xattr check failed` | The data volume has no user extended attributes. Use a filesystem that does, or set `VGW_META_SIDECAR` (§8). |
 | Uploads fail with `NoSuchBucket` | The buckets were never created. Run `scripts/s3_setup.py` (§6a / §6b). |
 | `testlookup-redis` / `redis` exits right after an upgrade, log mentions the RDB format | An old Redis 7.4 AOF/RDB is on the volume. Follow `UPGRADING.md` (drain, then start Valkey on an empty volume). |

@@ -28,6 +28,9 @@ TOPOLOGIES = (
 # The broker every Compose stack ships (Valkey), pulled from ECR Public rather
 # than Docker Hub: CI runners share Docker Hub's anonymous pull limit.
 BROKER_IMAGE = "public.ecr.aws/valkey/valkey:8.1-alpine"
+# Compose renders MongoDB in the air-gap profile, but the queue proof only
+# starts the broker and workers. This reference is never pulled.
+AIRGAP_MONGO_IMAGE = "registry.invalid/h07/mongo@sha256:" + "a" * 64
 
 
 def _proof_requested() -> bool:
@@ -156,6 +159,7 @@ def test_supported_compose_topology_delivers_one_task_per_queue(
         "TESTLOOKUP_IMAGE": "testlookup-h07",
         "TESTLOOKUP_VERSION": source_sha[:12],
         "TESTLOOKUP_REGISTRY": "testlookup-h07",
+        "TESTLOOKUP_MONGO_IMAGE": AIRGAP_MONGO_IMAGE,
         "GCP_PROJECT_ID": "h07-contract",
         "IMAGE_TAG": source_sha[:12],
     }
@@ -170,6 +174,8 @@ def test_supported_compose_topology_delivers_one_task_per_queue(
         assert document["services"]["redis"]["image"] == BROKER_IMAGE
         assert document["services"]["worker"]["image"] == h07_backend_image
         assert document["services"]["worker-children"]["image"] == h07_backend_image
+        if topology_name == "airgap":
+            assert document["services"]["mongo"]["image"] == AIRGAP_MONGO_IMAGE
 
         subprocess.run(
             [*compose, "up", "-d", "--no-build", "--no-deps", "redis", "worker",

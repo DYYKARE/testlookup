@@ -1481,11 +1481,15 @@ def test_the_air_gap_guide_authenticates_the_bundle_before_extraction() -> None:
     must authenticate the tarball before any archive member can be trusted."""
     guide = (ROOT / "user-guide" / "air-gapped-install.md").read_text(encoding="utf-8")
     transfer = guide.split("## 4. Transfer and verify", 1)[1].split("\n---", 1)[0]
-    [command] = _attestation_verify_commands(transfer)
-    assert "--bundle testlookup-offline-X.Y.Z.intoto.jsonl" in command
-    assert command.endswith("--custom-trusted-root /path/to/trusted_root.jsonl &&")
+    commands = _attestation_verify_commands(transfer)
+    assert len(commands) == 2
+    assert commands[0].startswith("gh attestation verify testlookup-offline-X.Y.Z.tar.gz")
+    assert commands[1].startswith("gh attestation verify release-manifest.json")
+    for command in commands:
+        assert "--bundle testlookup-offline-X.Y.Z.intoto.jsonl" in command
+        assert command.endswith("--custom-trusted-root /path/to/trusted_root.jsonl &&")
     block = transfer.split("```bash\n", 1)[1].split("\n```", 1)[0]
-    assert block.split(" &&\n")[1:] == [
+    assert block.split(" &&\n")[-4:] == [
         "sha256sum -c testlookup-offline-X.Y.Z.tar.gz.sha256",
         "tar xzf testlookup-offline-X.Y.Z.tar.gz",
         "cd testlookup-offline-X.Y.Z",
@@ -1574,6 +1578,45 @@ def test_the_online_manifest_contains_only_ci_attested_release_digests() -> None
     assert '--source-digest "$source_sha"' in pull
     assert "cp verified-images/release-manifest.json dist/release-manifest.json" in publish
     assert publish.count("sha256sum") == 2
+
+
+def test_official_airgap_mongodb_keeps_the_release_digest_to_deployment() -> None:
+    """The licence-excluded MongoDB archive stays operator-supplied, but its
+    source and private deployment identities must remain bound to the release."""
+    steps = _workflow(OFFLINE_BUNDLE)["jobs"]["build-bundle"]["steps"]
+    plan = next(s["run"] for s in steps if s.get("name") == "Show the bundle plan")
+    build = next(s["run"] for s in steps if s.get("name") == "Build the offline bundle")
+    check = next(s["run"] for s in steps if s.get("name") == "Check the bundle carries the release's images")
+    builder = (ROOT / "scripts" / "release" / "offline-bundle.sh").read_text(encoding="utf-8")
+    importer = (ROOT / "scripts" / "release" / "import-bundle.sh").read_text(encoding="utf-8")
+    compose = (ROOT / "docker-compose.airgap.yml").read_text(encoding="utf-8")
+    mongo = (ROOT / "k8s" / "overlays" / "openshift-artifactory" / "infra-mongo.yaml").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--release-manifest verified-images/release-manifest.json" in plan
+    assert "--release-manifest verified-images/release-manifest.json" in build
+    assert "cmp verified-images/release-manifest.json bundled-release-manifest.json" in check
+    assert 'if ! mongo_source_ref="$(jq -er' in check
+    assert 'if ! mongo_bundle_ref="$(tar -xzOf' in check
+    assert '"$mongo_bundle_ref" = "$mongo_source_ref"' in check
+    assert "--expected-source-sha \"$GIT_SHA\"" in builder
+    assert "--require-schema-version 2" in builder
+    assert '"external_prerequisite_images": [$EXTERNAL_IMAGE_JSON]' in builder
+    assert "Official bundle contains release-manifest.json but no external-images.list" in importer
+    assert 'destination_ref="${REGISTRY}/${catalogue_name}@${digest}"' in importer
+    assert "if ! observed_source_digest=" in importer
+    assert "if ! skopeo copy --all --preserve-digests" in importer
+    assert "if ! sha256sum -c external-${component}.oci.tar.sha256" in importer
+    assert "if ! skopeo inspect --raw docker://${destination_ref}" in importer
+    assert "TESTLOOKUP_MONGO_IMAGE=${MONGO_IMAGE}" in importer
+    assert 's|newTag: \\"7\\"|digest: ${mongo_destination_digest}|' in importer
+    assert 'OUTPUT_ROOT="${BUNDLE_DIR}.generated"' in importer
+    assert "Generated output must be outside the checksummed bundle tree" in importer
+    assert "for source_tree in base components overlay" in importer
+    assert 'cp -r "$REPO_ROOT/k8s/components/backup"' in builder
+    assert "image: ${TESTLOOKUP_MONGO_IMAGE:?" in compose
+    assert "image: MONGO_SOURCE_IMAGE_PLACEHOLDER" in mongo
 
 
 def test_every_osv_acceptance_says_why_and_expires() -> None:

@@ -180,11 +180,21 @@ def test_airgap_override_must_still_repoint_the_external_mongo(repo: Path):
     registry the operator mirrored it into — never to docker.io."""
     _sub(
         repo / "docker-compose.airgap.yml",
-        "  mongo:\n    image: ${TESTLOOKUP_REGISTRY:?TESTLOOKUP_REGISTRY must be set}/mongo:7\n",
+        "  mongo:\n    image: ${TESTLOOKUP_MONGO_IMAGE:?TESTLOOKUP_MONGO_IMAGE must be a private repository@sha256 ref (see user-guide/air-gapped-install.md)}\n",
         "",
     )
     errors = _joined(check(repo))
     assert "mongo:7" in errors and "docker.io" in errors
+
+
+def test_openshift_mongo_must_keep_the_digest_rendering_placeholder(repo: Path):
+    _sub(
+        repo / "k8s/overlays/openshift-artifactory/infra-mongo.yaml",
+        "image: MONGO_SOURCE_IMAGE_PLACEHOLDER",
+        "image: mongo:7",
+    )
+    errors = _joined(check(repo))
+    assert "MONGO_SOURCE_IMAGE_PLACEHOLDER" in errors
 
 
 def test_openshift_overlay_missing_a_remap_fails(repo: Path):
