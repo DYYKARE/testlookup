@@ -519,6 +519,11 @@ def main():
             results = entry[0]["results"]
             statuses = [r["status"] for r in results]
             messages = [str(r.get("error", {}).get("message", "")) for r in results]
+            if any(s != "passed" for s in statuses):  # WIP-DIAGNOSTIC: remove before merge
+                print("WIP-PLAYWRIGHT " + key + " " + str(statuses), flush=True)
+                for r in results:
+                    for err in r.get("errors", []) or [r.get("error", {})]:
+                        print("WIP-PLAYWRIGHT " + str(err.get("message", ""))[:1500], flush=True)
             blocked = any(
                 any(
                     marker in msg
@@ -605,6 +610,17 @@ def main():
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
+        # WIP-DIAGNOSTIC: remove before merge
+        wip_note = Path("/tmp/wip-webhook.txt")
+        if wip_note.exists():
+            print(wip_note.read_text(encoding="utf-8"), flush=True)
+        if client_process.returncode:
+            wanted = [
+                line for line in (directory / "pytest-private.log").read_text(
+                    encoding="utf-8", errors="replace").splitlines()
+                if line.startswith(("E  ", "FAILED", "ERROR")) or ".py:" in line[:60]
+            ]
+            print("WIP-DIAGNOSTIC\n" + "\n".join(line[:300] for line in wanted[:40]), flush=True)
         seen_clients = set()
         for test_case in ET.parse(xml).iter("testcase"):
             key = clients.get(test_case.get("name"))
