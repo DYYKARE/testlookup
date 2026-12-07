@@ -12,6 +12,8 @@ import uuid
 import httpx
 import pytest
 
+from conftest import connecting_transport
+
 pytestmark = [pytest.mark.live, pytest.mark.ephemeral]
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 PYTHON_CASES = {
@@ -254,7 +256,9 @@ def test_revoked_jenkins_writer_preserves_accepted_receipt(project, role_client)
     # upload cannot leave ``pending`` until the acknowledged release.
     barrier.hold()
     try:
-        with httpx.Client(base_url=owner.base_url, timeout=30) as writer:
+        with httpx.Client(
+            base_url=owner.base_url, timeout=30, transport=connecting_transport()
+        ) as writer:
             writer.headers["X-API-Key"] = credentials["raw_key"]
             report = ("pytest-junit.xml", (FIXTURES / "pytest-junit.xml").read_bytes())
             data = {

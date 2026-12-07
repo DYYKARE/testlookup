@@ -101,6 +101,8 @@ python e2e-runner/release_campaign.py --manifest /path/to/release-manifest.json 
 
 Every iteration uses the same verified candidate manifest and starts a fresh campaign, including its previous-build upgrade and rollback rehearsal. An iteration failure leaves the remaining iterations running and keeps the overall result failed. Find the progress record and summary at the output root. Each individual report is under `iterations/run-NN/`. Nightly and promotion runs use one campaign.
 
+On the disposable stack the private network's name service can fail for a moment when a container joins or leaves it. Hosted repeat runs showed three effects: a runner request failing with "Temporary failure in name resolution" during a worker hold, a 503 from `auth/me` in the first seconds of a campaign, and a first-attempt failure of the public login case. The runner therefore waits, for up to a minute, until `/health/ready` has answered ready five times in a row before the first case (`settle` in `run.py`), and the live clients retry a connection that could not be opened (`connecting_transport` in `live/conftest.py`). A failed connect sent nothing, so the retry cannot repeat a request. Neither change retries a case or an answered request.
+
 ## Read the report
 
 For stability measurements on one disposable stack, add `--repeat 10` to the ephemeral regression command. Use `python e2e-runner/history.py /path/to/repeated-results --out /path/to/stability.json` to summarize completed runs of the same manifest, target and tier. The reported times cover test execution and exclude provisioning.
