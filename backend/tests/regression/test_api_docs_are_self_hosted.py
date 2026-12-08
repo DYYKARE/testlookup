@@ -82,13 +82,37 @@ async def test_a_changed_file_is_not_served(client, monkeypatch, tmp_path):
     (tmp_path / name).write_bytes(b"body{background:url(https://attacker.invalid/x)}")
     (tmp_path / "MANIFEST.json").write_bytes((api_docs.ASSET_DIR / "MANIFEST.json").read_bytes())
     monkeypatch.setattr(api_docs, "ASSET_DIR", tmp_path)
-    api_docs._asset_bytes.cache_clear()
-    api_docs.asset_manifest.cache_clear()
+    _clear_asset_caches()
     try:
         assert (await client.get(f"/api-docs/assets/{name}")).status_code == 404
     finally:
-        api_docs._asset_bytes.cache_clear()
-        api_docs.asset_manifest.cache_clear()
+        _clear_asset_caches()
+
+
+def _clear_asset_caches():
+    api_docs._asset_bytes.cache_clear()
+    api_docs._asset_paths.cache_clear()
+    api_docs.asset_manifest.cache_clear()
+
+
+def test_asset_paths_come_from_the_manifest_not_from_the_request():
+    paths = api_docs._asset_paths()
+    assert set(paths) == set(api_docs.asset_manifest())
+    assert all(path.parent == api_docs.ASSET_DIR and path.name == name for name, path in paths.items())
+
+
+@pytest.mark.parametrize(
+    "html, expected",
+    [
+        ("<script>a()</script>", ["a()"]),
+        ("<SCRIPT>a()</SCRIPT>", ["a()"]),
+        ('<script type="module">a()</script >', ["a()"]),
+        ('<script src="/api-docs/assets/x.js"></script><script>b()</script>', ["b()"]),
+        ('<script SRC = "/x.js"> </script>', []),
+    ],
+)
+def test_every_inline_script_is_found_for_hashing(html, expected):
+    assert [body for body in api_docs._INLINE_SCRIPT.findall(html) if body.strip()] == expected
 
 
 async def test_the_oauth_redirect_helper_page_is_gone(client):
