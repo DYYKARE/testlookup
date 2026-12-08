@@ -16,6 +16,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
@@ -37,8 +38,9 @@ router = APIRouter(include_in_schema=False)
 
 
 @lru_cache(maxsize=1)
-def asset_manifest() -> dict[str, dict]:
-    return json.loads((ASSET_DIR / "MANIFEST.json").read_text(encoding="utf-8"))["assets"]
+def asset_manifest() -> dict[str, dict[str, Any]]:
+    assets: dict[str, dict[str, Any]] = json.loads((ASSET_DIR / "MANIFEST.json").read_text(encoding="utf-8"))["assets"]
+    return assets
 
 
 @lru_cache(maxsize=1)
