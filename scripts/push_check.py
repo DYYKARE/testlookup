@@ -180,6 +180,13 @@ KNOWN_LOCAL_FAILURES: dict[str, str] = {
             "test_a_signed_tag_only_tunnel_overlay_stops_before_installing",
             "test_an_incomplete_signed_image_set_stops_before_installing_or_running",
             "test_the_default_install_is_the_latest_release_checked_and_pinned",
+            # 2026-12-07: four more in the same file, added on main with the
+            # signed GCP release (1b37017c7). Same failure alone on Windows;
+            # main CI passed them on Linux (run 47903949042).
+            "test_an_ordinary_signed_release_keeps_legacy_manifest_and_checksum_compatibility",
+            "test_gcp_merge_failure_preserves_an_existing_install",
+            "test_gcp_release_rejects_a_pre_schema_two_manifest",
+            "test_gcp_release_requires_and_stages_the_complete_digest_merge",
         )
     },
     "tests/regression/test_fixer_repository_acquisition.py::"
