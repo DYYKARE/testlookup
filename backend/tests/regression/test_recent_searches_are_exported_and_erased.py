@@ -42,6 +42,9 @@ class FakeRedis:
         values = list(self.data.get(key, []))
         return values[start:] if stop == -1 else values[start:stop + 1]
 
+    async def aclose(self) -> None:
+        self.closed = True
+
     async def delete(self, key: str) -> int:
         return 1 if self.data.pop(key, None) is not None else 0
 
@@ -83,18 +86,39 @@ async def test_the_redis_phase_deletes_them_and_nobody_elses() -> None:
 
 
 async def test_the_export_member_carries_the_stored_searches(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(search_recents, "get_redis", _world)
+    monkeypatch.setattr(search_recents, "one_off_redis", _world)
     body = json.loads(await export.recent_searches_member(USER))
     assert body == {"available": True, "searches": [ENTRY]}               # the malformed entry is skipped
     nobody = json.loads(await export.recent_searches_member(uuid.uuid4()))
     assert nobody == {"available": True, "searches": []}
 
 
+async def test_the_export_read_uses_its_own_connection_and_closes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It must not bind the process-wide client: the export runs on a worker's short-lived event loop."""
+    from app.db import redis_client
+
+    made: list[FakeRedis] = []
+
+    def _one_off() -> FakeRedis:
+        made.append(_world())
+        return made[-1]
+
+    def _shared() -> Any:
+        raise AssertionError("the export read must not use the shared client")
+
+    monkeypatch.setattr(search_recents, "one_off_redis", _one_off)
+    monkeypatch.setattr(search_recents, "get_redis", _shared)
+    before = redis_client._client
+    await export.recent_searches_member(USER)
+    assert len(made) == 1 and made[0].closed is True
+    assert redis_client._client is before
+
+
 async def test_the_export_says_so_when_the_store_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
     def _down() -> Any:
         raise ConnectionError("redis unreachable")
 
-    monkeypatch.setattr(search_recents, "get_redis", _down)
+    monkeypatch.setattr(search_recents, "one_off_redis", _down)
     body = json.loads(await export.recent_searches_member(USER))
     assert body == {"available": False, "searches": []}
 
