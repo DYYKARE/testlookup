@@ -456,6 +456,7 @@ async def retire_compliance_pack(
         )
 
     stamped = lifecycle.retire_early(pack, reason=body.reason)
+    db.add(lifecycle.pack_audit_row(pack, lifecycle.PACK_AUDIT_RETIRED, actor=current_user, reason=body.reason))
     await db.commit()
 
     logger.info(
@@ -514,6 +515,9 @@ async def delete_compliance_pack(
     storage = get_storage_provider()
     await storage.delete_object(pack.minio_key, bucket="compliance-packs")
 
+    # The tombstone is staged before the row goes, in the same transaction: the
+    # pack's digest and signing key are read from the row that is about to be deleted.
+    db.add(lifecycle.pack_audit_row(pack, lifecycle.PACK_AUDIT_DELETED, actor=current_user))
     await db.delete(pack)
     await db.commit()
 

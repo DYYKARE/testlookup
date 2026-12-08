@@ -265,9 +265,34 @@ def render() -> str:
         "are `provided` dependencies supplied by your test project, not bundled.\n\n"
         "## Go reporter\n\nStandard library only.\n",
         _python_section(config),
+        _api_reference_assets(),
         STATIC_TAIL.format(images=_images_table()),
     ]
     return "\n".join(p.rstrip("\n") + "\n" for p in parts if p)
+
+
+API_DOCS_MANIFEST = ROOT / "backend" / "app" / "static" / "api_docs" / "MANIFEST.json"
+
+
+def _api_reference_assets() -> str:
+    """The Swagger UI and ReDoc files the backend image serves for ``/api-docs``.
+
+    They are copied unmodified from the npm tarballs and are in no lockfile, so the
+    section is built from the manifest that pins them.
+    """
+    assets = json.loads(API_DOCS_MANIFEST.read_text(encoding="utf-8"))["assets"]
+    packages = sorted({(a["package"], a["version"], a["license"]) for a in assets.values()})
+    lines = [
+        "## API reference pages (bundled into the backend image)",
+        "",
+        "The `/api-docs` and `/api-docs/redoc` pages are served from files copied unmodified from these",
+        "packages (`backend/app/static/api_docs/`, with each package's license and notice files beside them).",
+        "",
+        "| Package | Version | License |",
+        "|---|---|---|",
+    ]
+    lines += [f"| `{name}` | {version} | {license_} |" for name, version, license_ in packages]
+    return "\n".join(lines) + "\n"
 
 
 def staged_files(text: str) -> dict[Path, bytes]:

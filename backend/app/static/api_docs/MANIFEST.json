@@ -1,0 +1,29 @@
+{
+  "comment": "Third-party assets for the API reference pages, copied unmodified from the npm registry tarballs. Served by app/routers/api_docs.py, which refuses to serve a file whose SHA-256 differs from this manifest. To update: npm pack <package>@<version>, copy the file, update version and sha256 here.",
+  "assets": {
+    "swagger-ui-bundle.js": {
+      "package": "swagger-ui-dist",
+      "version": "5.36.0",
+      "license": "Apache-2.0",
+      "path_in_package": "swagger-ui-bundle.js",
+      "sha256": "b164c5a22535e40dae08c00271674a67e437ec195098c55fcedf8ffac7ac3c88",
+      "bytes": 1806268
+    },
+    "swagger-ui.css": {
+      "package": "swagger-ui-dist",
+      "version": "5.36.0",
+      "license": "Apache-2.0",
+      "path_in_package": "swagger-ui.css",
+      "sha256": "7eb9f5a125e4bc9b3f0b71869b66d1a3d7c501f972f53d44ef91c2ae6c5bda5e",
+      "bytes": 205828
+    },
+    "redoc.standalone.js": {
+      "package": "redoc",
+      "version": "2.5.4",
+      "license": "MIT",
+      "path_in_package": "bundles/redoc.standalone.js",
+      "sha256": "dcaf76612bc4a3fbcc923a8966dee2f6146a5f32e5ce1b6f02dd60cbbf89500b",
+      "bytes": 1103471
+    }
+  }
+}

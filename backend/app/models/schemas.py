@@ -607,6 +607,10 @@ class MfaEnrollStartRequest(BaseModel):
     # Supplied only on the forced-enrollment path (no session yet). Omitted
     # when an already-authenticated user enrolls voluntarily.
     enrollment_token: Optional[str] = None
+    # Required on the voluntary (signed-in) path: an access token alone must not
+    # be enough to bind a new authenticator to the account. Ignored on the forced
+    # path, whose enrollment token was issued right after a password check.
+    password: Optional[str] = Field(None, max_length=1024)
 
 
 class MfaEnrollStartResponse(BaseModel):

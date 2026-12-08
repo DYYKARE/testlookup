@@ -958,7 +958,7 @@ Turn MFA off. Requires the password **and** a live second factor.
 A wrong password or a wrong second factor counts toward the account
 lockout; a locked account answers 429.
 
-Source: [backend/app/routers/mfa.py:523](../../../backend/app/routers/mfa.py#L523).
+Source: [backend/app/routers/mfa.py:545](../../../backend/app/routers/mfa.py#L545).
 
 Dependency chain: `OAuth2PasswordBearer`, `_require_interactive_user`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -1046,7 +1046,7 @@ account must never reach ``mfa_enabled=True`` without a way back in. They
 are returned once and only digests are kept. Every older session is ended
 in that unit of work and one MFA-assured replacement is returned.
 
-Source: [backend/app/routers/mfa.py:332](../../../backend/app/routers/mfa.py#L332).
+Source: [backend/app/routers/mfa.py:354](../../../backend/app/routers/mfa.py#L354).
 
 Dependency chain: `_optional_session_user`, `get_db`.
 
@@ -1117,6 +1117,9 @@ verify against, but ``users.mfa_enabled`` stays false until a code proves
 the authenticator actually holds it. An abandoned enrollment therefore
 changes nothing about how the account authenticates.
 
+A signed-in caller must also send the account password; the forced path
+(``enrollment_token``) follows a password check and needs none.
+
 Source: [backend/app/routers/mfa.py:292](../../../backend/app/routers/mfa.py#L292).
 
 Dependency chain: `_optional_session_user`, `get_db`.
@@ -1130,6 +1133,8 @@ payload: MfaEnrollStartRequest, request: Request, session_user: Optional[User]=D
 Direct handler error branches (dependency/service errors can add others):
 
 ```python
+HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Enter your password to set up two-factor authentication.')
+HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Password is incorrect')
 HTTPException(status_code=status.HTTP_409_CONFLICT, detail='MFA is already enabled. Disable it first to enroll a new device.')
 ```
 
@@ -1184,7 +1189,7 @@ Replace the recovery-code set. The previous codes stop working.
 A wrong password or a wrong second factor counts toward the account
 lockout; a locked account answers 429.
 
-Source: [backend/app/routers/mfa.py:584](../../../backend/app/routers/mfa.py#L584).
+Source: [backend/app/routers/mfa.py:606](../../../backend/app/routers/mfa.py#L606).
 
 Dependency chain: `OAuth2PasswordBearer`, `_require_interactive_user`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -1276,7 +1281,7 @@ Current MFA state for the caller.
 Readable with an API key (unlike the mutating endpoints) so a CI job can
 report on its owner's posture without being able to change it.
 
-Source: [backend/app/routers/mfa.py:630](../../../backend/app/routers/mfa.py#L630).
+Source: [backend/app/routers/mfa.py:652](../../../backend/app/routers/mfa.py#L652).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -1347,7 +1352,7 @@ Verify Mfa
 
 Exchange a challenge token plus a second factor for a real session.
 
-Source: [backend/app/routers/mfa.py:401](../../../backend/app/routers/mfa.py#L401).
+Source: [backend/app/routers/mfa.py:423](../../../backend/app/routers/mfa.py#L423).
 
 Dependency chain: `get_db`.
 
