@@ -151,39 +151,6 @@ def refuse_jira_key_change(current_user: User, current: str | None, requested: s
     raise HTTPException(status_code=403, detail=JIRA_KEY_NEEDS_ADMIN_DETAIL)
 
 
-#: The other two project fields that aim a deployment-wide credential. ``splunk_index`` is the index the shared
-#: Splunk token searches for this project; ``ocp_namespace`` is the namespace the shared cluster token reads pods
-#: and events from. Whoever sets them chooses whose logs the project's members and AI tools can pull.
-SHARED_CREDENTIAL_TARGET_FIELDS: dict[str, str] = {
-    "splunk_index": (
-        "Only an instance administrator can set or change a project's Splunk index: it decides which "
-        "index this project can search through the shared Splunk account. Leave it as it is, or ask "
-        "an administrator to change it."
-    ),
-    "ocp_namespace": (
-        "Only an instance administrator can set or change a project's OpenShift namespace: it decides "
-        "which namespace this project can read through the shared cluster account. Leave it as it is, "
-        "or ask an administrator to change it."
-    ),
-}
-
-
-def refuse_shared_credential_target_change(
-    current_user: User, field: str, current: str | None, requested: str | None
-) -> None:
-    """403 when ``requested`` differs from ``current`` and the caller is not an instance ADMIN.
-
-    Same rule as :func:`refuse_jira_key_change`, for the same reason: the field does not describe the project,
-    it points a credential the whole deployment shares. A QA_LEAD who could set it could read another team's
-    logs or pod events. Re-sending the stored value is not a change; a project-bound API key is refused.
-    """
-    if (requested or "").strip() == (current or "").strip():
-        return
-    if _role_value(current_user) == UserRole.ADMIN.value and _api_key_bound_project(current_user) is None:
-        return
-    raise HTTPException(status_code=403, detail=SHARED_CREDENTIAL_TARGET_FIELDS[field])
-
-
 @router.post(
     "",
     response_model=ProjectResponse,
@@ -196,8 +163,6 @@ async def create_project(
     current_user: User = Depends(get_current_active_user),
 ):
     refuse_jira_key_change(current_user, None, payload.jira_project_key)
-    for field in SHARED_CREDENTIAL_TARGET_FIELDS:
-        refuse_shared_credential_target_change(current_user, field, None, getattr(payload, field, None))
     existing = await db.execute(select(Project).where(Project.slug == payload.slug))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail=f"Project with slug '{payload.slug}' already exists")
@@ -267,9 +232,6 @@ async def update_project(
     updates = payload.model_dump(exclude_none=True)
     if "jira_project_key" in updates:
         refuse_jira_key_change(current_user, project.jira_project_key, updates["jira_project_key"])
-    for field in SHARED_CREDENTIAL_TARGET_FIELDS:
-        if field in updates:
-            refuse_shared_credential_target_change(current_user, field, getattr(project, field, None), updates[field])
 
     # 0079: validate default_qa_lead_user_id, if changing, before persisting.
     # ``exclude_none=True`` means the key is only present when the caller

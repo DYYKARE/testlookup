@@ -246,7 +246,6 @@ export default function ProjectsPage() {
               <div className="min-w-0">
                 <label htmlFor="np-ocp" className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">OCP Namespace</label>
                 <input id="np-ocp" type="text" className="input text-sm" placeholder="e.g. qa-testing"
-                  disabled={!isAdmin} title={isAdmin ? undefined : 'Only an administrator can change this: it decides what this project can read through the shared account.'}
                   value={form.ocp_namespace} onChange={e => { setForm(f => ({ ...f, ocp_namespace: e.target.value })); setNewErrors(x => withoutError(x, 'ocp_namespace')) }}
                   aria-describedby={describedBy(newErrors.ocp_namespace && 'np-ocp-error')} />
                 <FieldError id="np-ocp-error" field="ocp_namespace" message={newErrors.ocp_namespace} />
@@ -605,7 +604,6 @@ function EditProjectModal({ project, onClose, onSaved, slot }: { project: Projec
               <div className="min-w-0">
                 <label htmlFor="ep-splunk" className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">Splunk Index</label>
                 <input id="ep-splunk" type="text" className="input text-sm" value={splunkIndex}
-                  disabled={!isAdmin} title={isAdmin ? undefined : 'Only an administrator can change this: it decides what this project can read through the shared account.'}
                   onChange={e => { setSplunkIndex(e.target.value); clearError('splunk_index') }} placeholder="main"
                   aria-describedby={describedBy('ep-splunk-help', errors.splunk_index && 'ep-splunk-error')}
                   aria-invalid={errors.splunk_index ? true : undefined} />
@@ -615,7 +613,6 @@ function EditProjectModal({ project, onClose, onSaved, slot }: { project: Projec
               <div className="min-w-0">
                 <label htmlFor="ep-ocp" className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">OCP Namespace</label>
                 <input id="ep-ocp" type="text" className="input text-sm" value={ocpNamespace}
-                  disabled={!isAdmin} title={isAdmin ? undefined : 'Only an administrator can change this: it decides what this project can read through the shared account.'}
                   onChange={e => { setOcpNamespace(e.target.value); clearError('ocp_namespace') }} placeholder="qa-testing"
                   aria-describedby={describedBy('ep-ocp-help', errors.ocp_namespace && 'ep-ocp-error')}
                   aria-invalid={errors.ocp_namespace ? true : undefined} />
