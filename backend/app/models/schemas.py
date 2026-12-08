@@ -5711,12 +5711,20 @@ def http_ci_run_url(value: Optional[str]) -> Optional[str]:
     """``value`` when it is an http(s) URL, else ``None`` (the CI job link is dropped, not refused).
 
     The value is printed as a link in the run-report e-mail and the app, and whoever
-    holds an ingest key chooses it. Anything else (``javascript:``, ``data:``, a bare
+    holds an ingest key chooses it. Credentials in an http(s) URL (userinfo, secret query
+    values, token-shaped path segments) are stripped before it is stored. Anything else (``javascript:``, ``data:``, a bare
     path) is stored as "no link" with one log line; the upload still succeeds, so a CI
     job that sends an odd value keeps working.
     """
-    if value is None or _HTTP_URL.match(value):
+    if value is None:
         return value
+    if _HTTP_URL.match(value):
+        # The link is stored, shown, e-mailed and sent to Jira and webhooks. A CI system that builds it from its
+        # own job URL can leave credentials in it (``https://user:token@ci/...?token=...``); those are removed
+        # here, once, so every later use (including the run-matching key) sees the same credential-free value.
+        from app.services.project_export_scrub import strip_url_credentials  # noqa: PLC0415
+
+        return strip_url_credentials(value)
     if value.strip():
         import structlog  # noqa: PLC0415
 

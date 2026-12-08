@@ -247,8 +247,47 @@ def _sanitize_identity(field: str, value: Any, budget: list[int]) -> Any:
     return _take_text_budget(value[:limit], budget) if isinstance(value, str) else REDACTED
 
 
-def sanitize_test_result_payload(payload: object) -> dict[str, Any]:
+#: Tags only the server may put on a stored result. ``quarantined`` is the marker the release gate and the run
+#: verdict read to set a failure aside (``release_rollup_service._is_quarantined``); it is written by
+#: ``ingestion_pipeline._apply_quarantine_tags`` for tests under an approved quarantine and by nothing else. A
+#: client that could supply it would exempt its own failures from the gate, so it is removed from every uploaded
+#: payload, whatever the transport.
+SERVER_ONLY_RESULT_TAGS: frozenset[str] = frozenset({"quarantined"})
+
+
+def _is_server_only_tag(tag: object) -> bool:
+    return isinstance(tag, str) and "".join(tag.split()).casefold() in SERVER_ONLY_RESULT_TAGS
+
+
+def strip_server_only_tags(tags: Any) -> Any:
+    """``tags`` without the server-only markers. Anything that is not a list or tuple is returned unchanged."""
+    if not isinstance(tags, (list, tuple)):
+        return tags
+    return [tag for tag in tags if not _is_server_only_tag(tag)]
+
+
+def scrub_label_text(value: str, *, emails: bool = True) -> str:
+    """A short uploaded label (a step name) without the credentials it may carry.
+
+    Labels are shown, searched and grouped on, so they get the high-precision rules only: provider token shapes
+    (:func:`token_shape_pass.token_pass`) and credentials recognisable by their own shape
+    (:func:`redaction_service.redact_credential_shapes`). The failure-text heuristics are not applied: they would
+    rewrite ordinary names. Deterministic, so the same upload always stores the same label.
+    """
+    if not isinstance(value, str) or not value:
+        return value
+    from app.services.redaction_service import redact_credential_shapes  # noqa: PLC0415
+    from app.services.token_shape_pass import token_pass  # noqa: PLC0415
+
+    return redact_credential_shapes(token_pass(value), emails=emails)
+
+
+def sanitize_test_result_payload(payload: object, *, keep_server_tags: bool = False) -> dict[str, Any]:
     """Return a sanitized copy suitable for Redis, Mongo, or SQL persistence.
+
+    ``keep_server_tags`` is for re-sanitizing a row the server already stored (its tags are server state, not an
+    upload). Every path that handles an uploaded payload leaves it False, so a client-supplied ``quarantined``
+    tag never reaches a stored result.
 
     Failure evidence crosses several ingestion transports and is often applied
     at more than one boundary so pre-deployment buffers and archive replays are
@@ -310,4 +349,6 @@ def sanitize_test_result_payload(payload: object) -> dict[str, Any]:
             safe[field] = _sanitize_identity(field, value, budget)
         else:
             safe[field] = _sanitize_nested(value, depth=0, budget=budget)
+    if not keep_server_tags and "tags" in safe:
+        safe["tags"] = strip_server_only_tags(safe["tags"])
     return safe

@@ -898,6 +898,7 @@ async def _insert_step(
     counter: dict,
 ) -> None:
     """Insert one step (and its children/attachments) from the common step dict."""
+    from app.services.ingestion_sanitization import scrub_label_text as _scrub_label  # noqa: PLC0415
     from app.services.privacy_service import sanitize_for_persistence as _sanitize  # noqa: PLC0415
     from app.services.redaction_service import redact_dict as _redact_dict  # noqa: PLC0415
 
@@ -926,7 +927,8 @@ async def _insert_step(
         parent_step_id=parent_id,
         ordinal=ordinal,
         depth=depth,
-        name=str(node.get("name") or "step")[:2000],
+        # A step name is uploader text ("login as jane@example.com with ghp_...") and was stored as it arrived.
+        name=_scrub_label(str(node.get("name") or "step")[:2000])[:2000],
         keyword=(str(node["keyword"])[:50] if node.get("keyword") else None),
         status=status,
         duration_ms=node.get("duration_ms"),
@@ -988,6 +990,17 @@ def _redact_dict_or_list(value, redact_dict, *, _depth: int = 0):
         redacted = redact_dict(value, _depth=_depth)
         if not isinstance(redacted, dict):
             return redacted
+        # An Allure parameter is ``{"name": "password", "value": "..."}``: the secret sits under the neutral key
+        # ``value``, which key-name redaction cannot see. The export scrubber already reads such pairs by the
+        # name they carry; the same rule applies before the pair is stored.
+        from app.services.project_export_scrub import (  # noqa: PLC0415
+            _PAIR_VALUE_KEYS,
+            _names_a_secret,
+        )
+        if _names_a_secret(value):
+            for pair_key in _PAIR_VALUE_KEYS:
+                if redacted.get(pair_key) is not None:
+                    redacted[pair_key] = "[REDACTED]"
         mode = str(redacted.get("mode") or "").lower()
         if redacted.get("masked") is True or mode in {"masked", "hidden"}:
             if "value" in redacted:
@@ -1019,8 +1032,26 @@ def _map_step_status(raw) -> str:
     return s if s in valid else "UNKNOWN"
 
 
+#: Allure identifiers that are hex digests by design, not secrets; the scrubber keeps them.
+_ALLURE_HEX_ID_KEYS = frozenset({"uuid", "historyId", "testCaseId"})
+
+
+def _scrubbed_allure_document(raw_json: Any) -> Any:
+    """The Allure result as it may be stored: secrets removed, structure kept.
+
+    The document is the uploader's file verbatim -- ``statusDetails``, ``parameters``, ``steps``, ``labels`` --
+    and used to be stored as it arrived, so a credential the relational columns had redacted was still readable
+    here (and in exports, retention archives and the stack-trace tool that read this collection). It now passes
+    the same JSON scrubber as a project export: secret-named keys, ``{"name": <secret>, "value": ...}`` pairs
+    and credential shapes inside strings.
+    """
+    from app.services.project_export_scrub import scrub_json  # noqa: PLC0415
+
+    return scrub_json(raw_json, hex_keys=_ALLURE_HEX_ID_KEYS)
+
+
 async def _store_raw_allure(case_data: dict, raw_json: dict) -> None:
-    """Store full Allure JSON payload in MongoDB."""
+    """Store the (scrubbed) Allure JSON payload in MongoDB."""
     db = get_mongo_db()
     await db[Collections.RAW_ALLURE_JSON].update_one(
         {"test_case_id": case_data.get("allure_uuid")},
@@ -1028,7 +1059,7 @@ async def _store_raw_allure(case_data: dict, raw_json: dict) -> None:
             "test_case_id": case_data.get("allure_uuid"),
             "test_run_id": case_data.get("test_run_id"),
             "test_name": case_data.get("test_name"),
-            "raw_result": raw_json,
+            "raw_result": _scrubbed_allure_document(raw_json),
             "updated_at": datetime.now(timezone.utc),
         }},
         upsert=True,
@@ -1047,7 +1078,7 @@ async def _store_raw_allure_batch(docs: list[tuple[dict, dict]]) -> None:
                 "test_case_id": case_data.get("allure_uuid"),
                 "test_run_id": case_data.get("test_run_id"),
                 "test_name": case_data.get("test_name"),
-                "raw_result": raw_json,
+                "raw_result": _scrubbed_allure_document(raw_json),
                 "updated_at": now,
             }},
             upsert=True,
