@@ -118,6 +118,20 @@ _AUTHORIZATION_HEADER = re.compile(
     re.IGNORECASE,
 )
 
+# ``name=value`` / ``name: value`` heuristics. They recognise a secret by the WORD before it, so they also fire on
+# prose ("Password: reset flow works"). Right for failure text and logs; wrong for a short label that is shown and
+# grouped on, which is why :func:`redact_credential_shapes` leaves them out.
+_ASSIGNMENT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # API keys (common formats)
+    (re.compile(r"(api[_-]?key\s*[:=]\s*)['\"]?[^\s'\",]{4,}['\"]?", re.IGNORECASE), r"\1[REDACTED]"),
+    # Generic tokens
+    (re.compile(r"(token\s*[:=]\s*)['\"]?[^\s'\",]{4,}['\"]?", re.IGNORECASE), r"\1[REDACTED]"),
+    # Passwords
+    (re.compile(r"(password\s*[:=]\s*)['\"]?[^\s'\",]{4,}['\"]?", re.IGNORECASE), r"\1[REDACTED]"),
+    # Secret keys
+    (re.compile(r"(secret[_-]?key\s*[:=]\s*)['\"]?[A-Za-z0-9\-_]{10,}['\"]?", re.IGNORECASE), r"\1[REDACTED]"),
+]
+
 _CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # Bearer tokens
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-_\.]{20,}", re.IGNORECASE), r"\1[REDACTED]"),
@@ -138,7 +152,9 @@ _CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # logic.azure.com and on the newer powerplatform.com host (QA round 4).
     (
         re.compile(
-            r"((?:\.logic\.azure\.com|\.powerplatform\.com)[^\s'\"<>]*?[?&]sig=)[^\s&'\"<>]+",
+            # The gap before ``sig=`` is bounded: unbounded, every host occurrence in a long unbroken run
+            # scanned to the end of the run, which is quadratic in attacker-controlled text.
+            r"((?:\.logic\.azure\.com|\.powerplatform\.com)[^\s'\"<>]{0,2048}?[?&]sig=)[^\s&'\"<>]+",
             re.IGNORECASE,
         ),
         r"\1[REDACTED]",
@@ -146,27 +162,26 @@ _CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # Cookies frequently contain session credentials and must be removed even
     # when their values do not resemble long random tokens.
     (re.compile(r"((?:Set-)?Cookie:\s*)[^\r\n]+", re.IGNORECASE), r"\1[REDACTED]"),
-    # API keys (common formats)
-    (re.compile(r"(api[_-]?key\s*[:=]\s*)['\"]?[^\s'\",]{4,}['\"]?", re.IGNORECASE), r"\1[REDACTED]"),
-    # Generic tokens
-    (re.compile(r"(token\s*[:=]\s*)['\"]?[^\s'\",]{4,}['\"]?", re.IGNORECASE), r"\1[REDACTED]"),
-    # Passwords
-    (re.compile(r"(password\s*[:=]\s*)['\"]?[^\s'\",]{4,}['\"]?", re.IGNORECASE), r"\1[REDACTED]"),
-    # Secret keys
-    (re.compile(r"(secret[_-]?key\s*[:=]\s*)['\"]?[A-Za-z0-9\-_]{10,}['\"]?", re.IGNORECASE), r"\1[REDACTED]"),
+    *_ASSIGNMENT_PATTERNS,
     # AWS-style keys
     (re.compile(r"(AKIA[A-Z0-9]{16})"), "[REDACTED_AWS_KEY]"),
     # JWT tokens (three base64 segments separated by dots)
     (re.compile(r"eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}"), "[REDACTED_JWT]"),
-    # Connection strings with passwords
-    (re.compile(r"(://[^:]+:)[^@]{4,}(@)"), r"\1[REDACTED]\2"),
+    # Connection strings with passwords: ``scheme://user:password@host``. The user part may be empty
+    # (``redis://:password@host``). Neither part may contain whitespace and both are bounded: the earlier
+    # ``[^:]+:[^@]{4,}@`` ran from every ``://`` to the end of the text when no ``@`` followed, which is
+    # quadratic in attacker-controlled text, and it could bridge unrelated lines.
+    (re.compile(r"(://[^:@/\s]{0,255}:)[^@\s]{4,512}(@)"), r"\1[REDACTED]\2"),
 ]
 
 # PII heuristics (PR-2). An email address is identified by its ``@`` and
 # domain; the others match digit runs and dotted quads by shape alone.
 _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # Email addresses
-    (re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"), "[REDACTED_EMAIL]"),
+    # The lookbehind anchors a match to the START of a local-part run. It matches exactly what the bare
+    # pattern matched (a leftmost match always began there), but a run with no ``@`` is now scanned once
+    # instead of once per character, which was quadratic in attacker-controlled text.
+    (re.compile(r"(?<![a-zA-Z0-9._%+\-])[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"), "[REDACTED_EMAIL]"),
     # Phone numbers (US/international formats)
     (re.compile(r"\b(\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"), "[REDACTED_PHONE]"),
     # SSN (xxx-xx-xxxx or xxx xx xxxx)
@@ -187,6 +202,15 @@ _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # IPv4 addresses
     (re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b"), "[REDACTED_IP]"),
 ]
+
+# Credentials recognisable by their own shape or marker (a JWT's segments, ``scheme://user:pass@``, a webhook URL,
+# ``Bearer <token>``), without the word heuristics above. See redact_credential_shapes.
+_SHAPE_CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    pattern for pattern in _CREDENTIAL_PATTERNS if pattern not in _ASSIGNMENT_PATTERNS
+]
+_EMAIL_PATTERN: tuple[re.Pattern[str], str] = next(
+    pattern for pattern in _PII_PATTERNS if pattern[1] == "[REDACTED_EMAIL]"
+)
 
 # Every pattern, for free text whose shape nothing constrains (agent evidence,
 # error excerpts, stored run data).
@@ -224,6 +248,24 @@ def redact_text(text: str) -> str:
     result = text
     for pattern, replacement in _SECRET_PATTERNS:
         result = pattern.sub(replacement, result)
+    return result
+
+
+def redact_credential_shapes(text: str, *, emails: bool = True) -> str:
+    """Remove credentials a short label can carry, and nothing a label legitimately says.
+
+    For display text that is also a grouping key (a step name, a CI job name, a branch): only patterns that
+    recognise a credential by its own shape. No ``password: ...`` word heuristics and no phone, SSN, card or IPv4
+    shapes, all of which rewrite ordinary names (``Password: reset flow``, ``build 4155550100``, ``v1.2.3.4``).
+    ``emails`` controls the one personal-data pattern; pass False for a field whose purpose is to name a person.
+    """
+    if not text:
+        return text
+    result = text
+    for pattern, replacement in _SHAPE_CREDENTIAL_PATTERNS:
+        result = pattern.sub(replacement, result)
+    if emails:
+        result = _EMAIL_PATTERN[0].sub(_EMAIL_PATTERN[1], result)
     return result
 
 

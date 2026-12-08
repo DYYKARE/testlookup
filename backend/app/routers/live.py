@@ -1028,7 +1028,9 @@ async def ingest_live_event(
                 detail="This run belongs to a different project",
             )
 
-    safe_event = sanitize_test_result_payload({**event, "run_id": run_id})
+    # Redaction is CPU-bound regular-expression work over uploader-controlled text (up to 1M characters per
+    # event). On a worker thread a slow payload costs its own request, not every request on this event loop.
+    safe_event = await asyncio.to_thread(sanitize_test_result_payload, {**event, "run_id": run_id})
     safe_event.pop("_id", None)
 
     # The project-key path creates or resolves the server-owned LiveSession
