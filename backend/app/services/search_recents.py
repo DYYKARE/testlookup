@@ -153,6 +153,18 @@ async def read_recents(user_id: str) -> list[dict]:
     return [e for e in (_decode(raw) for raw in stored or ()) if e is not None]
 
 
+async def export_recents(user_id: str) -> Optional[list[dict]]:
+    """Every stored entry for the person's data export, newest first — NOT filtered by their
+    current projects (the export is what is held, not what the page would show). ``None`` when
+    Redis could not be read, so the export can say so instead of claiming the list is empty."""
+    try:
+        stored = await cast(Awaitable[list[Any]], get_redis().lrange(recent_key(user_id), 0, -1))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("search_recents_unavailable", error_type=type(exc).__name__)
+        return None
+    return [e for e in (_decode(raw) for raw in stored or ()) if e is not None]
+
+
 async def clear_recents(user_id: str) -> None:
     """Delete the user's list; ``RecentsUnavailable`` when Redis cannot."""
     try:

@@ -30,7 +30,10 @@ Ollama server of your own, set the same variable there.
    personal data whenever your tests or logs do.
 
 Short-lived cache entries can hold e-mail addresses and usernames, and the
-server logs hold request details.
+server logs hold request details. The text of a person's 20 most recent
+searches is kept in the cache for 30 days after their last search; they can
+clear it from the search page, it is part of their export
+(`recent_searches.json`) and it is deleted when they are erased.
 
 **Where:** PostgreSQL, MongoDB, S3-compatible object storage (versitygw in the
 bundled stack), Valkey (cache and task queue), ChromaDB if you enable search

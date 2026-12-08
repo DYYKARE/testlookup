@@ -181,6 +181,9 @@ PROJECT_READ_SCOPE = "project:read"
 #:
 #: * ``stream:write``: the streaming ingest dependency
 #:   (``get_streaming_api_key_context``). A key without it is refused there.
+#: * the batch ingest routes (``/api/v1/ingest*`` and the stream-session routes): a scoped key
+#:   needs ``stream:write``, ``project:write`` or ``project:admin`` (``ensure_ingest_scope``), so a
+#:   ``project:read`` key cannot upload.
 #: * ``project:write``: every non-safe request of a scoped key that reaches
 #:   ``get_current_active_user`` (all role and project guards), unless the
 #:   route is marked :func:`takes_scoped_key_writes`.
@@ -1379,6 +1382,33 @@ def ensure_ingest_role(user: User) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Requires at least {INGEST_MIN_ROLE.value} role to submit test results",
         )
+    ensure_ingest_scope(user)
+
+
+#: What a scoped key that holds no write scope is told by an ingest route.
+INGEST_SCOPE_REQUIRED_DETAIL = (
+    f"This API key cannot submit test results: it holds none of the scopes {STREAM_WRITE_SCOPE!r}, "
+    f"{PROJECT_WRITE_SCOPE!r} or {PROJECT_ADMIN_SCOPE!r}. Mint a key with {STREAM_WRITE_SCOPE!r} for a pipeline."
+)
+
+
+def ensure_ingest_scope(user: User) -> None:
+    """Submitting results is a write: a scoped key needs a scope that grants one.
+
+    The ingest routes authenticate with ``get_api_key_context``, which never reads the key's scopes; the write
+    rule lives in ``get_current_active_user``, which they do not resolve (a ``stream:write`` pipeline key must
+    keep working here). So a key minted as ``project:read`` -- "read only: any write is refused" -- uploaded
+    runs all the same. A scoped key is now accepted here only with ``stream:write``, ``project:write`` or
+    ``project:admin``. A session and an unscoped (legacy) key are unaffected.
+    """
+    grant = api_key_grant(user)
+    if grant is None or not grant.is_scoped:
+        return
+    if grant.allows(STREAM_WRITE_SCOPE) or grant.allows_write():
+        return
+    # Not counted in auth_failures_total: its reason vocabulary is fixed, and the other scope refusals
+    # (the streaming dependency, the scoped-key write rule) are not counted there either.
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=INGEST_SCOPE_REQUIRED_DETAIL)
 
 
 def require_development_environment() -> None:
