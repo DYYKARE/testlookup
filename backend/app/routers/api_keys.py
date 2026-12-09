@@ -280,6 +280,18 @@ async def create_api_key(
             context={"key_hint": api_key.key_hint, "scopes": api_key.scopes},
         )
 
+    # The project feed row above is skipped for a personal (unbound) key, so that key's creation left
+    # no durable record at all. Written for every key, like API_KEY_REVOKED; never the key itself.
+    from app.models.postgres import IdentityEvent, IdentityEventType  # noqa: PLC0415
+
+    db.add(IdentityEvent(
+        event_type=IdentityEventType.API_KEY_CREATED, user_id=api_key.user_id, actor_id=current_user.id, success=True,
+        detail={
+            "key_id": str(api_key.id), "key_hint": api_key.key_hint, "scopes": list(api_key.scopes or []),
+            "project_id": str(api_key.project_id) if api_key.project_id else None,
+            "expires_at": api_key.expires_at.isoformat() if api_key.expires_at else None,
+        },
+    ))
     await db.commit()
     await db.refresh(api_key)
 

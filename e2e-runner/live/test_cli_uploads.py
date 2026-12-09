@@ -252,7 +252,7 @@ def test_revoked_jenkins_writer_preserves_accepted_receipt(project, role_client)
     credentials = created.json()
     key_path = "keys/" + credentials["id"]
     revoked = False
-    # The acknowledged hold stops this run's ingestion worker, so the accepted
+    # The acknowledged hold freezes this run's ingestion worker, so the accepted
     # upload cannot leave ``pending`` until the acknowledged release.
     barrier.hold()
     try:
@@ -265,10 +265,11 @@ def test_revoked_jenkins_writer_preserves_accepted_receipt(project, role_client)
                 "project_id": project_id, "build_number": build,
                 "format": "junit", "run_ai": "false", "ci_provider": "jenkins",
             }
-            # Stopping the worker can briefly disturb the private network, and
-            # the API then answers 503 with the reserved task ID because it
-            # could not confirm the queue write. The supported recovery is the
-            # same keyed request, which never reserves a second upload.
+            # The private network's name service can be slow for a while after
+            # any container joins or leaves it. The API then answers 503 with
+            # the reserved task ID because it could not confirm the queue write
+            # in time. The supported recovery is the same keyed request, which
+            # never reserves a second upload.
             keyed = {"Idempotency-Key": uuid.uuid4().hex}
             unconfirmed = set()
             deadline = time.monotonic() + 30

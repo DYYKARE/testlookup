@@ -3,7 +3,7 @@
 A release test runs on the stack's private network and cannot reach the
 container engine. To observe a genuinely pending upload receipt it writes a
 request file into a control directory shared with the orchestrator. The
-orchestrator stops or starts only this run's ``worker`` service and answers
+orchestrator freezes or thaws only this run's ``worker`` container and answers
 with an acknowledgement file. The test proceeds on the acknowledgement, never
 on elapsed time, and the orchestrator restores the worker when it exits.
 """
@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import threading
 import time
 import uuid
@@ -25,6 +26,52 @@ def _write(path, payload):
     pending = path.with_name(path.name + ".tmp")
     pending.write_text(json.dumps(payload), encoding="utf-8")
     pending.replace(path)
+
+
+class FrozenWorker:
+    """Orchestrator side. Hold the run's worker by freezing its processes.
+
+    The worker is frozen, not stopped. A stopped container leaves the stack's
+    private networks, and on Podman that makes the name service refresh its
+    listeners; one of them can then stay silent for many seconds. While it
+    does, the API cannot reach the broker inside its publish limit and answers
+    503 to every upload. A frozen container keeps its place on the networks.
+
+    The engine is asked directly. Compose can freeze a service on Podman but
+    cannot thaw it: it looks a service up among the running containers, and
+    Podman does not list a frozen one.
+    """
+
+    def __init__(self, engine, compose, wait_timeout, *, run=subprocess.run):
+        self._engine = engine
+        self._compose = compose
+        self._wait_timeout = wait_timeout
+        self._run = run
+        self.container = None
+
+    def hold(self):
+        listed = self._compose(
+            "ps", "--quiet", "worker", capture_output=True, text=True
+        ).stdout.split()
+        if len(listed) != 1:
+            raise RuntimeError("Expected exactly one running worker container")
+        self._run([self._engine, "pause", listed[0]], check=True)
+        self.container = listed[0]
+
+    def thaw(self, *, check=True):
+        """Thaw the container this object froze. A frozen one cannot be removed."""
+        if self.container is None:
+            return
+        self._run([self._engine, "unpause", self.container], check=check)
+        self.container = None
+
+    def release(self):
+        """Thaw the worker, then have Compose confirm it is running and healthy."""
+        self.thaw()
+        self._compose(
+            "up", "-d", "--no-deps", "--no-recreate", "--wait",
+            "--wait-timeout", str(self._wait_timeout), "worker",
+        )
 
 
 class BarrierServer:

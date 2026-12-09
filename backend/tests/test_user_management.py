@@ -289,7 +289,10 @@ class TestCreateApiKey:
             result = await create_api_key(payload=payload, db=db, current_user=user)
 
         assert result.raw_key.startswith("qai_")
-        db.add.assert_called_once()
+        # The key, then the API_KEY_CREATED identity event (never the raw key).
+        _key, event = (call.args[0] for call in db.add.call_args_list)
+        assert event.event_type == IdentityEventType.API_KEY_CREATED
+        assert result.raw_key not in str(event.detail)
         db.commit.assert_awaited_once()
 
     def test_hash_function_uses_sha256(self):
@@ -339,8 +342,10 @@ class TestInviteUser:
         assert "/accept-invite#token=" in result.invitation_link
         assert "newbie@example.com" not in result.invitation_link
         assert result.email_sent is False
-        db.add.assert_called_once()
-        stored = db.add.call_args.args[0]
+        # The invitation, then the USER_INVITED identity event (which does not copy the e-mail address).
+        stored, event = (call.args[0] for call in db.add.call_args_list)
+        assert event.event_type == IdentityEventType.USER_INVITED
+        assert "newbie@example.com" not in str(event.detail)
         raw = result.invitation_link.split("#token=", 1)[1]
         assert stored.token is None and stored.token_hash == hash_token(raw)
         db.commit.assert_awaited_once()

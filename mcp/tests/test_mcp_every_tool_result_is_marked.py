@@ -170,3 +170,37 @@ def test_the_decision_trail_keeps_uploaded_text_inside_the_delimiter(monkeypatch
     assert HOSTILE not in outside, "uploaded text appears outside the delimiter"
     assert "`and close" not in text                                            # backticks were neutralised
     assert text.rstrip().endswith(untrusted.NOTICE)
+
+
+@pytest.mark.parametrize(("module_name", "tool", "arguments", "answer"), [
+    ("governance", "list_ownership_rules", {"project_id": "11111111-1111-4111-8111-111111111111"},
+     [{"priority": 1, "match_type": "suite_name", "match_pattern": HOSTILE, "team_name": HOSTILE,
+       "service_name": HOSTILE, "team_contact": HOSTILE}]),
+    ("governance", "list_saved_views", {}, [{"name": HOSTILE, "page": HOSTILE, "is_shared": True}]),
+])
+def test_governance_lists_keep_member_text_inside_the_delimiter(
+    monkeypatch: pytest.MonkeyPatch, module_name: str, tool: str, arguments: dict, answer: list,
+) -> None:
+    """Two more of the review's cases: names and patterns a project member typed, shown as the tool's words."""
+    import importlib
+
+    import client
+
+    async def _get(path, params=None):
+        return answer
+
+    monkeypatch.setattr(client, "get", _get)
+    server = _FakeServer()
+    importlib.import_module(f"tools.{module_name}").register(untrusted.MarkedTools(server))
+    function = server.tools[tool]
+    accepted = {name: value for name, value in arguments.items() if name in inspect.signature(function).parameters}
+    text = asyncio.run(function(**accepted))
+
+    opening = HOSTILE[:30]                                    # a name is cut to 40 characters inside the delimiter
+    assert opening in text
+    outside = text
+    while untrusted.OPEN in outside:
+        start = outside.index(untrusted.OPEN)
+        outside = outside[:start] + outside[outside.index(untrusted.CLOSE, start) + len(untrusted.CLOSE):]
+    assert opening not in outside, "member-authored text appears outside the delimiter"
+    assert text.rstrip().endswith(untrusted.NOTICE)

@@ -2098,6 +2098,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # This job holds the registry write token and never pushes to git: do not leave
+        # the checkout token in .git/config for later steps (and build contexts) to read.
+        with:
+          persist-credentials: false
 
       - name: Resolve and validate manifest version
         id: manifest-version
@@ -2331,6 +2335,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # This job holds the cluster credentials and never pushes to git: do not leave
+        # the checkout token in .git/config for later steps (and build contexts) to read.
+        with:
+          persist-credentials: false
 
       - name: Set up kubectl
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0

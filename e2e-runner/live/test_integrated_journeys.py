@@ -417,15 +417,9 @@ def test_admin_delivery_retention(project, role_client, receiver):
         201,
     )
     endpoint = "webhooks/" + hook["id"]
-    # The API commits after it has answered 201, and another of its processes
-    # can serve the next request first. A subscription that never becomes
-    # readable is still a failure.
-    until(
-        lambda: client.get(endpoint),
-        lambda seen: seen.status_code == 200,
-        "the created webhook to be readable",
-        seconds=30,
-    )
+    # One read, no wait: the API commits before it answers 201, so the
+    # subscription is readable straight away whichever process serves this.
+    assert data(client.get(endpoint))["id"] == hook["id"]
     try:
 
         def received():

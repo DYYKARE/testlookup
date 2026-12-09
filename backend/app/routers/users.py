@@ -26,7 +26,16 @@ from app.core.permissions import (
     normalize_role,
     user_roles,
 )
-from app.models.postgres import Project, ProjectMember, SettingsAuditLog, User, UserInvitation, UserRole
+from app.models.postgres import (
+    IdentityEvent,
+    IdentityEventType,
+    Project,
+    ProjectMember,
+    SettingsAuditLog,
+    User,
+    UserInvitation,
+    UserRole,
+)
 from app.models.schemas import (
     AddProjectMemberRequest,
     AdminCreateUserRequest,
@@ -549,8 +558,6 @@ async def admin_create_user(
     db.add(user)
     await db.flush()
     # Who created which account, with which role: it was a log line only, also for a new ADMIN.
-    from app.models.postgres import IdentityEvent, IdentityEventType
-
     db.add(IdentityEvent(
         event_type=IdentityEventType.USER_CREATED, user_id=user.id, actor_id=current_user.id,
         detail={"role": str(getattr(payload.role, "value", payload.role)), "additional_roles": list(extras or [])},
@@ -631,6 +638,7 @@ async def invite_user(
             entity_label=email,
             context={"role": m["role"]},
         )
+    _record_invitation_event(db, IdentityEventType.USER_INVITED, invitation, current_user)
     await db.commit()
     await db.refresh(invitation)
 
@@ -723,6 +731,22 @@ async def _invitation_summaries(db: AsyncSession, invitations: list[UserInvitati
     ]
 
 
+def _record_invitation_event(
+    db: AsyncSession, event_type: IdentityEventType, invitation: UserInvitation, actor: User,
+) -> None:
+    """Stage one identity event for an invitation an administrator sent or revoked; the caller commits.
+
+    No account exists yet, so ``user_id`` is empty; the invitation's id and role identify it. The
+    invited e-mail address is not copied here (it stays on the invitation row).
+    """
+    from app.models.postgres import IdentityEvent
+
+    db.add(IdentityEvent(
+        event_type=event_type, user_id=None, actor_id=actor.id, success=True,
+        detail={"invitation_id": str(invitation.id), "role": str(getattr(invitation.role, "value", invitation.role))},
+    ))
+
+
 async def _get_invitation_for_update(db: AsyncSession, invitation_id: uuid.UUID) -> UserInvitation:
     invitation = (
         await db.execute(select(UserInvitation).where(UserInvitation.id == invitation_id).with_for_update())
@@ -744,6 +768,7 @@ async def revoke_invitation(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This invitation was already accepted")
     if invitation.revoked_at is None:
         invitation.revoked_at = datetime.now(timezone.utc)
+        _record_invitation_event(db, IdentityEventType.INVITATION_REVOKED, invitation, current_user)
     await db.commit()
     await db.refresh(invitation)
     logger.info("invitation_revoked", invitation_id=str(invitation.id), by=str(current_user.id))
