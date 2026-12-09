@@ -226,6 +226,16 @@ _CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(://[^:@/\s]{0,255}:)[^@\s]{4,512}(@)"), r"\1[REDACTED]\2"),
 ]
 
+def _phone_or_number(match: re.Match[str]) -> str:
+    """``[REDACTED_PHONE]`` for a match written like a phone number; the text itself for a bare digit run."""
+    text = match.group(0)
+    start = match.start()
+    written_with_plus = start > 0 and match.string[start - 1] == "+"
+    return text if text.isdigit() and not written_with_plus else _PHONE_PLACEHOLDER
+
+
+_PHONE_PLACEHOLDER = "[REDACTED_PHONE]"
+
 # PII heuristics (PR-2). An email address is identified by its ``@`` and
 # domain; the others match digit runs and dotted quads by shape alone.
 _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -234,7 +244,9 @@ _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # pattern matched (a leftmost match always began there), but a run with no ``@`` is now scanned once
     # instead of once per character, which was quadratic in attacker-controlled text.
     (re.compile(r"(?<![a-zA-Z0-9._%+\-])[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"), "[REDACTED_EMAIL]"),
-    # Phone numbers (US/international formats)
+    # Phone numbers (US/international formats). A bare run of ten digits is a number, not a phone number: epoch
+    # seconds, a byte count, a line number and a build id all have that shape, and masking them cost every stored
+    # error message its timestamps (``_phone_or_number`` keeps a match that has no separator, bracket or ``+``).
     (re.compile(r"\b(\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"), "[REDACTED_PHONE]"),
     # SSN (xxx-xx-xxxx or xxx xx xxxx)
     (re.compile(r"\b\d{3}[-\s]\d{2}[-\s]\d{4}\b"), "[REDACTED_SSN]"),
@@ -299,7 +311,10 @@ def redact_text(text: str) -> str:
         return text
     result = text
     for pattern, replacement in _SECRET_PATTERNS:
-        result = pattern.sub(replacement, result)
+        if replacement == _PHONE_PLACEHOLDER:
+            result = pattern.sub(_phone_or_number, result)
+        else:
+            result = pattern.sub(replacement, result)
     return result
 
 

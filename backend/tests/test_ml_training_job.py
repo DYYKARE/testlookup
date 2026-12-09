@@ -209,7 +209,8 @@ async def test_a_manual_run_trains_publishes_and_makes_auto_prefer_ml(redis, mod
     assert meta["version"] == version and meta["sample_count"] == 60
     # model_store.publish ran: both files are in the (fake) object store.
     assert set(model_env.storage.objects) == {
-        f"ml-models/classifier_v{version}.joblib", "ml-models/training_metadata.json",
+        f"ml-models/classifier_v{version}.joblib", f"ml-models/classifier_v{version}.joblib.sig",
+        "ml-models/training_metadata.json",
     }
     assert MLClassifier.is_available()
     monkeypatch.setattr(analysis_router, "_cached_mode", None)

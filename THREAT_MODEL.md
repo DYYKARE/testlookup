@@ -95,7 +95,7 @@ When `AI_OFFLINE_MODE=true`:
 - NTP time sync
 - Ollama model pulls (if the model isn't pre-cached in the volume)
 
-These are infrastructure-level, not application-level. An air-gapped deployment that pre-caches images and models, and names no host in `OFFLINE_NOTIFICATION_ALLOWED_HOSTS` will see zero application-level egress. (An on-box mail relay forwards wherever its own MTA policy sends mail; `OFFLINE_EMAIL_ALLOWED_RECIPIENT_DOMAINS` fences that at the application too.)
+These are infrastructure-level, not application-level. An air-gapped deployment that pre-caches images and models, and names no host in `OFFLINE_NOTIFICATION_ALLOWED_HOSTS` will see zero application-level egress from those integrations. Offline mode governs the integrations the application itself calls (LLM providers, GitHub, GitLab, Jira, Splunk, OpenShift, webhooks, chat, mail, knowledge sources). It does not govern destinations an operator configures as infrastructure: a single sign-on identity provider (SAML or OIDC discovery, keys and token exchange), OpenTelemetry export (`OTEL_EXPORTER_OTLP_ENDPOINT`), a Vault server (`VAULT_ADDR`) and an external S3 endpoint. Fence those with network policy and list them in your processor inventory. (An on-box mail relay forwards wherever its own MTA policy sends mail; `OFFLINE_EMAIL_ALLOWED_RECIPIENT_DOMAINS` fences that at the application too.)
 
 Note on how the notification channels are gated: the check is **where the
 destination resolves**, not what the channel is called. That is deliberate in

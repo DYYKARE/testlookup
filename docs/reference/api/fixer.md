@@ -10,7 +10,7 @@ Get Fixer Attempt
 
 A single FixAttempt with patch + runner_log_digest + ledger_run_id.
 
-Source: [backend/app/routers/fixer.py:278](../../../backend/app/routers/fixer.py#L278).
+Source: [backend/app/routers/fixer.py:290](../../../backend/app/routers/fixer.py#L290).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_attempt_access.<locals>._check`.
 
@@ -99,7 +99,7 @@ List Fixer Attempts
 
 Paged FixAttempt list, newest first.
 
-Source: [backend/app/routers/fixer.py:247](../../../backend/app/routers/fixer.py#L247).
+Source: [backend/app/routers/fixer.py:259](../../../backend/app/routers/fixer.py#L259).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -202,7 +202,7 @@ Get Fixer Config
 
 The project's effective FixerConfig (defaults when unconfigured).
 
-Source: [backend/app/routers/fixer.py:164](../../../backend/app/routers/fixer.py#L164).
+Source: [backend/app/routers/fixer.py:167](../../../backend/app/routers/fixer.py#L167).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -286,7 +286,7 @@ Put Fixer Config
 
 Retired write alias; agent-configs is the single writable resource.
 
-Source: [backend/app/routers/fixer.py:175](../../../backend/app/routers/fixer.py#L175).
+Source: [backend/app/routers/fixer.py:178](../../../backend/app/routers/fixer.py#L178).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_project_role.<locals>._check`.
 
@@ -376,7 +376,7 @@ Start Fixer Run
 
 Trigger a manual fixer run (project QA_ENGINEER+).
 
-Source: [backend/app/routers/fixer.py:193](../../../backend/app/routers/fixer.py#L193).
+Source: [backend/app/routers/fixer.py:196](../../../backend/app/routers/fixer.py#L196).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_project_role.<locals>._check`.
 

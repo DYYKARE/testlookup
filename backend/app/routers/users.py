@@ -547,6 +547,15 @@ async def admin_create_user(
         must_change_password=True,
     )
     db.add(user)
+    await db.flush()
+    # Who created which account, with which role: it was a log line only, also for a new ADMIN.
+    from app.models.postgres import IdentityEvent, IdentityEventType
+
+    db.add(IdentityEvent(
+        event_type=IdentityEventType.USER_CREATED, user_id=user.id, actor_id=current_user.id,
+        detail={"role": str(getattr(payload.role, "value", payload.role)), "additional_roles": list(extras or [])},
+        success=True,
+    ))
     await db.commit()
     await db.refresh(user)
 

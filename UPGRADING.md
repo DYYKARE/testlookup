@@ -166,6 +166,14 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
   New members get QA engineer by default; check the project role of any
   uploader account whose role was lowered by hand (**Users → Members &
   access**).
+- **Trained models published before the upgrade are not pulled by other
+  pods.** A model now comes down from object storage only with a signature
+  made with `APP_SECRET_KEY`. Pods that already hold a model keep using it; a
+  new or restarted pod runs without the ML classifier until the next training
+  run publishes a signed model. Either run **Train now** after the upgrade or
+  set `ML_MODEL_ALLOW_UNSIGNED=true` until the next nightly run, then remove
+  it. Changing `APP_SECRET_KEY` has the same effect unless the old value is
+  in `APP_SECRET_KEY_PREVIOUS`.
 
 ### API answers that changed
 
