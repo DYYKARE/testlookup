@@ -204,3 +204,18 @@ def test_governance_lists_keep_member_text_inside_the_delimiter(
         outside = outside[:start] + outside[outside.index(untrusted.CLOSE, start) + len(untrusted.CLOSE):]
     assert opening not in outside, "member-authored text appears outside the delimiter"
     assert text.rstrip().endswith(untrusted.NOTICE)
+
+
+def test_the_compliance_pack_verification_keeps_file_names_inside_the_delimiter() -> None:
+    from tools import compliance_pack
+
+    text = compliance_pack.render_verification({
+        "pack_id": "p1", "summary": "1 file does not match", "result": "failed", "chain": "broken",
+        "files_ok": 0, "files_checked": 1, "files": [{"name": f"{HOSTILE} `x`", "status": "mismatch"}],
+    })
+    outside = text
+    while untrusted.OPEN in outside:
+        start = outside.index(untrusted.OPEN)
+        outside = outside[:start] + outside[outside.index(untrusted.CLOSE, start) + len(untrusted.CLOSE):]
+    assert HOSTILE in text and HOSTILE not in outside
+    assert text.rstrip().endswith(untrusted.NOTICE)

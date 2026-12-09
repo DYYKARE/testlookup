@@ -236,6 +236,64 @@ def _phone_or_number(match: re.Match[str]) -> str:
 
 _PHONE_PLACEHOLDER = "[REDACTED_PHONE]"
 
+# ── Identifiers recognised by a checksum or a strict format, not by shape alone ──
+#
+# The heuristics below are US-shaped: a card is four groups of four digits, a phone number is
+# North American. These three add what a European, Indian or Brazilian suite also carries, each
+# accepted only when it VALIDATES, so a build number or a timestamp is not taken for one.
+
+#: A card number written without the 4-4-4-4 grouping: 13 to 19 digits, optionally separated, that
+#: starts like a card (Visa 4, Mastercard 51-55 / 2221-2720, Amex 34 / 37, Discover 6) and passes Luhn.
+_CARD_CANDIDATE = re.compile(r"(?<![\w.-])(?:\d[ -]?){12,18}\d(?![\w-])")
+_CARD_PREFIX = re.compile(r"^(?:4|5[1-5]|2[2-7]|3[47]|6)")
+#: An IBAN, compact or in groups of four: two letters, two check digits, 11 to 30 more characters.
+_IBAN_CANDIDATE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])")
+#: An international phone number: "+", then 9 to 15 digits with the usual separators between them.
+#: Nine, not E.164's minimum of seven: a short "+1234567" is as often a count or a diff as a number.
+#: Between digits: one space, dot or hyphen, or a bracket with the space that goes with it. Not a space
+#: followed by a hyphen: "+1234567 -12" is a diff summary.
+_E164_CANDIDATE = re.compile(r"(?<![\w+])\+\d(?:(?:[ .-]| ?\(|\) ?)?\d){8,14}(?![\w-])")
+
+
+def _luhn_valid(digits: str) -> bool:
+    total, double = 0, False
+    for char in reversed(digits):
+        value = ord(char) - 48
+        if double:
+            value = value * 2 - 9 if value > 4 else value * 2
+        total += value
+        double = not double
+    return total % 10 == 0
+
+
+def _card_or_number(match: re.Match[str]) -> str:
+    text = match.group(0)
+    digits = "".join(char for char in text if char.isdigit())
+    if 13 <= len(digits) <= 19 and _CARD_PREFIX.match(digits) and _luhn_valid(digits):
+        return "[REDACTED_CC]"
+    return text
+
+
+def _iban_or_text(match: re.Match[str]) -> str:
+    text = match.group(0)
+    compact = text.replace(" ", "")
+    if not 15 <= len(compact) <= 34:
+        return text
+    rearranged = compact[4:] + compact[:4]
+    remainder = 0
+    for char in rearranged:
+        number = ord(char) - 48 if char.isdigit() else ord(char) - 55
+        remainder = (remainder * (100 if number > 9 else 10) + number) % 97
+    return REDACTED if remainder == 1 else text
+
+
+def _redact_validated_identifiers(text: str) -> str:
+    """Card numbers (Luhn), IBANs (mod 97) and international phone numbers, in that order."""
+    text = _CARD_CANDIDATE.sub(_card_or_number, text)
+    text = _IBAN_CANDIDATE.sub(_iban_or_text, text)
+    return _E164_CANDIDATE.sub(_PHONE_PLACEHOLDER, text)
+
+
 # PII heuristics (PR-2). An email address is identified by its ``@`` and
 # domain; the others match digit runs and dotted quads by shape alone.
 _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -315,6 +373,7 @@ def redact_text(text: str) -> str:
             result = pattern.sub(_phone_or_number, result)
         else:
             result = pattern.sub(replacement, result)
+    result = _redact_validated_identifiers(result)
     return result
 
 
