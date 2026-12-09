@@ -353,11 +353,11 @@ async def build_rollup(
                         else []
                     ),
                 )
-                # Deterministic order from the database as well as in Python.
-                # The sort below is the authority, but leaving the query
-                # unordered means the LIMIT beneath truncates an arbitrary
-                # subset rather than the oldest.
-                .order_by(TestRun.start_time.asc(), TestRun.id.asc())
+                # Newest first, so a release over the cap keeps its most
+                # recent runs. Oldest first kept the first MAX_RUNS and dropped
+                # exactly the runs a verdict is about. The sort below puts the
+                # kept runs back in the order the rollup reads them.
+                .order_by(TestRun.start_time.desc(), TestRun.id.desc())
                 .limit(MAX_RUNS + 1)
             )
         )
@@ -448,6 +448,7 @@ async def build_rollup(
                 TestCase.tags,
             )
             .where(TestCase.test_run_id.in_([r.id for r in runs]))
+            .order_by(TestCase.id.asc())
             .limit(MAX_CASES + 1)
         )
     ).all()
@@ -549,6 +550,14 @@ def decide(
     ]
     if blocking:
         return "NO_GO", blocking
+    if rollup.truncated:
+        # A blocker found in part of a release is still a blocker, so NO_GO
+        # above stands. GO does not: the rows past the cap were never read.
+        return "NOT_EVALUATED", [
+            f"this {scope} has more runs or results than the rollup reads "
+            f"({MAX_RUNS} runs, {MAX_CASES} results); the verdict would cover "
+            "only part of it"
+        ]
     if rollup.incomplete_runs:
         return "NOT_EVALUATED", [
             f"run {run_id} rejected {rejected} test result(s); release evidence is incomplete"

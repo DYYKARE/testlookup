@@ -175,6 +175,13 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
   it. Changing `APP_SECRET_KEY` has the same effect unless the old value is
   in `APP_SECRET_KEY_PREVIOUS`.
 
+### Very large releases, project managers and defect links
+
+- **A release with more than 2,000 runs or 500,000 results** is graded NOT_EVALUATED where it could show GO: the gate reads up to those limits and no longer calls the part it read the whole release. A failure in the part that was read still gives NO_GO. Split such a release into phases, or compare by phase, to get a verdict.
+- **`PUT /api/v1/projects/{id}` with a new `manager_user_id`** answers 400 unless that user is an administrator or a QA lead of the project. A value that is sent back unchanged is accepted.
+- **`POST /api/v1/analytics/defects` with a `jira_ticket_url` that is not an http or https address** answers 422. Stored values are not changed; the Quarantine page shows the issue key without a link for one that is not a web address.
+- **A custom outbound webhook receiver or OIDC provider** is asked for an uncompressed answer and is read up to 64 KiB (512 KB for OIDC documents) within 30 seconds. A receiver's acknowledgement longer than that is cut in the delivery log's preview; an OIDC document longer than that is refused, as before.
+
 ### API answers that changed
 
 | Call | Now | Before |

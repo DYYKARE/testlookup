@@ -244,6 +244,15 @@ async def update_project(
             db, updates["default_qa_lead_user_id"], project.id,
         )
 
+    # ``manager_user_id`` is the fallback suite owner, and the suite-owner
+    # lookup returns that person's name and e-mail. It is held to the same rule
+    # as the default QA lead; a value that is re-sent unchanged is left alone.
+    if "manager_user_id" in updates and updates["manager_user_id"] != project.manager_user_id:
+        from app.services.suite_review_service import assert_user_is_qa_lead_on_project
+        await assert_user_is_qa_lead_on_project(
+            db, updates["manager_user_id"], project.id,
+        )
+
     before = {field: getattr(project, field, None) for field in updates}
     # What actually DIFFERS, not merely what was sent. `if updates:` was true
     # for a PUT that re-sent the current value, so a no-op recorded a

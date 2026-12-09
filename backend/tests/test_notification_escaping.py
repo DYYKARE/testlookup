@@ -8,6 +8,8 @@ import json
 
 import pytest
 
+from tests.bounded_http_fakes import StreamsThroughItsMethods
+
 from app.services.notification.slack_service import _build_blocks, slack_escape
 from app.services.notification.teams_service import _build_adaptive_card, teams_text
 
@@ -74,7 +76,7 @@ async def test_the_slack_fallback_text_is_escaped_too(monkeypatch):
         def raise_for_status(self):
             return None
 
-    class _Client:
+    class _Client(StreamsThroughItsMethods):
         async def post(self, url, **kwargs):
             sent.update(kwargs.get("json") or json.loads(kwargs.get("content") or "{}"))
             return _Response()

@@ -21,6 +21,7 @@ import re
 import pytest
 
 from app.core.config import settings
+from tests.bounded_http_fakes import StreamsThroughItsMethods
 from app.services.notification.egress import (
     OfflineEgressBlocked,
     assert_delivery_allowed,
@@ -273,6 +274,8 @@ def _sends_notification(call: ast.Call, aliases: dict[str, set[str]]) -> bool:
         return True
     if isinstance(call.func, ast.Attribute) and call.func.attr in _HTTP_METHODS:
         return True
+    if any(name.rsplit(".", 1)[-1] == "bounded_request" for name in _dotted(call.func, aliases)):
+        return True  # the size-limited send the webhook senders use
     return any(
         name.startswith("httpx.") and name.rsplit(".", 1)[1] in _HTTP_METHODS | {"get"}
         for name in _dotted(call.func, aliases)
@@ -1064,7 +1067,7 @@ class _Response:
         return None
 
 
-class _PostRecorder:
+class _PostRecorder(StreamsThroughItsMethods):
     """The public HTTP client the webhook senders use, recording each post."""
 
     def __init__(self):

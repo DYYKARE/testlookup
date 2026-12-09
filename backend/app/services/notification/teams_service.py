@@ -176,7 +176,13 @@ async def send_notification(
     # Offline, pinned to the on-box address the gate approved (re-audit N8).
     client = delivery_http_client(webhook_url, deployment_wide=deployment_wide)
     headers = {"X-TestLookup-Delivery": delivery_id} if delivery_id else None
-    response = await client.post(
+    from app.core.http_client import bounded_request
+
+    # The receiver is an address a user typed: keep an acknowledgement's worth
+    # of its answer and no more.
+    response = await bounded_request(
+        client,
+        "POST",
         webhook_url,
         json=payload,
         headers=headers,
