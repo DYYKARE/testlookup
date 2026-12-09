@@ -42,7 +42,13 @@ embeddings, and your container logs.
 **Redaction:** TestLookup removes common secret and personal-data patterns
 (tokens, passwords in URLs, e-mail addresses, phone and card numbers, IP
 addresses) from the test text it stores in its databases, but it cannot catch
-every secret in free text. The original files you upload, with their
+every secret in free text. Detected formats: North American phone numbers
+written with separators and international numbers written with a `+`; card
+numbers of 13 to 19 digits that pass the card check digit, and any sixteen
+digits in groups of four; IBANs that pass their check; US social security
+numbers written with separators; IPv4 addresses, and IPv6 addresses in live
+results. Names, postal addresses, dates of birth and national identity numbers
+are not detected. The original files you upload, with their
 attachments, are kept unchanged in object storage until retention removes them.
 
 ## What can leave your network, and only if you configure it
