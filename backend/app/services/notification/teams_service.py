@@ -52,6 +52,18 @@ _EVENT_EMOJI = {
 }
 
 
+def teams_text(value: object) -> str:
+    """``value`` for an Adaptive Card ``TextBlock`` or fact, with Markdown links disarmed.
+
+    Teams renders a Markdown subset in card text, including ``[label](url)``. Titles, bodies and facts carry
+    test names and build numbers chosen by whoever holds an ingest key, so a value could show a link whose label
+    hides where it goes. A zero-width space between ``]`` and ``(`` means the pair never forms a link, in any
+    renderer, and is invisible to the reader; bold, italics and line breaks are untouched. The only link on the
+    card is the "Open" action, whose URL the server builds.
+    """
+    return str(value).replace("](", "]\u200b(")
+
+
 def _build_adaptive_card(
     title: str,
     body: str,
@@ -65,7 +77,7 @@ def _build_adaptive_card(
     body_items: list = [
         {
             "type": "TextBlock",
-            "text": f"{emoji} {title}",
+            "text": f"{emoji} {teams_text(title)}",
             "weight": "Bolder",
             "size": "Large",
             "color": colour,
@@ -73,7 +85,7 @@ def _build_adaptive_card(
         },
         {
             "type": "TextBlock",
-            "text": body,
+            "text": teams_text(body or ""),
             "wrap": True,
             "spacing": "Medium",
             "color": "Default",
@@ -83,15 +95,15 @@ def _build_adaptive_card(
     # Fact set for metadata
     facts = []
     if metadata.get("project_name"):
-        facts.append({"title": "Project", "value": metadata["project_name"]})
+        facts.append({"title": "Project", "value": teams_text(metadata["project_name"])})
     if metadata.get("build_number"):
-        facts.append({"title": "Build", "value": f"#{metadata['build_number']}"})
+        facts.append({"title": "Build", "value": f"#{teams_text(metadata['build_number'])}"})
     if metadata.get("pass_rate") is not None:
         facts.append({"title": "Pass rate", "value": f"{metadata['pass_rate']:.1f}%"})
     if metadata.get("total_tests"):
-        facts.append({"title": "Total tests", "value": str(metadata["total_tests"])})
+        facts.append({"title": "Total tests", "value": teams_text(metadata["total_tests"])})
     if metadata.get("failed_tests"):
-        facts.append({"title": "Failed", "value": str(metadata["failed_tests"])})
+        facts.append({"title": "Failed", "value": teams_text(metadata["failed_tests"])})
 
     if facts:
         body_items.append({"type": "FactSet", "facts": facts, "spacing": "Medium"})

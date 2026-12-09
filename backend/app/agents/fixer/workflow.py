@@ -391,7 +391,7 @@ async def run_fixer_run(
                         patch=patch,
                         patch_summary=pipeline.summarize_patch(patch),
                         reason=(
-                            "patch touches non-test files: " + ", ".join(offending[:5])
+                            "patch is not a plain change to test files only: " + ", ".join(offending[:5])
                             if offending else "patch touched no files"
                         ),
                     )

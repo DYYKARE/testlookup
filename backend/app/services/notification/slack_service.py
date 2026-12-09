@@ -61,6 +61,18 @@ _MAX_BODY_SECTIONS = 10
 _TRUNCATED = "\n_…truncated. Open TestLookup for the full text._"
 
 
+def slack_escape(value: object) -> str:
+    """``value`` as literal text inside Slack ``mrkdwn``.
+
+    Slack's control sequences all start with ``<``: ``<!channel>``, ``<!here>``, ``<@U123>`` and
+    ``<https://host|label>``. Titles, bodies and fields carry test names, build numbers and project names, which
+    whoever holds an ingest key chooses, so an unescaped value could page a whole channel or show a link whose
+    label hides where it goes. Escaping ``&``, ``<`` and ``>`` (Slack's own rule for literal text) disarms every
+    one of them and leaves the composers' ``*bold*`` / ``_italic_`` formatting and line breaks as they are.
+    """
+    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -100,18 +112,19 @@ def _build_blocks(
     ]
     blocks += [
         {"type": "section", "text": {"type": "mrkdwn", "text": chunk}}
-        for chunk in _body_sections(body)
+        # Escaped BEFORE splitting, so no section can end inside an entity.
+        for chunk in _body_sections(slack_escape(body or ""))
     ]
 
     # Stats fields
     fields = []
     if metadata.get("project_name"):
         fields.append(
-            {"type": "mrkdwn", "text": f"*Project*\n{metadata['project_name']}"}
+            {"type": "mrkdwn", "text": f"*Project*\n{slack_escape(metadata['project_name'])}"}
         )
     if metadata.get("build_number"):
         fields.append(
-            {"type": "mrkdwn", "text": f"*Build*\n#{metadata['build_number']}"}
+            {"type": "mrkdwn", "text": f"*Build*\n#{slack_escape(metadata['build_number'])}"}
         )
     if metadata.get("pass_rate") is not None:
         fields.append(
@@ -119,11 +132,11 @@ def _build_blocks(
         )
     if metadata.get("total_tests"):
         fields.append(
-            {"type": "mrkdwn", "text": f"*Total tests*\n{metadata['total_tests']}"}
+            {"type": "mrkdwn", "text": f"*Total tests*\n{slack_escape(metadata['total_tests'])}"}
         )
     if metadata.get("failed_tests"):
         fields.append(
-            {"type": "mrkdwn", "text": f"*Failed*\n{metadata['failed_tests']}"}
+            {"type": "mrkdwn", "text": f"*Failed*\n{slack_escape(metadata['failed_tests'])}"}
         )
 
     if fields:
@@ -188,12 +201,13 @@ async def send_notification(
     blocks = _build_blocks(title, body, event_type, meta)
 
     payload = {
-        "text": title,  # fallback for notifications-only clients
+        # The top-level text and the fallback are mrkdwn too (notification-only clients show them).
+        "text": slack_escape(title),
         "attachments": [
             {
                 "color": colour,
                 "blocks": blocks,
-                "fallback": title,
+                "fallback": slack_escape(title),
             }
         ],
     }

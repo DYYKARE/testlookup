@@ -35,7 +35,7 @@ from app.core.search_vocab import (
     SEARCH_MODES,
     SEARCH_SCOPES,
 )
-from app.db.redis_client import get_redis
+from app.db.redis_client import get_redis, one_off_redis
 from app.services.search_usage_service import normalize_query
 
 logger = structlog.get_logger("services.search_recents")
@@ -150,6 +150,28 @@ async def read_recents(user_id: str) -> list[dict]:
     except Exception as exc:  # noqa: BLE001 -- the GET then says nothing is stored
         logger.warning("search_recents_unavailable", error_type=type(exc).__name__)
         return []
+    return [e for e in (_decode(raw) for raw in stored or ()) if e is not None]
+
+
+async def export_recents(user_id: str) -> Optional[list[dict]]:
+    """Every stored entry for the person's data export, newest first — NOT filtered by their
+    current projects (the export is what is held, not what the page would show). ``None`` when
+    Redis could not be read, so the export can say so instead of claiming the list is empty."""
+    # A connection of its own, closed here: the export runs on a worker's event loop and must leave the
+    # process-wide pool unbound (the erasure worker is handed its client the same way).
+    client = None
+    try:
+        client = one_off_redis()
+        stored = await cast(Awaitable[list[Any]], client.lrange(recent_key(user_id), 0, -1))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("search_recents_unavailable", error_type=type(exc).__name__)
+        return None
+    finally:
+        if client is not None:
+            try:
+                await client.aclose()
+            except Exception:  # noqa: BLE001 -- the read already succeeded or failed; closing is best effort
+                pass
     return [e for e in (_decode(raw) for raw in stored or ()) if e is not None]
 
 
