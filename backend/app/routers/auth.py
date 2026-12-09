@@ -272,6 +272,10 @@ async def accept_invitation(
         db, user.id, authentication_assurance=AuthenticationAssurance.PASSWORD
     )
     await mfa_service.register_successful_login(db, user)
+    _record_identity_event(
+        db, IdentityEventType.INVITATION_ACCEPTED, user.id, None,
+        detail={"invitation_id": str(invitation.id), "projects": granted},
+    )
     await db.commit()
     await invalidate_membership_cache(user.id)
     logger.info("Invitation accepted: user_id=%s projects=%d", user.id, granted)
@@ -415,6 +419,8 @@ async def register(payload: UserCreate, db: AsyncSession = Depends(get_db)):
         must_change_password=True,
     )
     db.add(user)
+    await db.flush()
+    _record_identity_event(db, IdentityEventType.USER_REGISTERED, user.id, None, detail={"role": UserRole.VIEWER.value})
     await db.commit()
     await db.refresh(user)
     logger.info("New user self-registered: user_id=%s (role=VIEWER, must_change_password=True)", user.id)
@@ -1187,6 +1193,7 @@ async def logout(
                 status_code=503,
                 detail="Token revocation store unavailable; you were not signed out. Try again.",
             ) from exc
+        _record_identity_event(db, IdentityEventType.LOGOUT_ALL, current_user.id, None)
         await db.commit()
         logger.info("User logged out everywhere: user_id=%s", current_user.id)
         return None
@@ -1208,6 +1215,7 @@ async def logout(
         raise HTTPException(status_code=503, detail="Token revocation store unavailable; logout was not applied") from exc
 
     await _revoke_refresh_family(db, current_user.id, reason="logout")
+    _record_identity_event(db, IdentityEventType.LOGOUT, current_user.id, None)
     await db.commit()
 
     logger.info("User logged out: user_id=%s", current_user.id)
