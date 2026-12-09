@@ -1722,13 +1722,23 @@ PUBLIC_PREFIX_KNOWN_EXEMPT: frozenset[tuple[str, str]] = frozenset({
     # (bootstrap.py). Neither takes a caller-supplied id.
     ("GET", "/"),
     ("GET", "/metrics"),
+    # The API reference pages (routers/api_docs.py), mounted only when
+    # API_DOCS_ENABLED. They replace FastAPI's own /api-docs and /api-docs/redoc,
+    # which this scan never saw (framework routes): static HTML, and three
+    # vendored files chosen by ``name`` from a fixed manifest. No tenant data.
+    ("GET", "/api-docs"),
+    ("GET", "/api-docs/redoc"),
+    ("GET", "/api-docs/assets/{name}"),
 })
 
 #: Cap on the list above. The two scans in this file cap their backlogs at 3
 #: for the same reason: a list that can grow by writing a one-line note grows.
-#: Eight is today's count plus room for one, so the next addition is
-#: deliberate. (Raised from 6 in N26 for the two app-level routes above.)
-PUBLIC_PREFIX_EXEMPT_CAP = 8
+#: The cap is today's count plus room for one, so the next addition is
+#: deliberate. (Raised from 6 in N26 for the two app-level routes above, and
+#: from 8 to 11 when the three API reference routes moved from FastAPI's own
+#: pages, which the scan could not see, to routers/api_docs.py: ten today
+#: plus room for one.)
+PUBLIC_PREFIX_EXEMPT_CAP = 11
 
 #: Routes outside ``/api/v1`` that DO carry a tenant-owned id and do NOT check
 #: it. Deliberately separate from the exempt list above: these are open, they

@@ -5040,6 +5040,12 @@ _PLACEHOLDER_WORDS = ("your", "replace", "example", "placeholder", "dummy",
 _PRIVATE_MARKER_EXEMPT = {
     "scripts/quality_gate.py",
     "scripts/test_quality_gate.py",
+    # ReDoc's bundle, vendored unmodified and pinned by SHA-256 in
+    # backend/app/static/api_docs/MANIFEST.json. Its example-value generator
+    # contains the literal ipv4 sample "192.168.0.1"; that is the library's own
+    # text, not a site address, and the file cannot be edited without breaking
+    # the digest the API reference route checks before serving it.
+    "backend/app/static/api_docs/redoc.standalone.js",
 }
 _TEXT_SUFFIX_SKIP = {
     ".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".gz", ".jar",

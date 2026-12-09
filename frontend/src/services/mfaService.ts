@@ -27,11 +27,11 @@ import { getData, postData, putData } from './http'
  *    caller installs the returned tokens before making another API request.
  */
 export const mfaService = {
-  /** Begin enrollment. Pass `enrollmentToken` on the forced path, omit when signed in. */
-  enrollStart: (enrollmentToken?: string) =>
-    postData<MfaEnrollStartResponse, { enrollment_token?: string }>(
+  /** Begin enrollment. Pass `enrollmentToken` on the forced path; when signed in, pass the account `password`. */
+  enrollStart: (enrollmentToken?: string, password?: string) =>
+    postData<MfaEnrollStartResponse, { enrollment_token?: string; password?: string }>(
       '/api/v1/auth/mfa/enroll/start',
-      enrollmentToken ? { enrollment_token: enrollmentToken } : {},
+      enrollmentToken ? { enrollment_token: enrollmentToken } : { password },
     ),
 
   /** Confirm enrollment with a live TOTP code. 400 when the code does not match. */

@@ -27874,6 +27874,18 @@
               }
             ],
             "title": "Enrollment Token"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
           }
         },
         "title": "MfaEnrollStartRequest",
@@ -65791,7 +65803,7 @@
     },
     "/api/v1/auth/mfa/enroll/start": {
       "post": {
-        "description": "Generate a TOTP seed and provisioning URI. Does **not** enable MFA.\n\nThe seed is stored immediately so ``/enroll/confirm`` has something to\nverify against, but ``users.mfa_enabled`` stays false until a code proves\nthe authenticator actually holds it. An abandoned enrollment therefore\nchanges nothing about how the account authenticates.",
+        "description": "Generate a TOTP seed and provisioning URI. Does **not** enable MFA.\n\nThe seed is stored immediately so ``/enroll/confirm`` has something to\nverify against, but ``users.mfa_enabled`` stays false until a code proves\nthe authenticator actually holds it. An abandoned enrollment therefore\nchanges nothing about how the account authenticates.\n\nA signed-in caller must also send the account password; the forced path\n(``enrollment_token``) follows a password check and needs none.",
         "operationId": "start_enrollment_api_v1_auth_mfa_enroll_start_post",
         "requestBody": {
           "content": {

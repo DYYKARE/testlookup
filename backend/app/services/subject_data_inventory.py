@@ -638,6 +638,7 @@ WRITERS: dict[tuple[str, str], str] = {
     ("app/services/activity/mentions.py", "NotificationLog.title"): "notification_logs.title",
     ("app/services/activity/service.py", "kw:actor_name"): "project_activity_events.actor_name",
     ("app/services/agent_action_ledger_service.py", "dict:approved_by"): "project_activity_events.actor_id",
+    ("app/services/compliance_pack_lifecycle.py", "SettingsAuditLog.actor_name"): _SET,
     ("app/services/compliance_pack_service.py", "SettingsAuditLog.actor_name"): _SET,
     ("app/services/compliance_signing.py", "SettingsAuditLog.actor_name"): _SET,
     ("app/services/defect_jira_service.py", "AccessAuditLog.actor_name"): _ACC,

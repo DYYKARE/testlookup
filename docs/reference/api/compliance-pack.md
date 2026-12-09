@@ -383,7 +383,7 @@ beside the session-free ``lifecycle.deletion_blockers`` (which cannot read a
 table): ``retention_hold_service.holds_covering_pack`` names each hold as
 ``Held: <reason>``, listed first, before any storage call.
 
-Source: [backend/app/routers/compliance_packs.py:474](../../../backend/app/routers/compliance_packs.py#L474).
+Source: [backend/app/routers/compliance_packs.py:475](../../../backend/app/routers/compliance_packs.py#L475).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
