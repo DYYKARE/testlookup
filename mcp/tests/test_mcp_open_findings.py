@@ -219,7 +219,7 @@ def test_readiness_for_a_release_names_the_tests_that_block_it(mcp_request):
 
     text = mcp_request(_answer(gate), "check_release_readiness", {"project_id": PROJECT, "release_id": RELEASE})
 
-    assert "- checkout::test_pay is FAILED" in text and "3f9a" not in text
+    assert "- <test-output>checkout::test_pay is FAILED</test-output>" in text and "3f9a" not in text
 
 
 def test_readiness_with_no_executions_shows_no_pass_rate(mcp_request):
@@ -246,7 +246,7 @@ def test_policies_show_the_default_in_force_for_a_project_without_its_own(mcp_re
 
     text = mcp_request(handler, "list_release_gate_policies", {"project_id": PROJECT})
 
-    assert "**In force for this project:** Workspace default v3 (workspace default)" in text
+    assert "**In force for this project:** <test-output>Workspace default</test-output> v3 (workspace default)" in text
     assert "No release gate" not in text
 
 

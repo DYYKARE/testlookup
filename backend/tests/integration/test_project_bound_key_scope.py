@@ -237,7 +237,8 @@ async def test_a_bound_key_that_names_no_project_mints_one_for_its_own_project()
     except Exception:  # noqa: BLE001 -- the fake session ends the call after the insert
         pass
     assert db.add.called, "no key was created"
-    assert db.add.call_args.args[0].project_id == BOUND, "the new key is not bound to the caller's project"
+    # The first row added is the key; the API_KEY_CREATED identity event follows it.
+    assert db.add.call_args_list[0].args[0].project_id == BOUND, "the new key is not bound to the caller's project"
 
 
 async def test_a_bound_key_cannot_list_another_projects_keys():

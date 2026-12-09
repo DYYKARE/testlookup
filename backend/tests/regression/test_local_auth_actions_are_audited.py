@@ -19,12 +19,16 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.models.postgres import IdentityEvent, IdentityEventType
+from app.routers import api_keys as api_keys_routes
 from app.routers import auth as auth_routes
 from app.routers import users as users_routes
 
 NEW_TYPES = (
     IdentityEventType.LOGIN_SUCCESS, IdentityEventType.PASSWORD_CHANGED,
     IdentityEventType.PASSWORD_RESET_REDEEMED, IdentityEventType.USER_CREATED,
+    IdentityEventType.USER_REGISTERED, IdentityEventType.USER_INVITED, IdentityEventType.INVITATION_REVOKED,
+    IdentityEventType.INVITATION_ACCEPTED, IdentityEventType.LOGOUT, IdentityEventType.LOGOUT_ALL,
+    IdentityEventType.API_KEY_CREATED,
 )
 
 
@@ -57,12 +61,30 @@ def test_the_helper_copes_without_a_request() -> None:
     (auth_routes.first_time_reset, "PASSWORD_CHANGED"),
     (auth_routes.reset_password, "PASSWORD_RESET_REDEEMED"),
     (users_routes.admin_create_user, "USER_CREATED"),
+    (auth_routes.register, "USER_REGISTERED"),
+    (auth_routes.accept_invitation, "INVITATION_ACCEPTED"),
+    (auth_routes.logout, "LOGOUT_ALL"),
+    (auth_routes.logout, "LOGOUT"),
+    (users_routes.invite_user, "USER_INVITED"),
+    (users_routes.revoke_invitation, "INVITATION_REVOKED"),
+    (api_keys_routes.create_api_key, "API_KEY_CREATED"),
 ])
 def test_each_handler_records_its_event_before_its_final_commit(handler, event_type: str) -> None:
     """The event is staged in the handler's own transaction: it commits with the change or not at all."""
     source = inspect.getsource(handler)
     recorded = source.rindex(f"IdentityEventType.{event_type}")
     assert "await db.commit()" in source[recorded:], f"{handler.__name__} records {event_type} after its last commit"
+
+
+def test_an_invitation_event_names_the_invitation_not_the_address() -> None:
+    db = MagicMock()
+    actor = SimpleNamespace(id=uuid.uuid4(), username="zqxw-admin")
+    invitation = SimpleNamespace(id=uuid.uuid4(), role="QA_ENGINEER", email="invitee@example.test")
+    users_routes._record_invitation_event(db, IdentityEventType.USER_INVITED, invitation, actor)
+    event = db.add.call_args.args[0]
+    assert (event.event_type, event.user_id, event.actor_id) == (IdentityEventType.USER_INVITED, None, actor.id)
+    assert event.detail == {"invitation_id": str(invitation.id), "role": "QA_ENGINEER"}
+    assert event.actor_name is None and "invitee@example.test" not in str(event.detail)
 
 
 def test_a_failed_sign_in_still_writes_no_per_attempt_event() -> None:

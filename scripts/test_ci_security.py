@@ -1760,3 +1760,30 @@ def test_every_osv_acceptance_says_why_and_expires() -> None:
     # The chromadb acceptances rest on this guard; it must exist while they do.
     if ids & {"PYSEC-2026-311", "PYSEC-2026-3813", "PYSEC-2026-3814", "PYSEC-2026-3815"}:
         assert (ROOT / "backend" / "tests" / "regression" / "test_chromadb_server_code_is_never_used.py").is_file()
+
+
+def _holds_credentials(job: dict) -> bool:
+    """A job that can write packages or attestations, mint an OIDC token, or read a deploy secret."""
+    permissions = job.get("permissions") or {}
+    writes = isinstance(permissions, dict) and any(
+        permissions.get(name) == "write" for name in ("packages", "id-token", "attestations", "contents")
+    )
+    return writes or "secrets.KUBE_CONFIG" in yaml.safe_dump(job)
+
+
+def test_credentialed_jobs_do_not_leave_the_checkout_token_on_disk() -> None:
+    """``actions/checkout`` stores its token in ``.git/config`` unless told not to.
+
+    In the job that holds the registry write token and the job that holds the cluster credentials, every
+    later step (and anything a build context copies) could read it. Neither job pushes to git, so both
+    check out with ``persist-credentials: false``. A new credentialed job must do the same.
+    """
+    jobs = _jobs()
+    credentialed = {name: job for name, job in jobs.items() if _holds_credentials(job)}
+    assert {"build-images", "deploy-dev"} <= set(credentialed), sorted(credentialed)
+    for name, job in credentialed.items():
+        checkouts = [step for step in job["steps"] if "actions/checkout@" in str(step.get("uses"))]
+        for step in checkouts:
+            assert (step.get("with") or {}).get("persist-credentials") is False, (
+                f"{name}: a job that holds credentials checks out with persist-credentials: false"
+            )
