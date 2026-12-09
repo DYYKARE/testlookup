@@ -19,7 +19,9 @@ _SENSITIVE_VALUE_PATTERNS = [
     re.compile(r"[A-Za-z0-9+/]{40,}={0,2}"),  # base64 tokens
     re.compile(r"eyJ[A-Za-z0-9\-_]+\.eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+"),  # JWT
     re.compile(r"[a-f0-9]{32,64}"),  # hex hashes that look like API keys
-    re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b"),  # emails
+    # emails. Anchored to the start of the local-part run (lookbehind) rather than to a word boundary: ``\b``
+    # offered a start at every ``.`` in a long dotted run, each scanning to its end, which was quadratic.
+    re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b"),
 ]
 
 # Max file sizes by type (bytes)

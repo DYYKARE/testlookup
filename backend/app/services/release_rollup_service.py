@@ -108,6 +108,12 @@ NO_PRIMARY_LINK = "unattributed_link"
 #: release.
 BLOCKING_STATUSES = frozenset({TestStatus.FAILED.value, TestStatus.BROKEN.value})
 
+#: Statuses that say nothing about whether the code works: the test did not run
+#: (SKIPPED) or the report's status was not one the server knows (UNKNOWN). In the
+#: per-test "latest result" they never replace a blocking status; only a result
+#: that carries evidence does.
+NON_EVIDENCE_STATUSES = frozenset({TestStatus.SKIPPED.value, TestStatus.UNKNOWN.value})
+
 #: Minimum distinct tests carrying evidence before a verdict is meaningful.
 #:
 #: Shares the PRINCIPLE of ``flaky_score_service.MIN_OBSERVATIONS`` — below a
@@ -467,7 +473,15 @@ async def build_rollup(
         key = _identity(case)
         if key is None:
             continue
-        rollup.latest_by_test[key] = _normalise(case.status)
+        status = _normalise(case.status)
+        if status in NON_EVIDENCE_STATUSES and rollup.latest_by_test.get(key) in BLOCKING_STATUSES:
+            # A failure stands until the test RUNS again. A later SKIPPED row, or a
+            # status the server does not recognise, exercised nothing: letting it
+            # replace FAILED would clear the gate by not running the failing test
+            # (or by re-reporting it with a made-up status). The earlier row keeps
+            # both its status and its quarantine mark.
+            continue
+        rollup.latest_by_test[key] = status
         # Latest wins for the quarantine mark too: a test released from
         # quarantine counts again from its first untagged result.
         if _is_quarantined(case.tags):

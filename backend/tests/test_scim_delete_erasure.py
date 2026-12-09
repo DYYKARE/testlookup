@@ -197,10 +197,13 @@ async def test_deactivate_mode_is_todays_soft_delete(maker: Any, world: SimpleNa
     await _legacy_delete(maker, twin.id)
     first = await _delete(maker, events, subject.id)
     assert first.status_code == 204 and first.content == b""
-    assert events == [("commit",)]                       # no revocation, no cache drop, no dispatch
+    # A deactivation revokes the person's credentials in the same transaction (the twin's direct
+    # ``scim_update_user`` call does too); no membership-cache drop and no erasure dispatch.
+    once = [("revoke", twin.id, True), ("revoke", subject.id, True), ("commit",)]
+    assert events == once
     await _legacy_delete(maker, twin.id)
     again = await _delete(maker, events, subject.id)     # a retry: SCIM_USER_UPDATED {"no_changes": true}
-    assert again.status_code == 204 and events == [("commit",), ("commit",)]
+    assert again.status_code == 204 and events == [*once, ("commit",)]   # already inactive: nothing to revoke
     mine = [_event_shape(e) for e in await _events_of(maker, subject.id)]
     legacy = [_event_shape(e) for e in await _events_of(maker, twin.id)]
     assert mine == legacy == [
@@ -211,9 +214,10 @@ async def test_deactivate_mode_is_todays_soft_delete(maker: Any, world: SimpleNa
         assert (await db.get(User, subject.id)).is_active is False
         keys = Base.metadata.tables["api_keys"]
         sessions = Base.metadata.tables["refresh_token_records"]
-        # today's DELETE never touched sessions or keys (access stops on the per-request is_active check)
-        assert (await db.execute(select(func.count()).select_from(sessions))).scalar() == 1
-        assert (await db.execute(select(keys.c.is_active))).scalars().all() == [True]
+        # Deactivation revokes rather than pauses: re-activating the account must not bring the
+        # session or the key back.
+        assert (await db.execute(select(func.count()).select_from(sessions))).scalar() == 0
+        assert (await db.execute(select(keys.c.is_active))).scalars().all() == [False]
     assert await _count(maker, SubjectRightsJob) == 0 and await _count(maker, AccessAuditLog) == 0
 
 
@@ -387,7 +391,7 @@ async def test_a_refused_erasure_deactivates_and_records_the_refusal(maker: Any,
     request_id = await _seed_request(maker, person)
     response = await _delete(maker, events, person.id)
     assert response.status_code == 204 and response.content == b""
-    assert events == [("commit",)]                    # no revocation, no dispatch
+    assert events == [("revoke", person.id, True), ("commit",)]   # the deactivation revokes; no dispatch
     shapes = sorted((_event_shape(e) for e in await _events_of(maker, person.id)), key=lambda s: str(s[0]))
     assert shapes == sorted([
         (IdentityEventType.SCIM_USER_DEACTIVATED.value, {"deactivated": True}, None, None, None, CLIENT_IP, True, None),

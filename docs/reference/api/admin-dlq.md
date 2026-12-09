@@ -10,7 +10,7 @@ List Dead Letters
 
 List newest dead letters from both existing Redis stores.
 
-Source: [backend/app/routers/admin_dlq.py:26](../../../backend/app/routers/admin_dlq.py#L26).
+Source: [backend/app/routers/admin_dlq.py:33](../../../backend/app/routers/admin_dlq.py#L33).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -105,14 +105,14 @@ Replay Dead Letter
 
 Replay one allowlisted Celery entry after the broker accepts it.
 
-Source: [backend/app/routers/admin_dlq.py:52](../../../backend/app/routers/admin_dlq.py#L52).
+Source: [backend/app/routers/admin_dlq.py:59](../../../backend/app/routers/admin_dlq.py#L59).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-entry_id: str, current_user: User=Depends(get_current_active_user)
+entry_id: str, db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
 ```
 
 Direct handler error branches (dependency/service errors can add others):

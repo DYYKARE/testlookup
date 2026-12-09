@@ -43,7 +43,7 @@ from app.models.schemas import (
     UpdateUserStatusRequest,
     UserListResponse,
 )
-from app.services import agent_principal_service
+from app.services import agent_principal_service, user_lockout
 from app.services.access_audit_service import log_access_change
 from app.services.account_links_service import (
     INVITATION_LIFETIME,
@@ -391,13 +391,15 @@ async def update_user_status(
     await log_access_change(db, "status_changed", current_user, target_user_id=user_id,
                             before_value={"is_active": old_active}, after_value={"is_active": payload.is_active})
     revoked_agent_keys = await _deactivate_sponsored_agents(db, user, current_user) if payload.is_active is False else []
+    # Deactivation revokes, it does not pause: sessions, issued access tokens
+    # and API keys go in this transaction, so re-activation resurrects none.
+    revoked_credentials = (
+        await user_lockout.stage_credential_revocation(db, user.id) if payload.is_active is False else None
+    )
     await db.commit()
     await agent_principal_service.forget_revoked_keys(revoked_agent_keys)
-    if payload.is_active is False:
-        # A live session the user opened is authorised by its session token
-        # alone: end those sessions now (best effort, never raises).
-        from app.services import stream_service
-        await stream_service.revoke_session_tokens_for_user(user_id)
+    # Cached streaming credentials and open live sessions (best effort, never raises).
+    await user_lockout.finish_credential_revocation(revoked_credentials)
     await db.refresh(user)
     return user
 
@@ -498,12 +500,13 @@ async def update_user_profile(
         await log_access_change(db, action, current_user, target_user_id=user_id,
                                 before_value=before_value, after_value=after_value)
     revoked_agent_keys = await _deactivate_sponsored_agents(db, user, current_user) if payload.is_active is False else []
+    # Same as update_user_status: deactivation revokes every credential.
+    revoked_credentials = (
+        await user_lockout.stage_credential_revocation(db, user.id) if payload.is_active is False else None
+    )
     await db.commit()
     await agent_principal_service.forget_revoked_keys(revoked_agent_keys)
-    if payload.is_active is False:
-        # Same as update_user_status: end the live sessions this user opened.
-        from app.services import stream_service
-        await stream_service.revoke_session_tokens_for_user(user_id)
+    await user_lockout.finish_credential_revocation(revoked_credentials)
     await db.refresh(user)
     logger.info("user_profile_updated", user_id=str(user_id), by=str(current_user.id))
     return user
@@ -544,6 +547,15 @@ async def admin_create_user(
         must_change_password=True,
     )
     db.add(user)
+    await db.flush()
+    # Who created which account, with which role: it was a log line only, also for a new ADMIN.
+    from app.models.postgres import IdentityEvent, IdentityEventType
+
+    db.add(IdentityEvent(
+        event_type=IdentityEventType.USER_CREATED, user_id=user.id, actor_id=current_user.id,
+        detail={"role": str(getattr(payload.role, "value", payload.role)), "additional_roles": list(extras or [])},
+        success=True,
+    ))
     await db.commit()
     await db.refresh(user)
 
@@ -1058,7 +1070,15 @@ async def remove_project_member(
                             before_value={"role": revoked_role},
                             after_value=None)
     await db.delete(member)
+    # A key the person bound to this project does not outlive their membership. An instance
+    # administrator needs no membership to reach a project, so their bound keys (the usual CI
+    # credential) stay.
+    removed_user = await db.get(User, user_id)
+    revoked_keys = None
+    if removed_user is None or str(getattr(removed_user.role, "value", removed_user.role)) != UserRole.ADMIN.value:
+        revoked_keys = await user_lockout.stage_project_key_revocation(db, user_id, project_id)
     await db.commit()
+    await user_lockout.finish_key_revocation(revoked_keys)
 
     # P3-2: Invalidate membership cache for the removed user
     from app.core.deps import invalidate_membership_cache

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import (
     StreamingApiKeyContext,
     ensure_ingest_role,
+    ensure_ingest_role_in_project,
     get_accessible_project_ids,
     get_api_key_context,
     get_current_active_user,
@@ -258,6 +259,7 @@ async def ingest_http_exchanges(
             detail="This API key is restricted to a different project",
         )
     await resolve_project_scope(db, current_user, str(session.project_id))
+    await ensure_ingest_role_in_project(db, current_user, session.project_id)
     if session.run_id != payload.run_id:
         raise stream_service.LiveBatchConflictError("run_id does not belong to this live session")
     # Admission gates after authorisation (the /ingest order): backpressure first.

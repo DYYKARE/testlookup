@@ -140,6 +140,41 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
   its API key is revoked or its owner is deactivated or removed from the
   project. A run longer than 24 hours opens a new session.
 
+### Deactivated accounts and read-only API keys
+
+- **Deactivating an account revokes its sessions and API keys.** Before this
+  release a deactivated account kept them, and reactivating it brought them
+  back. Now they are revoked with the account (in Users, through the API and
+  through SCIM), and reactivating the account does not restore them. If a CI
+  pipeline uploads with a key that belongs to a person you deactivate, create
+  a new key for it; a key of an account that is deactivated *before* the
+  upgrade is not touched and works again if that account is reactivated, so
+  revoke such keys by hand if you do not want that.
+- **A `project:read` key can no longer upload results.** A scoped key needs
+  `stream:write`, `project:write` or `project:admin` on the ingest routes;
+  one with only `project:read` gets 403. Before upgrading, list the keys your
+  pipelines use (**Settings → API keys**) and replace any that hold only
+  `project:read` with a `stream:write` key. Keys without scopes are unchanged.
+- **A project-bound key stops working when its owner leaves the project**,
+  unless the owner is an administrator. Removing a member switches off the
+  keys they bound to that project, and a bound key of someone who is already
+  no longer a member stops reading it. Before upgrading, check who owns the
+  keys your pipelines use (**Settings → API keys**).
+- **Uploading needs the QA engineer role in the project.** An account that is
+  a QA engineer on the instance but a tester or viewer in a project can no
+  longer upload results into that project, or open a live session for it.
+  New members get QA engineer by default; check the project role of any
+  uploader account whose role was lowered by hand (**Users → Members &
+  access**).
+- **Trained models published before the upgrade are not pulled by other
+  pods.** A model now comes down from object storage only with a signature
+  made with `APP_SECRET_KEY`. Pods that already hold a model keep using it; a
+  new or restarted pod runs without the ML classifier until the next training
+  run publishes a signed model. Either run **Train now** after the upgrade or
+  set `ML_MODEL_ALLOW_UNSIGNED=true` until the next nightly run, then remove
+  it. Changing `APP_SECRET_KEY` has the same effect unless the old value is
+  in `APP_SECRET_KEY_PREVIOUS`.
+
 ### API answers that changed
 
 | Call | Now | Before |

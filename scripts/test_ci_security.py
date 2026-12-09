@@ -153,32 +153,22 @@ ACCEPTED: set[str] = set()
 # the last ten: starlette CVE-2026-54283 / CVE-2026-48818 / CVE-2025-62727 (starlette 1.10.0) and the
 # seven util-linux CVEs (Alpine 3.24 ships util-linux 2.42.3-r1; the nginx stage runs apk upgrade).
 
-# PR #375: the HIGH findings Trivy reported inside the Cypress 16.3.0 binary of the e2e-runner image
-# (CI run 43053849052). Every one is scoped to that binary's directory, never accepted repo-wide.
+# Findings accepted inside the Cypress binary of the e2e-runner image, each scoped to that binary's
+# directory and never accepted repo-wide. The 99 entries triaged against the 16.3.0 binary (PRs #375, #564,
+# #569) went with the move to Cypress 16.5.0. These 44 are what the image scan reported inside the 16.5.0
+# binary on 2026-12-08 (CI run 48145116669): @babel/plugin-transform-modules-systemjs, @graphql-tools/utils,
+# @opentelemetry/propagator-jaeger, ansi-regex, compression, cross-spawn, engine.io, http-proxy-middleware,
+# tar, webpack-dev-middleware, websocket-driver and ws as bundled by Cypress.
 CYPRESS_BUNDLE = {
-    "CVE-2026-44728", "CVE-2026-104852", "CVE-2026-59892", "CVE-2026-34601", "CVE-2026-41672",
-    "CVE-2026-41673", "CVE-2026-41674", "CVE-2026-41675", "CVE-2026-83605", "CVE-2026-83607", "CVE-2026-83608",
-    "CVE-2026-83613", "CVE-2026-83614", "CVE-2026-83615", "CVE-2026-83616", "CVE-2026-83619",
-    "CVE-2026-102282", "CVE-2026-39244", "CVE-2026-77301", "GHSA-8238-w5pm-2374", "GHSA-rcw4-f5rp-g42v",
-    "CVE-2021-3807", "CVE-2026-102990", "CVE-2026-41324", "CVE-2026-44240", "CVE-2026-111181",
-    "CVE-2026-102276", "CVE-2026-102278", "CVE-2026-13149", "CVE-2026-14257", "CVE-2026-69152",
-    "CVE-2024-4068", "CVE-2026-73088", "CVE-2026-73089", "CVE-2026-87776", "CVE-2026-118664", "CVE-2026-40345",
-    "CVE-2026-102599", "CVE-2026-13676", "CVE-2026-16221", "CVE-2026-18446", "CVE-2026-6321", "CVE-2026-6322",
-    "CVE-2026-75975", "CVE-2026-76172", "CVE-2026-84292", "CVE-2026-111755", "CVE-2026-111756",
-    "CVE-2026-116689", "CVE-2025-71329", "CVE-2025-71330", "CVE-2026-69192", "CVE-2026-59869",
-    "CVE-2026-84375", "GHSA-5p4m-2wfm-xmqj", "CVE-2026-112942", "CVE-2026-4800", "CVE-2026-27904",
-    "CVE-2026-4867", "CVE-2026-33671", "CVE-2026-69185", "CVE-2025-59343", "CVE-2026-76844", "CVE-2026-48779",
-    # PR #564: published 2026-12 against the same binary (CI run 47186109572): cross-spawn,
-    # engine.io, http-proxy-middleware, tar, websocket-driver and ws as bundled by Cypress.
-    "CVE-2026-137198",  # cross-spawn: Trivy's database added it after that run (CI run 47467553483)
-    "CVE-2026-137199", "CVE-2026-137200", "CVE-2026-140102", "CVE-2026-140230", "CVE-2026-140231", "CVE-2026-140234",
-    "CVE-2026-140235", "CVE-2026-140236", "CVE-2026-140238", "CVE-2026-140239", "CVE-2026-140240", "CVE-2026-140241",
-    "CVE-2026-140242", "CVE-2026-140244", "CVE-2026-140245", "CVE-2026-140246", "CVE-2026-140247", "CVE-2026-140248",
-    "CVE-2026-140249", "CVE-2026-140250", "CVE-2026-140251", "CVE-2026-140252", "CVE-2026-140000", "CVE-2026-140001",
-    "CVE-2026-140002", "CVE-2026-140003", "CVE-2026-140004", "CVE-2026-140005", "CVE-2026-140009",
-    # PR #569: Trivy's database added five more against the same binary (CI run 47601715299):
-    # cross-spawn, engine.io, tar and websocket-driver x2.
-    "CVE-2026-137197", "CVE-2026-144306", "CVE-2026-140229", "CVE-2026-144302", "CVE-2026-144303",
+    "CVE-2026-44728", "CVE-2026-104852", "CVE-2026-59892", "CVE-2021-3807", "CVE-2026-87776",
+    "CVE-2026-137197", "CVE-2026-137198", "CVE-2026-137199", "CVE-2026-102599", "CVE-2026-137200",
+    "CVE-2026-144306", "CVE-2026-140102", "CVE-2026-140118", "CVE-2026-140119", "CVE-2026-140229",
+    "CVE-2026-140230", "CVE-2026-140231", "CVE-2026-140234", "CVE-2026-140235", "CVE-2026-140236",
+    "CVE-2026-140238", "CVE-2026-140239", "CVE-2026-140240", "CVE-2026-140241", "CVE-2026-140242",
+    "CVE-2026-140244", "CVE-2026-140245", "CVE-2026-140246", "CVE-2026-140247", "CVE-2026-140248",
+    "CVE-2026-140249", "CVE-2026-140250", "CVE-2026-140251", "CVE-2026-140252", "CVE-2026-76844",
+    "CVE-2026-140000", "CVE-2026-140001", "CVE-2026-140002", "CVE-2026-140003", "CVE-2026-140004",
+    "CVE-2026-140005", "CVE-2026-144302", "CVE-2026-144303", "CVE-2026-140009",
 }
 CYPRESS_LOCK = ROOT / "e2e-runner" / "reporters" / "js" / "package-lock.json"
 

@@ -202,9 +202,12 @@ packages (for example bash, coreutils, glibc and BusyBox) that are distributed
 as separate programs alongside TestLookup, unmodified.
 
 **Corresponding source.** The release workflow produces a CycloneDX SBOM for
-each image naming every operating-system package and version it contains, and
-the release process publishes it with the release (see RELEASING.md); the
-offline bundle's `MANIFEST.json` records whether a bundle includes one. The
+each image naming every operating-system package and version it contains. It
+is kept as a workflow artifact for 90 days (see RELEASING.md) and is not
+attached to the release page; the images in the registry also carry a BuildKit
+SBOM attestation (`docker buildx imagetools inspect <image> --format
+'{json .SBOM}'`). The offline bundle's `MANIFEST.json` records whether a
+bundle includes one. The
 source of each package is available from <https://sources.debian.org> (Debian)
 and <https://gitlab.alpinelinux.org/alpine/aports> (Alpine) for the versions
 the SBOM lists. Where no SBOM accompanies what you received, use the offer

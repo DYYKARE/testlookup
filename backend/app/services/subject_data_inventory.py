@@ -446,6 +446,15 @@ _E_REDIS: tuple[Location, ...] = (
            reason="Deleted in the redis phase (best effort; expires within 5 minutes anyway)"),
     _store("redis:user:{id}", "redis", match="id_key", erase="delete", label="Cached reads",
            reason="Deleted in the redis phase (best effort; expires within 5 minutes anyway)"),
+    # services/search_recents.py: the raw text of their last 20 searches (30-day TTL). ``export_as`` is "none"
+    # because that field describes TABLE members; the export still carries the list, as recent_searches.json
+    # (subject_export_service.recent_searches_member).
+    _store("redis:search:recent:{id}", "redis", match="id_key", erase="delete", label="Recent searches",
+           reason="The text of their last searches; deleted in the redis phase and included in their export"),
+    # routers/live.py: the live-view audit session marker (services/ws_audit_policy.SESSION_KEY)
+    _store("redis:testlookup:ws_audit:{id}:*", "redis", match="id_key", erase="delete",
+           label="Live-view session markers",
+           reason="An id pair and a time; deleted in the redis phase (it expires within minutes anyway)"),
     _store("redis:auth:tokens_valid_from:{id}", "redis", match="id_key", erase="keep_record",
            label="Legacy sign-out cutoff", reason="An id and a time only; it expires on its own"),
     _store("redis:testlookup:idempotency:{id}:*", "redis", match="id_key", erase="keep_record",
