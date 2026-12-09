@@ -155,6 +155,25 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
   one with only `project:read` gets 403. Before upgrading, list the keys your
   pipelines use (**Settings → API keys**) and replace any that hold only
   `project:read` with a `stream:write` key. Keys without scopes are unchanged.
+- **A project-bound key stops working when its owner leaves the project**,
+  unless the owner is an administrator. Removing a member switches off the
+  keys they bound to that project, and a bound key of someone who is already
+  no longer a member stops reading it. Before upgrading, check who owns the
+  keys your pipelines use (**Settings → API keys**).
+- **Uploading needs the QA engineer role in the project.** An account that is
+  a QA engineer on the instance but a tester or viewer in a project can no
+  longer upload results into that project, or open a live session for it.
+  New members get QA engineer by default; check the project role of any
+  uploader account whose role was lowered by hand (**Users → Members &
+  access**).
+- **Trained models published before the upgrade are not pulled by other
+  pods.** A model now comes down from object storage only with a signature
+  made with `APP_SECRET_KEY`. Pods that already hold a model keep using it; a
+  new or restarted pod runs without the ML classifier until the next training
+  run publishes a signed model. Either run **Train now** after the upgrade or
+  set `ML_MODEL_ALLOW_UNSIGNED=true` until the next nightly run, then remove
+  it. Changing `APP_SECRET_KEY` has the same effect unless the old value is
+  in `APP_SECRET_KEY_PREVIOUS`.
 
 ### API answers that changed
 

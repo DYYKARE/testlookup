@@ -875,6 +875,10 @@ class Settings(BaseSettings):
     # keeps serving. A single-host install with one shared ML_MODEL_DIR may set false.
     ML_MODEL_SYNC_ENABLED: bool = True
     ML_MODEL_STORE_PREFIX: str = "ml-models/"
+    # A model file is a pickle, so one comes down from the object store only with a signature made
+    # with APP_SECRET_KEY (services/ml/model_store.py). True also admits a model that has NO signature
+    # object: for the upgrade window, until the next training run publishes a signed one.
+    ML_MODEL_ALLOW_UNSIGNED: bool = False
     ML_MIN_TRAINING_SAMPLES: int = 200               # minimum labeled samples before ML activates
     ML_RETRAIN_ENABLED: bool = True                  # enable nightly Celery-beat retraining
     ML_ACCURACY_THRESHOLD: float = 0.80              # minimum accuracy to deploy a new model

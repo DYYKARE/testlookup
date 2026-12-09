@@ -10,7 +10,7 @@ List Active Sessions
 
 
 
-Source: [backend/app/routers/stream.py:284](../../../backend/app/routers/stream.py#L284).
+Source: [backend/app/routers/stream.py:286](../../../backend/app/routers/stream.py#L286).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -139,7 +139,7 @@ Ingest Event Batch
 
 
 
-Source: [backend/app/routers/stream.py:159](../../../backend/app/routers/stream.py#L159).
+Source: [backend/app/routers/stream.py:160](../../../backend/app/routers/stream.py#L160).
 
 Dependency chain: .
 
@@ -216,7 +216,7 @@ session's project, and the body ``run_id`` must be the session's own. The
 exchanges were already cut and redacted by the model; the store redacts
 them again (idempotent) and never fails the request on a Mongo error.
 
-Source: [backend/app/routers/stream.py:227](../../../backend/app/routers/stream.py#L227).
+Source: [backend/app/routers/stream.py:228](../../../backend/app/routers/stream.py#L228).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_db`.
 
@@ -309,7 +309,7 @@ can derive ``project_id`` itself) and carry the ``stream:write`` scope.
 The first call for a given ``run_id`` auto-creates a live session;
 subsequent calls reuse it.
 
-Source: [backend/app/routers/stream.py:182](../../../backend/app/routers/stream.py#L182).
+Source: [backend/app/routers/stream.py:183](../../../backend/app/routers/stream.py#L183).
 
 Dependency chain: `get_db`, `get_streaming_api_key_context`.
 
@@ -385,7 +385,7 @@ Create Session
 
 
 
-Source: [backend/app/routers/stream.py:63](../../../backend/app/routers/stream.py#L63).
+Source: [backend/app/routers/stream.py:64](../../../backend/app/routers/stream.py#L64).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_db`.
 
@@ -472,7 +472,7 @@ Close Session
 
 
 
-Source: [backend/app/routers/stream.py:117](../../../backend/app/routers/stream.py#L117).
+Source: [backend/app/routers/stream.py:118](../../../backend/app/routers/stream.py#L118).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_db`.
 
@@ -545,7 +545,7 @@ Get Session
 
 
 
-Source: [backend/app/routers/stream.py:101](../../../backend/app/routers/stream.py#L101).
+Source: [backend/app/routers/stream.py:102](../../../backend/app/routers/stream.py#L102).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_db`.
 
@@ -631,7 +631,7 @@ Sse Stream
 
 
 
-Source: [backend/app/routers/stream.py:389](../../../backend/app/routers/stream.py#L389).
+Source: [backend/app/routers/stream.py:391](../../../backend/app/routers/stream.py#L391).
 
 Dependency chain: `sse_bearer_token`.
 

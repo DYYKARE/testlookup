@@ -251,6 +251,7 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `ML_MODEL_DIR` | `str` | `'models'` |
 | `ML_MODEL_SYNC_ENABLED` | `bool` | `True` |
 | `ML_MODEL_STORE_PREFIX` | `str` | `'ml-models/'` |
+| `ML_MODEL_ALLOW_UNSIGNED` | `bool` | `False` |
 | `ML_MIN_TRAINING_SAMPLES` | `int` | `200` |
 | `ML_RETRAIN_ENABLED` | `bool` | `True` |
 | `ML_ACCURACY_THRESHOLD` | `float` | `0.8` |

@@ -28,6 +28,7 @@ from app.core.request_path import routed_path
 from app.middleware.commit_before_response import CommitBeforeResponseMiddleware
 from app.middleware.request_hardening import (
     RequestBodyLimitMiddleware,
+    ResponseSecurityHeadersMiddleware,
     StrictTransportSecurityMiddleware,
 )
 from app.core.http_client import close_http_client
@@ -523,6 +524,11 @@ async def rate_limit_auth(request: Request, call_next):
 # runs before it: a refused write never spends an auth rate-limit token. Inert
 # unless settings.DEMO_MODE is true. See app/core/demo_mode.py.
 install_demo_mode(app)
+
+# The browser security headers on every answer. Registered just before HSTS,
+# so it sits directly inside it: outside every middleware that can answer on
+# its own (a 429, a refusal and a CORS preflight carry the headers too).
+app.add_middleware(ResponseSecurityHeadersMiddleware)
 
 # Strict-Transport-Security on https responses. Second to last: outside every
 # middleware that can answer on its own (the rate limiter's 429, the demo
