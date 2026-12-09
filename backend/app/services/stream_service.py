@@ -562,6 +562,7 @@ async def assert_session_project_access(
     user=None,
     bound_project_id: Optional[uuid.UUID] = None,
     not_found_detail: Optional[str] = None,
+    ingest: bool = False,
 ) -> None:
     """Refuse a live-session call outside the caller's projects.
 
@@ -573,6 +574,10 @@ async def assert_session_project_access(
 
     ``not_found_detail`` answers 404 instead of 403, for callers that must not
     confirm that the thing exists (a session id, a project name).
+
+    ``ingest`` marks a call that writes results (opening or closing a session):
+    the caller must then also hold the ingest role in the project, the lower of
+    the instance and project roles deciding, as on the upload routes.
     """
     if bound_project_id is not None:
         if project_id != bound_project_id:
@@ -580,17 +585,18 @@ async def assert_session_project_access(
                 status_code=403,
                 detail="This API key is restricted to a different project",
             )
-        return
-    if user is None:
-        return
-    from app.core.deps import get_accessible_project_ids  # noqa: PLC0415
+    elif user is not None:
+        from app.core.deps import get_accessible_project_ids  # noqa: PLC0415
 
-    accessible = await get_accessible_project_ids(db, user)
-    if accessible is None or project_id in accessible:
-        return
-    if not_found_detail:
-        raise HTTPException(status_code=404, detail=not_found_detail)
-    raise HTTPException(status_code=403, detail="You do not have access to this project")
+        accessible = await get_accessible_project_ids(db, user)
+        if accessible is not None and project_id not in accessible:
+            if not_found_detail:
+                raise HTTPException(status_code=404, detail=not_found_detail)
+            raise HTTPException(status_code=403, detail="You do not have access to this project")
+    if ingest and user is not None:
+        from app.core.deps import ensure_ingest_role_in_project  # noqa: PLC0415
+
+        await ensure_ingest_role_in_project(db, user, project_id)
 
 
 def _is_uuid(value: object) -> bool:
@@ -684,6 +690,7 @@ async def create_session(
         user=user,
         bound_project_id=bound_project_id,
         not_found_detail=None if _is_uuid(payload.project_id) else "Project not found",
+        ingest=True,
     )
 
     session_id = str(uuid.uuid4())
@@ -937,6 +944,7 @@ async def close_session(
         user=user,
         bound_project_id=bound_project_id,
         not_found_detail="Session not found",
+        ingest=True,
     )
 
     # Idempotency guard: a previous close_session for this session has already

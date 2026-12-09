@@ -358,6 +358,19 @@ def auth_as(monkeypatch):
         monkeypatch.setattr(
             "app.core.deps.get_accessible_project_ids", _accessible
         )
+
+        async def _holds_role(_db, _user, project_id, min_role, permission=None):
+            # The fixture's meaning of "accessible": the user is a member of those
+            # projects with the same role as on the instance. The upload routes ask
+            # for the role in the project (``ensure_ingest_role_in_project``), and
+            # like the scope lookup above that is a direct call, not a dependency.
+            from app.core.deps import _role_at_least
+
+            if role == UserRole.ADMIN:
+                return True
+            return project_id in (accessible_projects or set()) and _role_at_least(role, min_role)
+
+        monkeypatch.setattr("app.core.deps.holds_role_for_project_write", _holds_role)
         installed.append(user)
         return user
 

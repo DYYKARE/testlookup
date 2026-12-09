@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.services.privacy_service import sanitize_for_persistence
-from app.services.redaction_service import REDACTED, SENSITIVE_KEYS
+from app.services.redaction_service import REDACTED, SENSITIVE_KEYS, is_sensitive_key
 
 
 _FAILURE_TEXT_FIELDS = ("error_message", "stack_trace")
@@ -205,7 +205,7 @@ def _sanitize_nested(value: Any, *, depth: int, budget: list[int]) -> Any:
             key_text = _sanitize_key(key, depth=depth, budget=budget)
             if key_text in result:
                 return {"_redacted": REDACTED}
-            if _normalized_key(key) in _SENSITIVE_EVENT_KEYS:
+            if _normalized_key(key) in _SENSITIVE_EVENT_KEYS or is_sensitive_key(key):
                 result[key_text] = REDACTED
             else:
                 result[key_text] = _sanitize_nested(
@@ -320,7 +320,7 @@ def sanitize_test_result_payload(payload: object, *, keep_server_tags: bool = Fa
         if field in safe:
             return {"_redacted": REDACTED}
         normalized_field = _normalized_key(raw_field)
-        if normalized_field in _SENSITIVE_EVENT_KEYS:
+        if normalized_field in _SENSITIVE_EVENT_KEYS or is_sensitive_key(raw_field):
             safe[field] = REDACTED if value is not None else None
         elif field in _FAILURE_TEXT_FIELDS:
             if value is None:

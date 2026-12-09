@@ -38,6 +38,7 @@ data:
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
         # NO Strict-Transport-Security here, deliberately (re-audit L1): the
         # reference K3s install ingress is HTTP-only (ingress-traefik.yaml, entrypoint
         # `web`, no tls). If HTTPS ever comes back, add HSTS with it; the
@@ -59,6 +60,7 @@ data:
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
             add_header Cache-Control "no-cache, no-store, must-revalidate" always;
             add_header Pragma "no-cache" always;
             expires -1;
@@ -135,6 +137,7 @@ data:
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
             expires 1y;
             add_header Cache-Control "public, immutable";
         }

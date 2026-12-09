@@ -74,8 +74,26 @@ async def stage_credential_revocation(db: AsyncSession, user_id: uuid.UUID) -> R
     return RevokedCredentials(user_id=user_id, sessions=sessions, key_hashes=tuple(h for h in hashes if h))
 
 
-async def finish_credential_revocation(revoked: RevokedCredentials | None) -> None:
-    """After the commit: drop cached streaming credentials and end open live sessions. Never raises."""
+async def stage_project_key_revocation(
+    db: AsyncSession, user_id: uuid.UUID, project_id: uuid.UUID,
+) -> RevokedCredentials:
+    """Switch off ``user_id``'s active API keys that are bound to ``project_id``. The caller commits.
+
+    For a person who is removed from a project: a key bound to it would otherwise outlive the membership
+    it was minted under. Their other keys (unbound, or bound elsewhere) are untouched, and so are their
+    sessions. Finish with :func:`finish_key_revocation` after the commit.
+    """
+    mine = (ApiKey.user_id == user_id, ApiKey.project_id == project_id, ApiKey.is_active.is_(True))
+    hashes = (await db.execute(select(ApiKey.key_hash).where(*mine))).scalars().all()
+    if hashes:
+        await db.execute(update(ApiKey).where(*mine).values(is_active=False))
+        logger.info("project_bound_keys_revoked", user_id=str(user_id), project_id=str(project_id),
+                    api_keys=len(hashes))
+    return RevokedCredentials(user_id=user_id, key_hashes=tuple(h for h in hashes if h))
+
+
+async def finish_key_revocation(revoked: RevokedCredentials | None) -> None:
+    """After the commit: drop the cached streaming credential of each revoked key. Never raises."""
     if revoked is None:
         return
     try:
@@ -85,6 +103,13 @@ async def finish_credential_revocation(revoked: RevokedCredentials | None) -> No
             await forget_streaming_key_hash(key_hash)
     except Exception as exc:  # the keys are already inactive; the cache expires on its own TTL
         logger.warning("user_lockout_key_cache_not_cleared", user_id=str(revoked.user_id), error=str(exc))
+
+
+async def finish_credential_revocation(revoked: RevokedCredentials | None) -> None:
+    """After the commit: drop cached streaming credentials and end open live sessions. Never raises."""
+    if revoked is None:
+        return
+    await finish_key_revocation(revoked)
     try:
         from app.services import stream_service
 
