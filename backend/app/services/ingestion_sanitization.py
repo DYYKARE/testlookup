@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import math
+import ipaddress
 import re
 from collections.abc import Mapping
 from typing import Any
 
 from app.services.privacy_service import sanitize_for_persistence
-from app.services.redaction_service import REDACTED, SENSITIVE_KEYS
+from app.services.redaction_service import REDACTED, SENSITIVE_KEYS, is_sensitive_key
 
 
 _FAILURE_TEXT_FIELDS = ("error_message", "stack_trace")
@@ -166,13 +167,47 @@ def _redact_free_text(value: str) -> str:
         lambda match: f"{match.group(1)}{match.group(2)}{REDACTED}",
         safe,
     )
-    safe = _SECRET_ASSIGNMENT_RE.sub(
-        lambda match: f"{match.group(1)}{match.group(2)}{REDACTED}",
-        safe,
-    )
+    safe = _SECRET_ASSIGNMENT_RE.sub(_redact_secret_assignment, safe)
     safe = sanitize_for_persistence(safe)
-    safe = _IPV6_RE.sub(REDACTED, safe)
+    safe = _IPV6_RE.sub(_redact_ipv6_candidate, safe)
     return safe
+
+
+def _redact_secret_assignment(match: re.Match[str]) -> str:
+    """``password=…`` loses its value, unless the "value" holds no letter or digit at all.
+
+    ``SyntaxError: unexpected token: '}'`` and ``token: ;`` are a parser naming a
+    punctuation mark, not a credential; masking them left the error unreadable.
+    """
+    text = match.group(0)
+    value = text[match.end(2) - match.start():]
+    if not any(char.isalnum() for char in value):
+        return text
+    return f"{match.group(1)}{match.group(2)}{REDACTED}"
+
+
+def _redact_ipv6_candidate(match: re.Match[str]) -> str:
+    """Mask a colon-separated hex run only when it IS an IPv6 address.
+
+    The shape alone also matches every time of day (``10:15:30``), so each
+    timestamp inside a stored error message or stack trace was masked. A
+    candidate is an address when ``ipaddress`` parses it as one and it is not
+    part of a longer word or a C++-style scope (``std::vector``, ``a::b``).
+    """
+    text = match.group(0)
+    source, start, end = match.string, match.start(), match.end()
+    before = source[start - 1] if start > 0 else ""
+    after = source[end] if end < len(source) else ""
+    if before.isalnum() or before == "_" or after.isalnum() or after == "_":
+        return text  # part of a longer word: ``std::vector``, ``Foo::bar``
+    groups = [group for group in text.split(":") if group]
+    if not groups or (len(groups) <= 2 and not any(char.isdigit() for char in text)):
+        return text  # ``::`` alone, or a two-name scope such as ``a::b``
+    try:
+        ipaddress.IPv6Address(text)
+    except ValueError:
+        return text
+    return REDACTED
 
 
 def _take_text_budget(value: str, budget: list[int]) -> str:
@@ -205,7 +240,7 @@ def _sanitize_nested(value: Any, *, depth: int, budget: list[int]) -> Any:
             key_text = _sanitize_key(key, depth=depth, budget=budget)
             if key_text in result:
                 return {"_redacted": REDACTED}
-            if _normalized_key(key) in _SENSITIVE_EVENT_KEYS:
+            if _normalized_key(key) in _SENSITIVE_EVENT_KEYS or is_sensitive_key(key):
                 result[key_text] = REDACTED
             else:
                 result[key_text] = _sanitize_nested(
@@ -320,7 +355,7 @@ def sanitize_test_result_payload(payload: object, *, keep_server_tags: bool = Fa
         if field in safe:
             return {"_redacted": REDACTED}
         normalized_field = _normalized_key(raw_field)
-        if normalized_field in _SENSITIVE_EVENT_KEYS:
+        if normalized_field in _SENSITIVE_EVENT_KEYS or is_sensitive_key(raw_field):
             safe[field] = REDACTED if value is not None else None
         elif field in _FAILURE_TEXT_FIELDS:
             if value is None:

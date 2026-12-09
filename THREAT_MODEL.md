@@ -46,6 +46,27 @@ Test Runner --> Ingest API (REST) --> Backend
 | **Backend to Jira, GitLab, Splunk, OpenShift** | Issue creation, comments, log searches, pod lookups | Admin-configured credentials over HTTPS; Splunk and OpenShift lookups are no-ops under `AI_OFFLINE_MODE`, and integration-health probes never dial these services while it is on. Jira uses one service account for the whole deployment: a project reaches only the Jira project in its Jira key (set by an administrator); a project without one uses the default Jira project, and only a QA lead or administrator may name another. Jira knowledge sources follow the same rule. Restricting the service account in Jira remains the outer limit |
 | **Test runners and users to the upload endpoints** | Result files and ZIP archives | A request body is counted while it is received and refused with 413, before the credential is checked, once it passes the route's limit: 100 MiB on the result and archive upload routes (`REQUEST_BODY_UPLOAD_MAX_BYTES`) and 10 MiB on every other route (`REQUEST_BODY_MAX_BYTES`). One result file may be at most 50 MB; that check runs in the handler, after the body has been received, and bounds what is held in memory (the file is read in 1 MB chunks). One report may carry at most `INGEST_MAX_RESULTS_PER_UPLOAD` results. Report ZIP archives are capped at 200 MB uncompressed, 5,000 entries, 50 MB per entry and a 100:1 compression ratio (`MAX_ARCHIVE_*` settings); a project-data import archive is a different format with its own, larger caps. XML formats (JUnit, TestNG, NUnit, TRX, xUnit, Robot) are parsed with defusedxml. There are two separate ingest rate limits, each per project per minute: 200 batches, shared by the JSON, file and live-batch ingest routes (`INGEST_RATE_LIMIT_PER_MINUTE`), and 20,000 single events on the live-event route (`INGEST_EVENT_RATE_LIMIT_PER_MINUTE`). A build written straight to the object store (`<project>/runs/<build>/`) is held to the same result cap and to 50 MiB per object (`INGEST_DROP_MAX_OBJECT_BYTES`) |
 
+## Public entry points
+
+Every other route needs a signed-in session or an API key. The routers below are registered without that requirement (`PUBLIC_ROUTERS` in `backend/app/bootstrap.py`); each route on them either checks a credential of its own or is meant to be open. A test fails when a router is added to that list without a row here (`backend/tests/regression/test_threat_model_lists_public_routers.py`). This table was last checked against the code on 2026-12-09.
+
+| Router | What it serves | What it accepts instead of a session |
+|---|---|---|
+| `routers/auth.py` | Sign-in, registration, token refresh, password reset, invitation acceptance | The credential being presented (password, refresh token, one-time reset or invitation token); rate-limited per address. Also `POST /api/v1/auth/demo-login`: a passwordless session for the account named in `DEMO_USERNAME`, answered with 404 unless `DEMO_MODE` is on; it refuses an administrator, a service account and an account with MFA, and the demo-mode middleware keeps the session read-only. Never enable `DEMO_MODE` on a deployment that holds real data |
+| `routers/mfa.py` | Second-factor verification and forced enrolment | The short-lived interstitial MFA token issued after the password step; the remaining routes require a session themselves |
+| `routers/sso.py` | SAML and OIDC metadata, login redirects, assertion and callback handlers | The identity provider's signed response; state, nonce and PKCE for OIDC |
+| `routers/scim.py` | SCIM 2.0 provisioning | A SCIM bearer token issued by an administrator (hash stored) |
+| `routers/stream.py` | Live result sessions from test runners | An API key (`X-API-Key`), then the session token it issues |
+| `routers/live.py` | The live view WebSocket and live events | An access token sent in the first WebSocket message (checked like any session, then against project membership), or a project-scoped API key for events |
+| `routers/webhooks.py` | The object-store upload notification (`POST /webhooks/minio`) | The shared webhook secret (`verify_webhook_secret`) |
+| `routers/feedback.py` (`jira_webhook_router`) | Jira's issue-resolution webhook | An HMAC signature over the body |
+| `routers/shared_reports.py` | One shared run report | The share link's 64-character token (see the share-link row above) |
+| `routers/project_data_download.py` (`public_router`) | `GET /api/v1/project-data-downloads/{data_job_id}`: a browser download of a project export | A single-use ticket, valid for 60 seconds, bound to the job and the user who asked for it; that user's access is checked again before the first byte. Treat the URL as a bearer credential until it is used |
+| `routers/agent_invoke.py` (`stream_router`) | Progress events of one agent invocation (server-sent events) | A short-lived, single-use ticket issued by the protected invocation route |
+| `routers/observability.py` | Browser error and web-vitals reports from the web app | Nothing: open by design; each batch and each field is size-capped, and what it receives goes to the server log as untrusted text |
+| `routers/sdk.py` | Downloads of the client SDKs and the CLI wheel | Nothing: the files hold no secret or customer data |
+| `routers/health.py` | Liveness, readiness and version | Nothing: open by design; `/health/version` shows the version and commit |
+
 ## Offline mode guarantees
 
 When `AI_OFFLINE_MODE=true`:
@@ -74,7 +95,7 @@ When `AI_OFFLINE_MODE=true`:
 - NTP time sync
 - Ollama model pulls (if the model isn't pre-cached in the volume)
 
-These are infrastructure-level, not application-level. An air-gapped deployment that pre-caches images and models, and names no host in `OFFLINE_NOTIFICATION_ALLOWED_HOSTS` will see zero application-level egress. (An on-box mail relay forwards wherever its own MTA policy sends mail; `OFFLINE_EMAIL_ALLOWED_RECIPIENT_DOMAINS` fences that at the application too.)
+These are infrastructure-level, not application-level. An air-gapped deployment that pre-caches images and models, and names no host in `OFFLINE_NOTIFICATION_ALLOWED_HOSTS` will see zero application-level egress from those integrations. Offline mode governs the integrations the application itself calls (LLM providers, GitHub, GitLab, Jira, Splunk, OpenShift, webhooks, chat, mail, knowledge sources). It does not govern destinations an operator configures as infrastructure: a single sign-on identity provider (SAML or OIDC discovery, keys and token exchange), OpenTelemetry export (`OTEL_EXPORTER_OTLP_ENDPOINT`), a Vault server (`VAULT_ADDR`) and an external S3 endpoint. Fence those with network policy and list them in your processor inventory. (An on-box mail relay forwards wherever its own MTA policy sends mail; `OFFLINE_EMAIL_ALLOWED_RECIPIENT_DOMAINS` fences that at the application too.)
 
 Note on how the notification channels are gated: the check is **where the
 destination resolves**, not what the channel is called. That is deliberate in
@@ -122,7 +143,7 @@ The web app keeps the access token, the refresh token and the signed-in user's p
 
 - **Short access tokens.** An access token lasts 30 minutes by default (`JWT_ACCESS_TOKEN_EXPIRE_MINUTES`). The cloud example files suggest the same value.
 - **Refresh rotation with replay detection.** A refresh token works once and is replaced on use. Presenting one that was already replaced immediately revokes every refresh token of that user and ends their access tokens, so a copied refresh token cannot create a second renewable session branch. The web app serializes refreshes within and across tabs. Signing out and changing the password revoke tokens as well.
-- **Content Security Policy.** The page loads scripts only from its own origin (`script-src 'self'`, so no inline script and no `eval`), allows no plugins (`object-src 'none'`) and no foreign `<base>` or form target.
+- **Content Security Policy.** The page loads scripts only from its own origin (`script-src 'self'`, so no inline script and no `eval`), allows no plugins (`object-src 'none'`) and no foreign `<base>` or form target. It connects only to its own origin (`connect-src 'self'`, which covers the live view's same-origin WebSocket) and loads images only from itself, so an injected script has no direct channel to another host.
 
 The stronger design, a refresh token in an `HttpOnly; Secure; SameSite=Strict` cookie with the access token held in memory only, is not implemented.
 
@@ -140,7 +161,7 @@ All data passes through `privacy_service` before:
 - **LLM prompts**: `sanitize_for_llm()` before any LLM call
 - **Reports**: `sanitize_for_report()` before PDF/HTML rendering
 
-Placeholder is always `[REDACTED]`. Max depth: 10 levels. 37 key patterns + 13 regex patterns.
+Placeholder is always `[REDACTED]`. Max depth: 10 levels. A value is redacted by its key name when the name, however it is cased or separated (`clientSecret`, `client-secret`, `CLIENT_SECRET`), is a known secret or personal-data name or ends in a secret suffix such as `_token`, `_password`, `_secret` or `_api_key`; counters, flags and cursors that only contain such a word are kept. Text values also pass the pattern rules.
 
 **What is NOT redacted:**
 - Test names (considered non-PII)

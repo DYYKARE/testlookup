@@ -93,6 +93,58 @@ def is_log_secret_name(key: object) -> bool:
         return False
     return name in LOG_SECRET_KEYS or name.endswith(LOG_SECRET_SUFFIXES)
 
+
+#: Secret names the lists above do not hold and no suffix reaches. Deliberately
+#: short of words that are as often ordinary data in a test result: ``pass``
+#: (a count), ``seed`` (a random seed), ``pin``, ``sas``, ``otp``.
+_EXTRA_SECRET_KEY_NAMES: frozenset[str] = frozenset({
+    "pwd", "connection_string", "conn_str", "connstr", "dsn", "cvv", "cvc",
+    # "password" as other languages spell it in a config or a form field.
+    "passwort", "kennwort", "contraseña", "contrasena", "mot_de_passe", "motdepasse", "senha",
+    "wachtwoord", "пароль", "パスワード", "密码", "密碼", "비밀번호",
+})
+
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+#: A name that starts like this states a fact ABOUT a secret (``has_password``,
+#: ``isSecret``, ``requires_token``) and holds a flag or a count, not the secret.
+_FLAG_NAME_PREFIXES: tuple[str, ...] = (
+    "is_", "has_", "had_", "needs_", "requires_", "use_", "uses_", "allow_", "allows_",
+    "enable_", "enabled_", "show_", "hide_", "mask_", "num_", "with_", "without_",
+)
+
+
+def is_sensitive_key(key: object) -> bool:
+    """Whether a dict key, JSON field or form field NAME marks its value as sensitive.
+
+    The one rule for every structured walker (``redact_dict``, ``redact_tree``,
+    the evidence and ingestion sanitizers, the training exporter). They used to
+    test ``name in SENSITIVE_KEYS`` — an exact match after lower-casing — so
+    ``clientSecret``, ``accessToken``, ``db_password``, ``AWS_SECRET_ACCESS_KEY``,
+    ``x-api-key`` and ``pwd`` all kept their values, while the log and
+    HTTP-exchange redactors already caught them.
+
+    A name is sensitive when, lower-cased with ``-`` read as ``_``, either as
+    written or split at its camelCase boundaries (``clientSecret`` →
+    ``client_secret``), it is in :data:`SENSITIVE_KEYS`, is one of the extra
+    names above, or is a log secret name (:func:`is_log_secret_name`: the header
+    spellings and the ``_token`` / ``_password`` / ``_secret`` … suffixes).
+    Counters, flags and cursors that only contain such a word
+    (``prompt_tokens``, ``token_count``, ``password_changed``, ``api_key_id``,
+    ``next_page_token``) are not, and neither is a flag about a secret
+    (``has_password``, ``isSecret``, ``requires_token``).
+    """
+    if not isinstance(key, str) or not key:
+        return False
+    plain = key.lower().replace("-", "_")
+    snake = _CAMEL_BOUNDARY.sub("_", key).lower().replace("-", "_")
+    for name in dict.fromkeys((plain, snake)):
+        if name in LOG_SECRET_NAME_EXCEPTIONS or name.startswith(_FLAG_NAME_PREFIXES):
+            return False
+        if name in SENSITIVE_KEYS or name in _EXTRA_SECRET_KEY_NAMES or is_log_secret_name(name):
+            return True
+    return False
+
 # ── Regex patterns for free-form text scrubbing ─────────────────────────────
 
 # Schemes whose name stays visible in front of a redacted Authorization
@@ -174,6 +226,16 @@ _CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(://[^:@/\s]{0,255}:)[^@\s]{4,512}(@)"), r"\1[REDACTED]\2"),
 ]
 
+def _phone_or_number(match: re.Match[str]) -> str:
+    """``[REDACTED_PHONE]`` for a match written like a phone number; the text itself for a bare digit run."""
+    text = match.group(0)
+    start = match.start()
+    written_with_plus = start > 0 and match.string[start - 1] == "+"
+    return text if text.isdigit() and not written_with_plus else _PHONE_PLACEHOLDER
+
+
+_PHONE_PLACEHOLDER = "[REDACTED_PHONE]"
+
 # PII heuristics (PR-2). An email address is identified by its ``@`` and
 # domain; the others match digit runs and dotted quads by shape alone.
 _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -182,7 +244,9 @@ _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # pattern matched (a leftmost match always began there), but a run with no ``@`` is now scanned once
     # instead of once per character, which was quadratic in attacker-controlled text.
     (re.compile(r"(?<![a-zA-Z0-9._%+\-])[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"), "[REDACTED_EMAIL]"),
-    # Phone numbers (US/international formats)
+    # Phone numbers (US/international formats). A bare run of ten digits is a number, not a phone number: epoch
+    # seconds, a byte count, a line number and a build id all have that shape, and masking them cost every stored
+    # error message its timestamps (``_phone_or_number`` keeps a match that has no separator, bracket or ``+``).
     (re.compile(r"\b(\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"), "[REDACTED_PHONE]"),
     # SSN (xxx-xx-xxxx or xxx xx xxxx)
     (re.compile(r"\b\d{3}[-\s]\d{2}[-\s]\d{4}\b"), "[REDACTED_SSN]"),
@@ -247,7 +311,10 @@ def redact_text(text: str) -> str:
         return text
     result = text
     for pattern, replacement in _SECRET_PATTERNS:
-        result = pattern.sub(replacement, result)
+        if replacement == _PHONE_PLACEHOLDER:
+            result = pattern.sub(_phone_or_number, result)
+        else:
+            result = pattern.sub(replacement, result)
     return result
 
 
@@ -353,8 +420,7 @@ def redact_value(key: str, value: Any) -> Any:
     """
     if value is None:
         return None
-    key_lower = key.lower().replace("-", "_")
-    if key_lower in SENSITIVE_KEYS:
+    if is_sensitive_key(key):
         return REDACTED
     if isinstance(value, str):
         # Pattern-scrub even if key doesn't match
@@ -367,7 +433,7 @@ def redact_value(key: str, value: Any) -> Any:
 def redact_dict(data: dict | None, *, _depth: int = 0) -> dict | str | None:
     """Recursively redact sensitive values in a dict.
 
-    - Keys matching SENSITIVE_KEYS → value replaced with REDACTED.
+    - Keys named like a secret or personal data (``is_sensitive_key``) → value replaced with REDACTED.
     - String values → run through ``redact_text`` for pattern-based scrubbing.
     - Nested dicts and lists are handled recursively (max depth 10).
     """
@@ -383,8 +449,7 @@ def redact_dict(data: dict | None, *, _depth: int = 0) -> dict | str | None:
 
     result: dict[str, Any] = {}
     for key, value in data.items():
-        key_lower = key.lower().replace("-", "_")
-        if key_lower in SENSITIVE_KEYS:
+        if is_sensitive_key(key):
             result[key] = REDACTED
         elif isinstance(value, str):
             result[key] = redact_text(value)

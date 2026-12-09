@@ -49,6 +49,9 @@ from app.services import fixer_service as svc
 router = APIRouter(prefix="/api/v1", tags=["Fixer"])
 logger = structlog.get_logger("routers.fixer")
 
+#: ``settings_audit_log.setting_key`` prefix of a manually requested run (``<prefix>:<project id>``).
+FIXER_RUN_AUDIT_KEY = "fixer.run"
+
 
 # ── Guard: attempt → project membership (IDOR discipline) ────────────────────
 
@@ -238,6 +241,15 @@ async def start_fixer_run(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The fixer run could not be queued (task broker unavailable). Try again shortly.",
         )
+    # The run checks out a repository and executes its tests: record who asked for it
+    # (the task itself only knows it was "manual").
+    from app.services.settings_audit_service import log_settings_change
+
+    await log_settings_change(
+        db, f"{FIXER_RUN_AUDIT_KEY}:{project_id}", "requested", current_user,
+        changed_fields=[f"fixer_run_id:{fixer_run_id}"],
+    )
+    await db.commit()
     return {"fixer_run_id": str(fixer_run_id)}
 
 
