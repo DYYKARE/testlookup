@@ -145,5 +145,5 @@ def test_a_short_id_is_not_sent_as_a_case_id(monkeypatch):
 
 def test_the_server_registers_the_module():
     content = (MCP_DIR / "server.py").read_text(encoding="utf-8")
-    assert "from tools import test_management" in content and "test_management.register(mcp)" in content
+    assert "from tools import test_management" in content and "test_management.register(marked_tools)" in content
     assert "list_managed_test_cases" in content and "get_managed_test_case" in content

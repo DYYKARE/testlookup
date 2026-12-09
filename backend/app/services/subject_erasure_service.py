@@ -730,6 +730,22 @@ async def run_redis_phase(*, user_id: uuid.UUID, redis: Any = None) -> dict[str,
     try:
         client = _redis_client(redis)
         counts["redis:membership:{id}"] = int(await client.delete(f"membership:{user_id}") or 0)
+        # The live sessions they opened, BEFORE the ``user:{id}`` scan below: that scan also matches the
+        # index ``live:session-tokens:user:{id}``, and deleting the index alone left every session token in
+        # it valid, and no longer revocable, until the 24-hour age limit.
+        from app.services import stream_service
+
+        sessions = 0
+        index_key = stream_service._TOKENS_BY_USER.format(user_id=user_id)
+        tokens = [t.decode() if isinstance(t, bytes) else str(t) for t in (await client.smembers(index_key) or ())]
+        for token in tokens:
+            sessions += int(await client.delete(stream_service.SESSION_TOKEN_KEY.format(token=token)) or 0)
+        await client.delete(index_key)
+        async for key in client.scan_iter(
+            match=stream_service._TOKENS_BY_MEMBER.format(project_id="*", user_id=user_id), count=500,
+        ):
+            await client.delete(key)
+        counts["redis:live:session-tokens:*:{id}"] = sessions
         removed = 0
         async for key in client.scan_iter(match=f"*user:{user_id}*", count=500):
             removed += int(await client.delete(key) or 0)

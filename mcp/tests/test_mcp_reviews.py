@@ -120,7 +120,7 @@ def test_an_empty_queue_says_so():
 
 def test_the_reviews_module_is_registered_in_the_server():
     content = (MCP_DIR / "server.py").read_text(encoding="utf-8")
-    assert "reviews.register(mcp)" in content
+    assert "reviews.register(marked_tools)" in content
 
 
 # ── parity: no MCP tool can settle a review ──────────────────────────────────
