@@ -45,6 +45,9 @@ class FakeRedis:
     async def aclose(self) -> None:
         self.closed = True
 
+    async def smembers(self, key: str) -> set[Any]:
+        return set(self.data.get(key, ()))
+
     async def delete(self, key: str) -> int:
         return 1 if self.data.pop(key, None) is not None else 0
 

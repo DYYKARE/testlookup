@@ -318,7 +318,7 @@ def test_the_agents_module_is_registered_in_the_server():
     # Parse it: these tests read server.py as text, so a syntax error in the
     # instructions string passed them and failed only CI's syntax check.
     ast.parse(content)
-    assert "agents.register(mcp)" in content and "invoke_agent" in content
+    assert "agents.register(marked_tools)" in content and "invoke_agent" in content
 
 
 # -- client extra headers -----------------------------------------------------------------------

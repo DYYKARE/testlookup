@@ -36,6 +36,28 @@ os.environ.setdefault(
 )
 
 
+def _give_uuid_columns_text_affinity_on_sqlite() -> None:
+    """A PostgreSQL ``UUID`` column must not read a numeric-looking id back as a number on SQLite.
+
+    The models use ``postgresql.UUID(as_uuid=True)``. On the in-memory SQLite databases many tests build,
+    that type is emitted as the column type ``UUID``, a name SQLite gives NUMERIC affinity. A random
+    ``uuid4`` whose 32 hex characters are all digits (or digits around a single ``e``) is then stored as
+    a number, comes back as a float, and SQLAlchemy's ``uuid.UUID(value)`` fails with ``'float' object has
+    no attribute 'replace'`` -- about once in a million ids, so a rare red CI run in whichever test drew
+    it (seen in ``test_project_data_download.py``). Declared as ``CHAR(32)`` the column has TEXT affinity
+    and every id round-trips. Only the DDL SQLite sees changes; PostgreSQL is untouched.
+    """
+    from sqlalchemy.dialects.postgresql import UUID as _PostgresUUID
+    from sqlalchemy.ext.compiler import compiles
+
+    @compiles(_PostgresUUID, "sqlite")
+    def _uuid_as_text(_type, _compiler, **_kwargs):  # noqa: ANN001, ANN202
+        return "CHAR(32)"
+
+
+_give_uuid_columns_text_affinity_on_sqlite()
+
+
 def _make_celery_fail_fast_without_a_broker() -> None:
     """A missing Redis must fail the dispatch, not retry it forever.
 

@@ -76,6 +76,7 @@ from starlette.responses import JSONResponse
 import client as api
 from config import settings
 from token_verifier import TestLookupTokenVerifier, build_auth_settings
+from untrusted import MarkedTools
 from untrusted import SERVER_INSTRUCTIONS as UNTRUSTED_CONTENT_INSTRUCTIONS
 from tool_telemetry import ToolTelemetry
 
@@ -203,36 +204,39 @@ async def ready(_request):  # noqa: ANN001
     return JSONResponse({"status": "unready"}, status_code=503)
 
 # ── Register Tools ────────────────────────────────────────────────────────────
-auth.register(mcp)
-projects.register(mcp)
-runs.register(mcp)
-metrics.register(mcp)
-analytics.register(mcp)
-analysis.register(mcp)
-release.register(mcp)
+# Tool modules register through ``MarkedTools``: every tool result then carries the
+# untrusted-content statement even when the tool itself marks nothing (untrusted.finalize).
+marked_tools = MarkedTools(mcp)
+auth.register(marked_tools)
+projects.register(marked_tools)
+runs.register(marked_tools)
+metrics.register(marked_tools)
+analytics.register(marked_tools)
+analysis.register(marked_tools)
+release.register(marked_tools)
 # New domains
-intelligence.register(mcp)
-deep.register(mcp)
-search.register(mcp)
-reports.register(mcp)
+intelligence.register(marked_tools)
+deep.register(marked_tools)
+search.register(marked_tools)
+reports.register(marked_tools)
 # Tier 2 item 7 — enterprise surface parity with the web UI.
-decision_trail.register(mcp)   # Tier 0B — explain why the AI did X
-compliance_pack.register(mcp)  # Tier 1-4 — audit ZIP lifecycle
-quarantine.register(mcp)       # Tier 1-3 — flaky review queue
-billing.register(mcp)          # Tier 1-2 — LLM cost budget
-defects.register(mcp)          # defect list reads + one-click Jira create (US-14.1)
-governance.register(mcp)       # policies, saved views, digests, ownership, flags
+decision_trail.register(marked_tools)   # Tier 0B — explain why the AI did X
+compliance_pack.register(marked_tools)  # Tier 1-4 — audit ZIP lifecycle
+quarantine.register(marked_tools)       # Tier 1-3 — flaky review queue
+billing.register(marked_tools)          # Tier 1-2 — LLM cost budget
+defects.register(marked_tools)          # defect list reads + one-click Jira create (US-14.1)
+governance.register(marked_tools)       # policies, saved views, digests, ownership, flags
 # PMF US-14.1 — write-path tools (agents close the triage loop).
-feedback.register(mcp)         # correct_classification + record_fix_outcome → training signals
-assignments.register(mcp)      # failure reassignment (my-failures inbox)
-notifications.register(mcp)    # transition-notification policy get/set
+feedback.register(marked_tools)         # correct_classification + record_fix_outcome → training signals
+assignments.register(marked_tools)      # failure reassignment (my-failures inbox)
+notifications.register(marked_tools)    # transition-notification policy get/set
 # Investigator agent over MCP (shadow mode).
-investigations.register(mcp)   # start/poll/list investigations
-reviews.register(mcp)          # E8.4 review queue (read-only)
-agent_actions.register(mcp)    # W15 agent-action queue (read-only)
-agents.register(mcp)           # E1.5 agent catalog + single-agent invocations
-activity.register(mcp)         # W18 DEV-04 project activity ledger (read-only)
-test_management.register(mcp)  # W34 STRAT-11 authored test cases (read-only)
+investigations.register(marked_tools)   # start/poll/list investigations
+reviews.register(marked_tools)          # E8.4 review queue (read-only)
+agent_actions.register(marked_tools)    # W15 agent-action queue (read-only)
+agents.register(marked_tools)           # E1.5 agent catalog + single-agent invocations
+activity.register(marked_tools)         # W18 DEV-04 project activity ledger (read-only)
+test_management.register(marked_tools)  # W34 STRAT-11 authored test cases (read-only)
 
 # ── Register Resources ────────────────────────────────────────────────────────
 registry.register(mcp)

@@ -27,7 +27,7 @@ class TestWriteToolRegistration:
     def test_new_modules_registered_in_server(self):
         content = (MCP_DIR / "server.py").read_text(encoding="utf-8")
         for module in ["feedback", "assignments", "notifications"]:
-            assert f"{module}.register(mcp)" in content, f"server.py missing {module}.register(mcp)"
+            assert f"{module}.register(marked_tools)" in content, f"server.py missing {module}.register(marked_tools)"
 
     def test_write_tools_declared(self):
         expected = {
