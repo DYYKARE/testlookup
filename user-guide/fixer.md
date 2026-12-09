@@ -37,7 +37,10 @@ from a `validated` result in suggest mode.
 ```
 
 - **test_globs** — a generated diff may touch ONLY these paths. Anything else is
-  rejected structurally *before* any code runs (`rejected_globs`).
+  rejected structurally *before* any code runs (`rejected_globs`). A diff must
+  also be plain text changes: one that renames, copies or changes the mode of a
+  file, carries a binary section, creates a symbolic link, or whose file headers
+  disagree with each other is rejected the same way, whatever paths it names.
 - **budgets** — `validation_reruns` (M) is the number of sandbox reruns; a fix is
   validated only if **all M pass**. `max_concurrent_open_prs` caps how many
   fixer PRs stay open at once.
