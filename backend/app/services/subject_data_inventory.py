@@ -455,6 +455,14 @@ _E_REDIS: tuple[Location, ...] = (
     _store("redis:testlookup:ws_audit:{id}:*", "redis", match="id_key", erase="delete",
            label="Live-view session markers",
            reason="An id pair and a time; deleted in the redis phase (it expires within minutes anyway)"),
+    # services/stream_service.py: the index sets of the live sessions a person opened, and the session
+    # tokens they list. The redis phase ends those sessions (deletes the tokens, then the indexes).
+    _store("redis:live:session-tokens:*:{id}", "redis", match="id_key", erase="delete",
+           label="Open live sessions they started",
+           reason="The redis phase deletes their session tokens and the indexes that list them"),
+    # core/agent_ops_vocab.BULK_CLIENT_KEY: a 10-minute idempotency marker for a bulk agent job
+    _store("redis:testlookup:bulk-job:client:{id}:*", "redis", match="id_key", erase="keep_record",
+           label="Bulk-job request markers", reason="Ids only; they expire on their own within 10 minutes"),
     _store("redis:auth:tokens_valid_from:{id}", "redis", match="id_key", erase="keep_record",
            label="Legacy sign-out cutoff", reason="An id and a time only; it expires on its own"),
     _store("redis:testlookup:idempotency:{id}:*", "redis", match="id_key", erase="keep_record",
