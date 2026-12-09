@@ -60,7 +60,7 @@ def test_only_the_persisted_row_rescrub_keeps_server_tags():
 
     app_dir = pathlib.Path(__file__).resolve().parents[2] / "app"
     users = sorted(
-        str(path.relative_to(app_dir))
+        path.relative_to(app_dir).as_posix()
         for path in app_dir.rglob("*.py")
         if re.search(r"keep_server_tags\s*=\s*True", path.read_text(encoding="utf-8"))
     )
