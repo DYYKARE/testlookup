@@ -14,7 +14,7 @@ import uuid
 import yaml
 from evidence import attach_logs
 from fakes_config import configure as configure_fixtures
-from worker_barrier import ENVIRONMENT as CONTROL_ENVIRONMENT, BarrierServer
+from worker_barrier import ENVIRONMENT as CONTROL_ENVIRONMENT, BarrierServer, FrozenWorker
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
@@ -194,16 +194,11 @@ def main():
                 [*compose, *arguments], cwd=directory, env=env, check=True, **kwargs
             )
 
+        frozen = FrozenWorker(args.engine, invoke, args.startup_timeout)
+
         def worker_barrier(control):
             """Serve hold/release requests for this run's ingestion worker only."""
-            return BarrierServer(
-                control,
-                stop=lambda: invoke("stop", "--timeout", "30", "worker"),
-                start=lambda: invoke(
-                    "up", "-d", "--no-deps", "--no-recreate", "--wait",
-                    "--wait-timeout", str(args.startup_timeout), "worker",
-                ),
-            )
+            return BarrierServer(control, stop=frozen.hold, start=frozen.release)
 
         try:
             invoke(
@@ -327,6 +322,8 @@ def main():
             with worker_barrier(control):
                 return subprocess.run(command, env=runner_env, cwd=ROOT).returncode
         finally:
+            # Compose cannot remove a container that is still frozen.
+            frozen.thaw(check=False)
             invoke("down", "--volumes", "--remove-orphans", "--timeout", "10")
 
 
