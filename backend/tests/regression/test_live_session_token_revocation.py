@@ -106,6 +106,9 @@ def world(monkeypatch):
             return False
 
     monkeypatch.setattr("app.db.postgres.AsyncSessionLocal", lambda: _Lookup())
+    # Opening a session also asks for the opener's role in the project; these tests are about
+    # what ends a session afterwards, so the opener simply holds it.
+    monkeypatch.setattr("app.core.deps.ensure_ingest_role_in_project", AsyncMock())
 
     async def open_session(*, project_id, account_id, api_key_id=None):
         """Open a session the way the route does; return (token, batch)."""

@@ -3646,7 +3646,6 @@ _ROLE_FREE_WRITE_ROUTES: dict[tuple[str, str], str] = {
     ("feedback.py", "update_feedback"): "feedback_service applies the correction-role rule to what the body plants",
     ("my_failures.py", "reassign_assigned_failure"): "the my-failures service requires QA lead in the failure's project",
     ("my_failures.py", "update_failure_triage_status"): "the my-failures service checks the assignee or a QA lead",
-    ("search.py", "trigger_reindex"): "the handler checks QA lead for a project and admin for the instance",
     ("reports.py", "revoke_share_link_endpoint"): "require_link_access: the link's creator, a project member or an admin",
     # Callbacks and machine endpoints that carry their own credential.
     ("feedback.py", "jira_resolution_webhook"): "Jira webhook, authenticated by its shared secret",

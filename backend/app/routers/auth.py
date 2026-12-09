@@ -106,6 +106,24 @@ async def auth_options() -> dict:
 # ``_AUTH_RATE_LIMITS`` and answer one generic 400 for every bad token.
 
 
+def _record_identity_event(
+    db: AsyncSession, event_type: IdentityEventType, user_id: _uuid.UUID, request: Request | None,
+    *, detail: dict | None = None,
+) -> None:
+    """Stage one ``identity_events`` row for a local sign-in or password action; the caller commits.
+
+    The person is both subject and actor. No name is stored (``actor_name`` stays empty), only the
+    id and, when the handler has the request, the client address.
+    """
+    from app.models.postgres import IdentityEvent
+
+    client = getattr(request, "client", None) if request is not None else None
+    db.add(IdentityEvent(
+        event_type=event_type, user_id=user_id, actor_id=user_id, detail=detail,
+        ip_address=getattr(client, "host", None), success=True,
+    ))
+
+
 async def _redeemable_invitation(db: AsyncSession, raw_token: str, *, for_update: bool):
     from app.models.postgres import UserInvitation
     from app.services.account_links_service import invitation_redeemable
@@ -348,6 +366,10 @@ async def reset_password(payload: RedeemResetLinkRequest, db: AsyncSession = Dep
     except RevocationUnavailable as exc:
         await db.rollback()
         raise HTTPException(status_code=503, detail="Token revocation store unavailable; password reset was not applied") from exc
+    _record_identity_event(
+        db, IdentityEventType.PASSWORD_RESET_REDEEMED, user.id, None,
+        detail={"admin_issued": token.issued_by_user_id is not None},
+    )
     await db.commit()
     logger.info("Password reset via link: user_id=%s admin_issued=%s", user.id, token.issued_by_user_id is not None)
     return None
@@ -636,6 +658,7 @@ async def login(
         db, user.id, authentication_assurance=AuthenticationAssurance.PASSWORD
     )
     await mfa_service.register_successful_login(db, user)
+    _record_identity_event(db, IdentityEventType.LOGIN_SUCCESS, user.id, request, detail={"method": "password"})
     await db.commit()
     logger.info("User logged in: user_id=%s (must_change_password=%s)", user.id, user.must_change_password)
 
@@ -924,6 +947,7 @@ async def first_time_reset(
     except RevocationUnavailable as exc:
         await db.rollback()
         raise HTTPException(status_code=503, detail="Token revocation store unavailable; password reset was not applied") from exc
+    _record_identity_event(db, IdentityEventType.PASSWORD_CHANGED, current_user.id, None, detail={"first_time": True})
     await db.commit()
     logger.info("First-time password reset completed: user_id=%s", current_user.id)
     return None
@@ -1267,6 +1291,7 @@ async def change_password(
     except RevocationUnavailable as exc:
         await db.rollback()
         raise HTTPException(status_code=503, detail="Token revocation store unavailable; password change was not applied") from exc
+    _record_identity_event(db, IdentityEventType.PASSWORD_CHANGED, current_user.id, request, detail={"first_time": False})
     await db.commit()
     logger.info("Password changed: user_id=%s", current_user.id)
     return None

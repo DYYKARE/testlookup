@@ -14,7 +14,13 @@
         react-hot-toast's dynamic styles. Scoped to 'self' — the Google Fonts
         origin was dropped with the webfonts in the 2026-08 retheme.
       font-src: 'self' + data: only. No remote font origin is allowed.
-      connect-src: same-origin API + WebSockets only. Anchors to external
+      connect-src: 'self' only: the same-origin API and the live view's
+        same-origin WebSocket (browsers match 'self' for same-host ws:/wss:).
+        It used to add "ws: wss:", and a scheme with no host matches every
+        host, so script on this page could open a WebSocket anywhere (security
+        review 2026-12). A build that sets VITE_API_BASE_URL or VITE_WS_URL
+        gets exactly those origins appended at build time
+        (src/lib/cspConnectSources.ts, vite.config.ts). Anchors to external
         systems (Jira, Confluence) are full page navigations, not fetches,
         so they do not need a connect-src entry.
       img-src: 'self' + data: + blob: only. It also allowed https:, for
@@ -44,10 +50,12 @@
       upgrade behavior, set CSP as a real response header in nginx,
       conditional on ``$scheme = https``, so HTTP origins are unaffected.
     -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; form-action 'self'; base-uri 'self'; object-src 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <meta http-equiv="X-Content-Type-Options" content="nosniff" />
-    <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()" />
+    <!-- X-Content-Type-Options and Permissions-Policy are NOT set here: browsers
+         ignore both in a meta tag (only a fixed set of http-equiv values has
+         any effect). They are response headers, sent by every nginx config
+         and by the API itself. -->
     <!-- No webfonts: the 2026-08 retheme moved every theme to system font
          stacks. Beyond the removed request, TestLookup is offline-first —
          an air-gapped deployment cannot reach fonts.googleapis.com, so the

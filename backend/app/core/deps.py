@@ -1385,6 +1385,26 @@ def ensure_ingest_role(user: User) -> None:
     ensure_ingest_scope(user)
 
 
+#: What a caller whose role in the project is too low is told by an ingest route.
+INGEST_PROJECT_ROLE_DETAIL = (
+    f"Requires at least {INGEST_MIN_ROLE.value} role in this project to submit test results"
+)
+
+
+async def ensure_ingest_role_in_project(db: AsyncSession, user: User, project_id: uuid.UUID | None) -> None:
+    """Submitting results into ``project_id`` needs the ingest role THERE too.
+
+    ``ensure_ingest_role`` reads the instance role only, and the ingest routes carry no ``require_role``
+    dependency for the per-project floor to be derived from, so their project check was membership alone: an
+    instance QA_ENGINEER who is a VIEWER in a project could upload results into it. The rule everywhere else
+    is that the lower of the two roles decides (``holds_role_for_project_write``); it is applied here once the
+    route knows the project. An instance ADMIN passes, as does an ADMIN's project-bound CI key.
+    """
+    ensure_ingest_role(user)
+    if not await holds_role_for_project_write(db, user, project_id, INGEST_MIN_ROLE):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=INGEST_PROJECT_ROLE_DETAIL)
+
+
 #: What a scoped key that holds no write scope is told by an ingest route.
 INGEST_SCOPE_REQUIRED_DETAIL = (
     f"This API key cannot submit test results: it holds none of the scopes {STREAM_WRITE_SCOPE!r}, "
@@ -1569,8 +1589,20 @@ async def get_accessible_project_ids(
     bound_project_id = _api_key_bound_project(user)
     floor = _project_role_floor(user)
     if bound_project_id is not None:
-        if floor is None or _is_instance_admin(user):
+        if _is_instance_admin(user):
             return {bound_project_id}
+        if floor is None:
+            # A read through a key whose owner is not an ADMIN: a bound key
+            # never reaches further than its owner, so the owner must still be
+            # a member of the key's project (the path guards --
+            # ``require_project_access``, ``require_run_access`` -- ask the same
+            # question). Asked of the database each time, like every membership.
+            member = await db.execute(
+                select(ProjectMember.project_id).where(
+                    ProjectMember.user_id == user.id, ProjectMember.project_id == bound_project_id,
+                )
+            )
+            return {bound_project_id} if member.first() is not None else set()
         # A write through a key whose owner is not an ADMIN: the owner must
         # hold the route's role in the key's project too.
         return {bound_project_id} & await _project_ids_for_write(db, user, floor)
