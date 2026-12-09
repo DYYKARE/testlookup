@@ -191,6 +191,16 @@ Apache-2.0, MIT or MPL-2.0 and is used under Apache-2.0.
 | `tzdata` | Apache-2.0 | backend |
 | `uvicorn` | BSD-3-Clause | backend, mcp |
 
+## API reference pages (bundled into the backend image)
+
+The `/api-docs` and `/api-docs/redoc` pages are served from files copied unmodified from these
+packages (`backend/app/static/api_docs/`, with each package's license and notice files beside them).
+
+| Package | Version | License |
+|---|---|---|
+| `redoc` | 2.5.4 | MIT |
+| `swagger-ui-dist` | 5.36.0 | Apache-2.0 |
+
 
 ## Container base images
 

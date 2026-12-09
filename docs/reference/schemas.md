@@ -29872,6 +29872,18 @@ These are the full generated JSON Schema definitions, including required fields,
         }
       ],
       "title": "Enrollment Token"
+    },
+    "password": {
+      "anyOf": [
+        {
+          "maxLength": 1024,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Password"
     }
   },
   "title": "MfaEnrollStartRequest",

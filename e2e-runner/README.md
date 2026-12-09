@@ -181,9 +181,12 @@ the receipt as `pending` before the key is revoked and again after. The
 revoked key is refused for a new upload and for the receipt. The test then
 asks for the worker's release and follows the same task and run IDs to one
 persisted run. The hold is a file handshake in the directory named by
-`TL_CONTROL_DIR` (`e2e-runner/worker_barrier.py`): `ephemeral.py` stops and
-starts only the `worker` service of its own Compose project and restarts it if
-the runner exits during a hold. Without that directory the case reports
+`TL_CONTROL_DIR` (`e2e-runner/worker_barrier.py`): `ephemeral.py` freezes and
+thaws only the `worker` container of its own Compose project, through the
+container engine, and thaws it if the runner exits during a hold. The worker is
+frozen, not stopped, because a container that leaves the private networks can
+leave Podman's name service slow for many seconds, and the API then cannot
+confirm a queue write inside its limit. Without that directory the case reports
 BLOCKED. During the operator rehearsal on the pilot profile, record the same
 observations with the profile's own controls.
 

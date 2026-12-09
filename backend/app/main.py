@@ -259,8 +259,11 @@ app = FastAPI(
     # Swagger instead. A page you can only reach by not linking to it is not
     # reachable documentation.
     # API_DOCS_ENABLED=false turns the three reference routes off.
-    docs_url="/api-docs" if settings.API_DOCS_ENABLED else None,
-    redoc_url="/api-docs/redoc" if settings.API_DOCS_ENABLED else None,
+    # The two HTML pages are served by app/routers/api_docs.py (mounted below)
+    # from assets shipped in the image. FastAPI's own pages load Swagger UI and
+    # ReDoc from a public CDN, on the origin that holds the session tokens.
+    docs_url=None,
+    redoc_url=None,
     # Under the /api-docs prefix on purpose. The ingress routes /api/,
     # /webhooks/, /ws/, /health/ and /api-docs to this service (never /metrics);
     # everything else falls through to the SPA. A bare /openapi.json therefore
@@ -271,6 +274,11 @@ app = FastAPI(
     openapi_url="/api-docs/openapi.json" if settings.API_DOCS_ENABLED else None,
     lifespan=lifespan,
 )
+
+if settings.API_DOCS_ENABLED:
+    from app.routers import api_docs as _api_docs
+
+    app.include_router(_api_docs.router)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]

@@ -535,7 +535,10 @@ class Settings(BaseSettings):
     # a host named here -- an on-prem Slack-compatible server such as
     # Mattermost, or a test double -- is reached through the shared client
     # instead. Any webhook may then target it (user, team or global), so name
-    # a chat server only, never an internal API. Empty: none.
+    # a chat server only, never an internal API. Offline (AI_OFFLINE_MODE), a
+    # webhook set per user or per team may reach a private or loopback host
+    # ONLY when it is named here; the deployment's own webhooks need no entry.
+    # Empty: none.
     WEBHOOK_PRIVATE_ALLOWED_HOSTS: str = ""
     # Private-network or loopback hosts an OUTBOUND webhook subscription may
     # target (comma-separated, EXACT host names, case and a trailing dot aside,

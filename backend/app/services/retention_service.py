@@ -2090,6 +2090,18 @@ async def execute_candidates(
                 pack_id=str(pack.id),
                 error=str(exc),
             )
+    if deletable_pack_ids:
+        # One tombstone per pack, in this transaction: the purge-audit row
+        # below counts the packs, it does not say which ones they were.
+        from app.services.compliance_pack_lifecycle import (  # noqa: PLC0415
+            PACK_AUDIT_PURGED,
+            pack_audit_row,
+        )
+
+        purged = set(deletable_pack_ids)
+        for pack in plan.expired_packs:
+            if pack.id in purged:
+                db.add(pack_audit_row(pack, PACK_AUDIT_PURGED, reason="retention window passed"))
     for chunk in _chunks(deletable_pack_ids, _PG_DELETE_CHUNK):
         result = await db.execute(
             delete(CompliancePack).where(CompliancePack.id.in_(chunk))

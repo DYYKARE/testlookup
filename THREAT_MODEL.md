@@ -67,6 +67,8 @@ Every other route needs a signed-in session or an API key. The routers below are
 | `routers/sdk.py` | Downloads of the client SDKs and the CLI wheel | Nothing: the files hold no secret or customer data |
 | `routers/health.py` | Liveness, readiness and version | Nothing: open by design; `/health/version` shows the version and commit |
 
+The API reference pages (`/api-docs`, `/api-docs/redoc` and their assets under `/api-docs/assets/`) are also served without a session, by `routers/api_docs.py`, which `main.py` mounts only when `API_DOCS_ENABLED` is on. They are static files shipped in the image, checked against a manifest before serving, under a Content Security Policy that admits only this origin; the OpenAPI document they load lists route shapes, not data.
+
 ## Offline mode guarantees
 
 When `AI_OFFLINE_MODE=true`:

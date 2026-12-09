@@ -80,9 +80,11 @@ def test_env_template_defines_every_var_compose_demands(template: Path):
 # ── The API-docs URL the tooling prints must be the one the app serves ──────
 
 def _served_docs_path() -> str:
-    src = (REPO_ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
-    match = re.search(r'docs_url\s*=\s*["\']([^"\']+)["\']', src)
-    assert match, "could not find docs_url in main.py"
+    # The Swagger page is a route of app/routers/api_docs.py (FastAPI's own docs_url page is off: it loads
+    # its scripts from a public CDN).
+    src = (REPO_ROOT / "backend" / "app" / "routers" / "api_docs.py").read_text(encoding="utf-8")
+    match = re.search(r'@router\.get\(\s*["\'](/[^"\']+)["\']\s*\)\s*\n\s*async def swagger_ui', src)
+    assert match, "could not find the Swagger UI route in routers/api_docs.py"
     return match.group(1)
 
 

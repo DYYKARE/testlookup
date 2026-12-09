@@ -343,11 +343,36 @@ def _evaluate(expression: ast.expr, *, enabled: bool):
     return eval(code, {"settings": SimpleNamespace(API_DOCS_ENABLED=enabled)})  # noqa: S307 - our own source
 
 
+#: The two HTML pages are no longer FastAPI's own (those load Swagger UI and ReDoc from a public CDN); they are
+#: routes of ``app/routers/api_docs.py``, which main.py mounts under the same setting.
+SELF_HOSTED_PAGES = ("docs_url", "redoc_url")
+
+
 @pytest.mark.parametrize("keyword", sorted(DOCS_ROUTES))
 def test_the_api_reference_routes_follow_the_setting(keyword):
     expression = _docs_keywords()[keyword]
     assert _evaluate(expression, enabled=False) is None, f"{keyword} is still served with API_DOCS_ENABLED=false"
-    assert _evaluate(expression, enabled=True) == DOCS_ROUTES[keyword]
+    if keyword in SELF_HOSTED_PAGES:
+        assert _evaluate(expression, enabled=True) is None, f"FastAPI's CDN-backed {keyword} page is back"
+    else:
+        assert _evaluate(expression, enabled=True) == DOCS_ROUTES[keyword]
+
+
+def test_the_self_hosted_reference_pages_are_mounted_only_under_the_setting():
+    from app.routers import api_docs
+
+    served = {getattr(r, "path", "") for r in api_docs.router.routes}
+    assert {DOCS_ROUTES[k] for k in SELF_HOSTED_PAGES} <= served
+    tree = ast.parse((BACKEND / "app" / "main.py").read_text(encoding="utf-8"))
+    guarded = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test) == "settings.API_DOCS_ENABLED"
+        and "_api_docs.router" in ast.unparse(node)
+    ]
+    assert len(guarded) == 1, "the api_docs router must be included under `if settings.API_DOCS_ENABLED:` only"
+    assert ast.unparse(tree).count("_api_docs.router") == 1
 
 
 def test_the_api_reference_is_on_by_default():

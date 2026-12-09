@@ -129,7 +129,8 @@ def _workspace(tmp_path):
 
 def _tree(ws) -> dict[str, str]:
     return {
-        str(path.relative_to(ws)): path.read_text()
+        # Forward slashes, as a patch names its files, on every platform.
+        path.relative_to(ws).as_posix(): path.read_text()
         for path in sorted(ws.rglob("*")) if path.is_file()
     }
 
