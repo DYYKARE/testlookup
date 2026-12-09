@@ -1,11 +1,14 @@
 """The worker barrier acts only on an acknowledged request and always restores the worker."""
 
 import json
+from pathlib import Path
+import subprocess
 import threading
+from types import SimpleNamespace
 
 import pytest
 
-from worker_barrier import BarrierServer, WorkerBarrier
+from worker_barrier import BarrierServer, FrozenWorker, WorkerBarrier
 
 
 class Worker:
@@ -94,3 +97,106 @@ def test_acknowledgement_is_written_atomically(tmp_path, worker):
     assert answer["held"] is True
     for path in tmp_path.glob("*.ack"):
         assert json.loads(path.read_text(encoding="utf-8"))["ok"] is True
+
+
+class Engine:
+    """Records what the frozen-worker hold asks of Compose and of the engine."""
+
+    def __init__(self, listed="0f3c\n"):
+        self.listed = listed
+        self.calls = []
+        self.fail_unpause = False
+
+    def compose(self, *arguments, **options):
+        self.calls.append(("compose", arguments))
+        return SimpleNamespace(stdout=self.listed if arguments[0] == "ps" else "")
+
+    def run(self, argv, *, check):
+        self.calls.append(("engine", tuple(argv)))
+        if argv[1] == "unpause" and self.fail_unpause and check:
+            raise subprocess.CalledProcessError(125, argv)
+        return SimpleNamespace(returncode=0)
+
+    def frozen(self):
+        return FrozenWorker("podman", self.compose, 300, run=self.run)
+
+
+CONFIRM = ("up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout", "300", "worker")
+
+
+def test_hold_freezes_the_listed_worker_through_the_engine():
+    engine = Engine()
+    frozen = engine.frozen()
+    frozen.hold()
+    assert engine.calls == [
+        ("compose", ("ps", "--quiet", "worker")),
+        ("engine", ("podman", "pause", "0f3c")),
+    ]
+    assert frozen.container == "0f3c"
+
+
+def test_release_thaws_through_the_engine_before_compose_confirms():
+    engine = Engine()
+    frozen = engine.frozen()
+    frozen.hold()
+    del engine.calls[:]
+    frozen.release()
+    # Compose refuses to start a frozen container, so the thaw comes first.
+    assert engine.calls == [("engine", ("podman", "unpause", "0f3c")), ("compose", CONFIRM)]
+    assert frozen.container is None
+
+
+def test_worker_is_never_stopped_or_thawed_through_compose():
+    engine = Engine()
+    frozen = engine.frozen()
+    frozen.hold()
+    frozen.release()
+    verbs = {arguments[0] for kind, arguments in engine.calls if kind == "compose"}
+    # A stop takes the container off the networks; Compose cannot thaw on Podman.
+    assert verbs == {"ps", "up"}
+
+
+@pytest.mark.parametrize("listed", ["", "0f3c\n9a1b\n"])
+def test_hold_refuses_unless_exactly_one_worker_is_running(listed):
+    engine = Engine(listed)
+    frozen = engine.frozen()
+    with pytest.raises(RuntimeError, match="exactly one"):
+        frozen.hold()
+    assert [kind for kind, _ in engine.calls] == ["compose"]
+    assert frozen.container is None
+
+
+def test_failed_thaw_stays_known_for_the_final_cleanup():
+    engine = Engine()
+    frozen = engine.frozen()
+    frozen.hold()
+    engine.fail_unpause = True
+    with pytest.raises(subprocess.CalledProcessError):
+        frozen.release()
+    assert frozen.container == "0f3c"
+    assert ("compose", CONFIRM) not in engine.calls
+    # The cleanup before ``down`` tries once more and never raises.
+    frozen.thaw(check=False)
+    assert frozen.container is None
+    # Nothing is left to thaw, so a further cleanup asks the engine nothing.
+    frozen.thaw(check=False)
+    thaws = [call for call in engine.calls if call == ("engine", ("podman", "unpause", "0f3c"))]
+    assert len(thaws) == 2
+
+
+def test_barrier_holds_and_restores_a_frozen_worker(tmp_path):
+    engine = Engine()
+    frozen = engine.frozen()
+    with BarrierServer(tmp_path, stop=frozen.hold, start=frozen.release, interval=0.01):
+        WorkerBarrier(tmp_path, timeout=5, interval=0.01).hold()
+        assert frozen.container == "0f3c"
+    # The runner left during the hold: the worker is thawed and confirmed.
+    assert engine.calls[-2:] == [("engine", ("podman", "unpause", "0f3c")), ("compose", CONFIRM)]
+    assert frozen.container is None
+
+
+def test_orchestrator_freezes_the_worker_and_thaws_before_removal():
+    source = (Path(__file__).parent / "ephemeral.py").read_text(encoding="utf-8")
+    assert "BarrierServer(control, stop=frozen.hold, start=frozen.release)" in source
+    assert '"stop"' not in source
+    assert source.index("frozen.thaw(check=False)") < source.index('invoke("down"')
