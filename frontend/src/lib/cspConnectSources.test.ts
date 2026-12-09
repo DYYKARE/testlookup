@@ -1,9 +1,6 @@
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import indexHtml from '../../index.html?raw'
 import { connectOrigin, extraConnectSources, withConnectSources } from './cspConnectSources'
-
-const indexHtml = readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8')
 
 function connectSrc(html: string): string[] {
   const policy = /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/.exec(html)?.[1] ?? ''
