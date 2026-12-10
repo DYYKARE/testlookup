@@ -66331,6 +66331,20 @@
         "operationId": "list_my_sessions_api_v1_auth_sessions_get",
         "parameters": [
           {
+            "description": "The most recently used sessions to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "The most recently used sessions to return.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
             "in": "header",
             "name": "X-API-Key",
             "required": false,
