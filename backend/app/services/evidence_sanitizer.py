@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from app.services.redaction_service import REDACTED, SENSITIVE_KEYS, redact_text
+from app.services.redaction_service import REDACTED, is_sensitive_key, redact_text
 
 MAX_PERSISTED_PAYLOAD_DEPTH = 16
 MAX_PERSISTED_PAYLOAD_ITEMS = 20_000
@@ -87,8 +87,7 @@ def sanitize_persistence_payload(value: Any) -> tuple[Any, SanitizationStats]:
                     stats.omitted_items += 1
                     continue
                 remaining -= 1
-                normalized_key = key.lower().replace("-", "_")
-                if normalized_key in SENSITIVE_KEYS:
+                if is_sensitive_key(key):
                     result[key] = REDACTED
                     stats.redacted_strings += 1
                 else:

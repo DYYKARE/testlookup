@@ -38,7 +38,7 @@ TestLookup collects the test reports your CI already produces, keeps their histo
 You need Docker with Compose v2, Bash (Git Bash or WSL on Windows), `curl` or `wget`, and a current [GitHub CLI](https://cli.github.com/) with support for immutable release-asset and artifact attestation verification (Ubuntu 24.04's stock `gh` 2.45 is too old). Run `gh auth login` first or set `GH_TOKEN` with Contents and Attestations read access. Then run this command to install the latest eligible release with demo projects.
 
 ```bash
-(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/0eabaab2f9d837cfdbfe9e994a178df0e9bbab94)" && TL_PROFILE=demo bash -c "$installer")
+(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/d7bc661d3b22a6628cf1d8b008521cacede88261)" && TL_PROFILE=demo bash -c "$installer")
 ```
 
 - **Time and size:** the images are about 1 GB to download (0.95 GB for linux/amd64, measured on 11 November 2026). On a 100 Mbit/s connection, expect about 5 minutes from the command to a working dashboard. Leave about 8 GB of memory free for the services.

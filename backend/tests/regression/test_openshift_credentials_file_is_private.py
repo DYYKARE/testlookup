@@ -93,14 +93,28 @@ def test_running_the_block_leaves_an_owner_only_file(tmp_path):
     runner = tmp_path / "run.sh"
     runner.write_bytes((
         "set -euo pipefail\numask 022\n"
-        'CREDS_FILE="$1"\nPG_PASSWORD=stub-pg\nMINIO_ACCESS=stub-access\nMINIO_SECRET=stub-object-store\n'
+        'CREDS_FILE="$1"\n'
+        "PG_PASSWORD=stub-pg\n"
+        "REDIS_PASSWORD=stub-redis\n"
+        "MONGO_ROOT_USERNAME=stub-mongo-user\n"
+        "MONGO_ROOT_PASSWORD=stub-mongo-password\n"
+        "MINIO_ACCESS=stub-access\n"
+        "MINIO_SECRET=stub-object-store\n"
         + _block()
     ).encode())
     result = subprocess.run([bash, runner.as_posix(), target.as_posix()], capture_output=True, text=True,
                             timeout=300, env=bash_environment(bash))
     assert result.returncode == 0, result.stderr
     written = target.read_text(encoding="utf-8")
-    assert "POSTGRES_PASSWORD=stub-pg" in written and "earlier run" not in written
+    assert {
+        "POSTGRES_PASSWORD=stub-pg",
+        "REDIS_PASSWORD=stub-redis",
+        "MONGO_ROOT_USERNAME=stub-mongo-user",
+        "MONGO_ROOT_PASSWORD=stub-mongo-password",
+        "MINIO_ACCESS_KEY=stub-access",
+        "MINIO_SECRET_KEY=stub-object-store",
+    }.issubset(written.splitlines())
+    assert "earlier run" not in written
     if os.name != "nt":  # NTFS has no POSIX permission bits to observe
         mode = stat.S_IMODE(target.stat().st_mode)
         assert mode == 0o600, f"mode is {oct(mode)}"

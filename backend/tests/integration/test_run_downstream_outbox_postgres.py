@@ -29,6 +29,7 @@ from app.models.postgres import (
     WebhookDelivery,
     WebhookSubscription,
 )
+from tests.bounded_http_fakes import with_stream
 from app.services.run_downstream_outbox import (
     claim_downstream_dispatches,
     claim_waiting_finalizations,
@@ -965,7 +966,7 @@ async def test_broker_outage_preserves_and_recovers_every_run_operation_once(
         monkeypatch.setattr(
             webhook_service,
             "get_public_http_client",
-            lambda: SimpleNamespace(post=webhook_post),
+            lambda: with_stream(SimpleNamespace(post=webhook_post)),
         )
         monkeypatch.setattr(tasks.deliver_webhook, "delay", Mock())
         running_loop = asyncio.get_running_loop()

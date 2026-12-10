@@ -10,7 +10,7 @@ List Project Members
 
 List all members of a project.
 
-Source: [backend/app/routers/users.py:865](../../../backend/app/routers/users.py#L865).
+Source: [backend/app/routers/users.py:956](../../../backend/app/routers/users.py#L956).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -101,7 +101,7 @@ Add Project Member
 
 Add a user to a project with a role. Requires QA_LEAD or higher.
 
-Source: [backend/app/routers/users.py:892](../../../backend/app/routers/users.py#L892).
+Source: [backend/app/routers/users.py:983](../../../backend/app/routers/users.py#L983).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -200,7 +200,7 @@ Remove Project Member
 
 Remove a user from a project. Requires ADMIN.
 
-Source: [backend/app/routers/users.py:1025](../../../backend/app/routers/users.py#L1025).
+Source: [backend/app/routers/users.py:1116](../../../backend/app/routers/users.py#L1116).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -291,7 +291,7 @@ Update Project Member Role
 
 Update a project member's role. Requires QA_LEAD or higher.
 
-Source: [backend/app/routers/users.py:955](../../../backend/app/routers/users.py#L955).
+Source: [backend/app/routers/users.py:1046](../../../backend/app/routers/users.py#L1046).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -401,7 +401,7 @@ List all users (paginated). Requires QA_LEAD or higher.
 The body stays a bare list (other callers read it); the number of users
 matching the filters, across every page, is the ``X-Total-Count`` header.
 
-Source: [backend/app/routers/users.py:264](../../../backend/app/routers/users.py#L264).
+Source: [backend/app/routers/users.py:275](../../../backend/app/routers/users.py#L275).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -554,7 +554,7 @@ Admin Create User
 
 Admin creates a user directly with a temporary password. Requires ADMIN.
 
-Source: [backend/app/routers/users.py:512](../../../backend/app/routers/users.py#L512).
+Source: [backend/app/routers/users.py:578](../../../backend/app/routers/users.py#L578).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -643,7 +643,7 @@ W17b ADM-01: pending (and expired) invitations, newest first. Never a token. ADM
 
 Declared before ``/{user_id}`` so ``invitations`` is not parsed as a user id.
 
-Source: [backend/app/routers/users.py:307](../../../backend/app/routers/users.py#L307).
+Source: [backend/app/routers/users.py:318](../../../backend/app/routers/users.py#L318).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -733,7 +733,7 @@ Issue a new link (new token, new expiry); the previous link stops working. ADMIN
 Also the only way to get a copyable link again: the raw token is never
 stored, so an old link cannot be shown twice.
 
-Source: [backend/app/routers/users.py:741](../../../backend/app/routers/users.py#L741).
+Source: [backend/app/routers/users.py:832](../../../backend/app/routers/users.py#L832).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -820,7 +820,7 @@ Revoke Invitation
 
 Kill an invitation link. A used invitation cannot be revoked (the account exists). ADMIN.
 
-Source: [backend/app/routers/users.py:723](../../../backend/app/routers/users.py#L723).
+Source: [backend/app/routers/users.py:813](../../../backend/app/routers/users.py#L813).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -911,7 +911,7 @@ W17b ADM-01: only ``sha256(token)`` is stored; the link carries the token in
 a URL fragment; the link is emailed when SMTP is configured and always
 returned so the admin can copy it (the offline path).
 
-Source: [backend/app/routers/users.py:563](../../../backend/app/routers/users.py#L563).
+Source: [backend/app/routers/users.py:636](../../../backend/app/routers/users.py#L636).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -999,7 +999,7 @@ Get User
 
 Get a specific user by ID.
 
-Source: [backend/app/routers/users.py:324](../../../backend/app/routers/users.py#L324).
+Source: [backend/app/routers/users.py:335](../../../backend/app/routers/users.py#L335).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -1086,7 +1086,7 @@ Update User Profile
 
 Update a user's profile attributes. Requires ADMIN. Only non-None fields are applied.
 
-Source: [backend/app/routers/users.py:405](../../../backend/app/routers/users.py#L405).
+Source: [backend/app/routers/users.py:470](../../../backend/app/routers/users.py#L470).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -1187,7 +1187,7 @@ Get User Access Audit
 
 Return access audit trail for a specific user.
 
-Source: [backend/app/routers/users.py:851](../../../backend/app/routers/users.py#L851).
+Source: [backend/app/routers/users.py:942](../../../backend/app/routers/users.py#L942).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -1462,7 +1462,7 @@ Get User Memberships
 Return all project memberships for a user in a single query.
 Replaces the N+1 pattern of fetching each project's members individually.
 
-Source: [backend/app/routers/users.py:822](../../../backend/app/routers/users.py#L822).
+Source: [backend/app/routers/users.py:913](../../../backend/app/routers/users.py#L913).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -1553,7 +1553,7 @@ The administrator never sees or sets the password. Older unused links for
 the user stop working. Refused for the caller's own account (change-password
 exists for that). Audited without the token.
 
-Source: [backend/app/routers/users.py:778](../../../backend/app/routers/users.py#L778).
+Source: [backend/app/routers/users.py:869](../../../backend/app/routers/users.py#L869).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -1636,13 +1636,123 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 }
 ```
 
+## POST `/api/v1/users/{user_id}/revoke-sessions`
+
+Revoke User Sessions
+
+Sign a person out on every device without deactivating them. Requires ADMIN.
+
+Every access token issued so far stops working and every refresh token is
+deleted. With ``include_api_keys`` their active API keys are switched off
+too (they mint new ones). The account stays active. 503 when the token
+cutoff cannot be written: nothing is revoked then.
+
+Source: [backend/app/routers/users.py:430](../../../backend/app/routers/users.py#L430).
+
+Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
+
+Declared Python handler arguments (includes exact role/guard options):
+
+```python
+user_id: uuid.UUID, payload: Optional[RevokeSessionsRequest]=None, db: AsyncSession=Depends(get_db), current_user: User=Depends(require_role(UserRole.ADMIN))
+```
+
+Direct handler error branches (dependency/service errors can add others):
+
+```python
+HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='User not found')
+HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail='Token revocation store unavailable; no session was ended')
+```
+
+### Declared wire contract
+
+References such as `#/components/schemas/...` resolve in [schemas](../schemas.md) or [OpenAPI JSON](../openapi.json).
+
+```json
+{
+  "operationId": "revoke_user_sessions_api_v1_users__user_id__revoke_sessions_post",
+  "parameters": [
+    {
+      "in": "path",
+      "name": "user_id",
+      "required": true,
+      "schema": {
+        "format": "uuid",
+        "title": "User Id",
+        "type": "string"
+      }
+    },
+    {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "X-Api-Key"
+      }
+    }
+  ],
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/RevokeSessionsRequest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Payload"
+        }
+      }
+    }
+  },
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/RevokeSessionsResponse"
+          }
+        }
+      },
+      "description": "Successful Response"
+    },
+    "422": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/HTTPValidationError"
+          }
+        }
+      },
+      "description": "Validation Error"
+    }
+  },
+  "security": [
+    {
+      "JWT": []
+    }
+  ]
+}
+```
+
 ## PATCH `/api/v1/users/{user_id}/role`
 
 Update User Role
 
 Update a user's global role. Requires ADMIN.
 
-Source: [backend/app/routers/users.py:338](../../../backend/app/routers/users.py#L338).
+Source: [backend/app/routers/users.py:349](../../../backend/app/routers/users.py#L349).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -1740,7 +1850,7 @@ Update User Status
 
 Activate or deactivate a user account. Requires ADMIN.
 
-Source: [backend/app/routers/users.py:370](../../../backend/app/routers/users.py#L370).
+Source: [backend/app/routers/users.py:381](../../../backend/app/routers/users.py#L381).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 

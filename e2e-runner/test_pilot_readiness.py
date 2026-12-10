@@ -91,6 +91,7 @@ def artifacts(tmp_path):
         "evidence_kind": "operator_disable_recovery",
         "status": "PASSED",
         **candidate,
+        "receipt_pending_at_revocation": True,
         "outcomes": {
             "new_work_refused": True,
             "authorized_readback_preserved": True,
@@ -294,6 +295,30 @@ def test_changed_recovery_record_must_be_reconciled(artifacts):
     receipts["checks"]["disable_recovery"]["evidence_sha256"] = new_hash
     write_json(artifacts["receipts"], receipts)
     with pytest.raises(pilot_readiness.PilotEvidenceError, match="disable_recovery outcomes"):
+        assess(artifacts)
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_recovery_record_reports_whether_the_receipt_was_pending(artifacts, recorded):
+    recovery = json.loads(artifacts["recovery"].read_bytes())
+    recovery["receipt_pending_at_revocation"] = recorded
+    receipts = json.loads(artifacts["receipts"].read_bytes())
+    receipts["checks"]["disable_recovery"]["evidence_sha256"] = write_json(artifacts["recovery"], recovery)
+    write_json(artifacts["receipts"], receipts)
+    assert assess(artifacts)["disable_recovery"] == {"receipt_pending_at_revocation": recorded}
+
+
+@pytest.mark.parametrize("unrecorded", ["absent", "yes", 1, None])
+def test_recovery_record_must_state_the_pending_observation(artifacts, unrecorded):
+    recovery = json.loads(artifacts["recovery"].read_bytes())
+    if unrecorded == "absent":
+        del recovery["receipt_pending_at_revocation"]
+    else:
+        recovery["receipt_pending_at_revocation"] = unrecorded
+    receipts = json.loads(artifacts["receipts"].read_bytes())
+    receipts["checks"]["disable_recovery"]["evidence_sha256"] = write_json(artifacts["recovery"], recovery)
+    write_json(artifacts["receipts"], receipts)
+    with pytest.raises(pilot_readiness.PilotEvidenceError, match="pending at revocation"):
         assess(artifacts)
 
 

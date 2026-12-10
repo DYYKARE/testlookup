@@ -742,11 +742,20 @@ class TestCoverageMapping:
     async def test_covered_requirement_detected(self):
         from app.services.rag_generation_service import _map_coverage
         chunk = _make_chunk(requirement_id="AC-1")
-        cases = [{"title": "Test AC-1 login flow", "description": "covers AC-1"}]
+        cases = [{"title": "Login flow", "evidence_ids": ["EVIDENCE-1"]}]
         mock_db = AsyncMock()
         summary, gaps = await _map_coverage(mock_db, uuid.uuid4(), uuid.uuid4(), [chunk], cases)
         assert "1/1" in summary
         assert len(gaps) == 0
+
+    async def test_mention_without_citation_is_not_coverage(self):
+        from app.services.rag_generation_service import _map_coverage
+        chunk = _make_chunk(requirement_id="AC-1")
+        cases = [{"title": "Test AC-1 login flow", "description": "covers AC-1"}]
+        mock_db = AsyncMock()
+        summary, gaps = await _map_coverage(mock_db, uuid.uuid4(), uuid.uuid4(), [chunk], cases)
+        assert "0/1" in summary
+        assert gaps == ["AC-1"]
 
     async def test_uncovered_requirement_in_gaps(self):
         from app.services.rag_generation_service import _map_coverage
@@ -760,7 +769,7 @@ class TestCoverageMapping:
     async def test_section_heading_used_as_fallback_req_id(self):
         from app.services.rag_generation_service import _map_coverage
         chunk = _make_chunk(requirement_id=None, section_heading="Login Requirements")
-        cases = [{"title": "Login Requirements verification"}]
+        cases = [{"title": "Login verification", "evidence_ids": ["EVIDENCE-1"]}]
         mock_db = AsyncMock()
         summary, gaps = await _map_coverage(mock_db, uuid.uuid4(), uuid.uuid4(), [chunk], cases)
         assert "1/1" in summary

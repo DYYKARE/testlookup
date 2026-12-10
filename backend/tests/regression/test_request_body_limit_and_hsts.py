@@ -40,6 +40,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware  # noqa: E40
 from app.core.config import settings  # noqa: E402
 from app.db.postgres import get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.middleware.commit_before_response import CommitBeforeResponseMiddleware  # noqa: E402
 from app.middleware.request_hardening import (  # noqa: E402
     HSTS_VALUE,
     LARGE_BODY_PATHS,
@@ -133,9 +134,11 @@ def test_the_limits_are_wired_from_the_settings_and_sit_innermost() -> None:
     classes = [m.cls for m in app.user_middleware]
     [entry] = [m for m in app.user_middleware if m.cls is RequestBodyLimitMiddleware]
     assert entry.kwargs == {"max_bytes": DEFAULT, "upload_max_bytes": UPLOAD}
-    # user_middleware is outermost-first. Innermost, so the 413 passes through
-    # CORS and Telemetry like the form limit's does.
-    assert classes[-1] is RequestBodyLimitMiddleware
+    # user_middleware is outermost-first. Innermost of the middlewares that can
+    # answer, so the 413 passes through CORS and Telemetry like the form
+    # limit's does. Only the commit-before-response hook sits inside it: that
+    # one never answers, and has to run in the endpoint's own task.
+    assert classes[-2:] == [RequestBodyLimitMiddleware, CommitBeforeResponseMiddleware]
     assert classes.index(FormBodyLimitMiddleware) < classes.index(RequestBodyLimitMiddleware)
 
 

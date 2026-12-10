@@ -4,6 +4,12 @@ import {
   type RunCompareResponse,
 } from '@/services/runCompareService'
 
+export const RUN_COMPARE_REPORT_POLL_MS = 2_000
+
+// SWR needs a fresh callback when data changes to start polling after a cache miss.
+const reportPollInterval = (latest: RunCompareResponse | undefined) =>
+  latest?.ai_report?.status === 'queued' ? RUN_COMPARE_REPORT_POLL_MS : 0
+
 /**
  * SWR hook for the two-run compare endpoint. Returns ``null`` when
  * either side is missing so the caller can render an empty state
@@ -15,7 +21,7 @@ export function useRunCompare(
   suiteName?: string | null,
 ) {
   const enabled = Boolean(leftId && rightId && leftId !== rightId)
-  const { data, error, isLoading } = useSWR<RunCompareResponse>(
+  const { data, error, isLoading, mutate } = useSWR<RunCompareResponse>(
     enabled ? ['run-compare', leftId, rightId, suiteName || ''] : null,
     () => {
       if (!leftId || !rightId) {
@@ -23,19 +29,20 @@ export function useRunCompare(
       }
       return runCompareService.compare(leftId, rightId, suiteName)
     },
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, refreshInterval: (latest) => reportPollInterval(latest) },
   )
   return {
     compare: data,
     isLoading,
     isError: !!error,
     error: error as unknown,
+    refreshCompare: () => mutate(),
   }
 }
 
 export function useLatestSuiteCompare(suiteName: string | null, projectId?: string | null) {
   const enabled = Boolean(suiteName?.trim())
-  const { data, error, isLoading } = useSWR<RunCompareResponse>(
+  const { data, error, isLoading, mutate } = useSWR<RunCompareResponse>(
     enabled ? ['run-compare-latest-suite', suiteName, projectId || ''] : null,
     () => {
       if (!suiteName) {
@@ -43,13 +50,14 @@ export function useLatestSuiteCompare(suiteName: string | null, projectId?: stri
       }
       return runCompareService.compareLatestSuite(suiteName.trim(), projectId)
     },
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, refreshInterval: (latest) => reportPollInterval(latest) },
   )
   return {
     compare: data,
     isLoading,
     isError: !!error,
     error: error as unknown,
+    refreshCompare: () => mutate(),
   }
 }
 

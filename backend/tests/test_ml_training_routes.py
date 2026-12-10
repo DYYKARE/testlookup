@@ -290,6 +290,9 @@ def test_status_shows_a_model_another_pod_published(api, monkeypatch):
             "label_composition": {"human_label_count": 12}}
     store = _Store({
         "ml-models/classifier_v20261014_031000.joblib": b"model-bytes",
+        # as the publishing pod leaves it: a model comes down only with its signature
+        "ml-models/classifier_v20261014_031000.joblib.sig": model_store.model_signature(
+            "classifier_v20261014_031000.joblib", b"model-bytes").encode("ascii"),
         "ml-models/training_metadata.json": json.dumps(meta).encode(),
     })
     monkeypatch.setattr(api.settings, "ML_MODEL_SYNC_ENABLED", True)

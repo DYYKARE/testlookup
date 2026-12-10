@@ -8,6 +8,21 @@ import httpx
 import pytest
 
 
+def connecting_transport():
+    """A transport that tries again when a connection cannot be opened.
+
+    The private network's name service can fail for a moment when a container
+    joins or leaves it (a worker hold, a new runner). A failed connect sent
+    nothing, so trying again cannot repeat a request.
+    """
+    return httpx.HTTPTransport(
+        retries=5,
+        # Native framework runs leave the control client idle while the
+        # deployed server and port-forward expire connections.
+        limits=httpx.Limits(max_keepalive_connections=0),
+    )
+
+
 @pytest.fixture
 def role_client():
     if os.environ.get("TL_TARGET") != "ephemeral":
@@ -19,9 +34,7 @@ def role_client():
                 httpx.Client(
                     base_url=os.environ["TL_API"] + "/api/v1/",
                     timeout=30,
-                    # Native framework runs leave the control client idle while
-                    # the deployed server and port-forward expire connections.
-                    limits=httpx.Limits(max_keepalive_connections=0),
+                    transport=connecting_transport(),
                 )
             )
             token = os.environ.get("TL_TOKEN_" + role)

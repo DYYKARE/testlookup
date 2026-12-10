@@ -568,7 +568,7 @@ async def held_run_ids(db: Any, *, project_id: Any, now: datetime) -> set[uuid.U
     """Every run of the project a live hold pins (any arm, project hold included).
 
     ONE statement — the negation of :func:`run_not_held`, so the AI over-cap
-    sweep and the live-session slugs exclude exactly what the purge excludes.
+    sweep and the live-session ids exclude exactly what the purge excludes.
     """
     r = aliased(TestRun, name="rh_pinned_run")
     rows = (

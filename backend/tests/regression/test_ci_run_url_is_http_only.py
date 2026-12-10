@@ -115,6 +115,7 @@ def file_route(monkeypatch, upload_receipt_store):
     monkeypatch.setattr("app.services.ingestion_backpressure.enforce_redis_memory_backpressure", _open)
     monkeypatch.setattr("app.services.ingestion_rate_limit.enforce_ingest_rate_limit", _open)
     monkeypatch.setattr("app.routers.ingest.resolve_project_scope", AsyncMock())
+    monkeypatch.setattr("app.routers.ingest.ensure_ingest_role_in_project", AsyncMock())
     monkeypatch.setattr("app.routers.ingest.record_activity", AsyncMock())
     monkeypatch.setattr("app.services.upload_status.set_status", AsyncMock())
     monkeypatch.setattr("app.db.storage.get_storage_provider", lambda: storage)

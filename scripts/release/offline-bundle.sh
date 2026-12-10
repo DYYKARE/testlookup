@@ -26,6 +26,9 @@
 #   --output <dir>      where the tarball lands (default: dist/)
 #   --created-at <iso>  ISO-8601 UTC timestamp recorded in MANIFEST.json.
 #                       PASS THIS from your release pipeline — see "Determinism".
+#   --release-manifest <path>
+#                       validated schema-v2 release identity. Official bundles
+#                       use it to retain exact external-prerequisite digests.
 #   --with-llm          also bundle the optional Ollama + ChromaDB images
 #   --with-telemetry    also bundle the optional durable Compose monitoring stack
 #   --skip-build        don't build the app images (must already exist locally)
@@ -52,12 +55,12 @@ log()    { echo -e "${GREEN}[+]${NC} $1"; }
 warn()   { echo -e "${YELLOW}[!]${NC} $1"; }
 error()  { echo -e "${RED}[x]${NC} $1" >&2; exit 1; }
 header() { echo -e "\n${CYAN}── $1 ─────────────────────────────────${NC}"; }
-usage()  { sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage()  { sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 DOCKER="${DOCKER:-docker}"
 
 # ── Flags ───────────────────────────────────────────────────────────────────
-VERSION=""; OUTPUT_DIR="$REPO_ROOT/dist"; CREATED_AT=""
+VERSION=""; OUTPUT_DIR="$REPO_ROOT/dist"; CREATED_AT=""; RELEASE_MANIFEST=""
 WITH_LLM=false; WITH_TELEMETRY=false; SKIP_BUILD=false; SKIP_PULL=false; SKIP_K8S=false
 KEEP_STAGING=false; DRY_RUN=false
 while [ $# -gt 0 ]; do
@@ -65,6 +68,7 @@ while [ $# -gt 0 ]; do
     --version)         VERSION="${2:?--version needs a value}"; shift 2 ;;
     --output)          OUTPUT_DIR="${2:?--output needs a value}"; shift 2 ;;
     --created-at)      CREATED_AT="${2:?--created-at needs a value}"; shift 2 ;;
+    --release-manifest) RELEASE_MANIFEST="${2:?--release-manifest needs a value}"; shift 2 ;;
     --with-llm)        WITH_LLM=true; shift ;;
     --with-telemetry)  WITH_TELEMETRY=true; shift ;;
     --skip-build)      SKIP_BUILD=true; shift ;;
@@ -124,6 +128,38 @@ EXTERNAL_REFS="$(manifest_refs any infra external)"
 TELEMETRY_EXTERNAL_REFS=""
 [ "$WITH_TELEMETRY" = true ] && TELEMETRY_EXTERNAL_REFS="$(manifest_refs telemetry infra telemetry-external)"
 
+# An official release manifest is already bound to the CI source revision and
+# contains the complete image set, including licence-excluded prerequisites.
+# Keep those exact external identities in the authenticated bundle instead of
+# reducing them back to mutable catalogue tags.
+EXTERNAL_IMAGE_ROWS=""
+RELEASE_MANIFEST_JSON='{"status":"unavailable","reason":"custom bundle was built without an official release manifest"}'
+if [ -n "$RELEASE_MANIFEST" ]; then
+  [ -f "$RELEASE_MANIFEST" ] || error "Release manifest not found: $RELEASE_MANIFEST"
+  command -v python3 >/dev/null 2>&1 || error "python3 is required to validate --release-manifest."
+  python3 "$REPO_ROOT/scripts/release/release_manifest.py" validate \
+    --manifest "$RELEASE_MANIFEST" --expected-source-sha "$GIT_SHA" \
+    --require-schema-version 2 >/dev/null \
+    || error "Release manifest must be the complete schema-v2 identity for $GIT_SHA."
+  manifest_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$RELEASE_MANIFEST")"
+  [ "${manifest_version#v}" = "${VERSION#v}" ] \
+    || error "Release manifest version $manifest_version does not match bundle version $VERSION."
+  SIGNED_INFRA_ROWS="$(python3 "$REPO_ROOT/scripts/release/release_manifest.py" refs \
+    --manifest "$RELEASE_MANIFEST" --kind infrastructure)" \
+    || error "Could not read infrastructure digests from the release manifest."
+  for tagged_ref in $EXTERNAL_REFS; do
+    component="$(manifest_ref_component "$tagged_ref")"
+    source_ref="$(printf '%s\n' "$SIGNED_INFRA_ROWS" | awk -F '\t' -v component="$component" '$1 == component { print $2 }')"
+    [[ "$source_ref" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] \
+      && [ "${source_ref%@sha256:*}" = "$tagged_ref" ] \
+      || error "Release manifest does not lock external prerequisite $tagged_ref to one sha256 digest."
+    registry_ref="$(manifest_registry_ref "$source_ref")"
+    EXTERNAL_IMAGE_ROWS="${EXTERNAL_IMAGE_ROWS}${component}\t${tagged_ref}\t${source_ref}\t${registry_ref}
+"
+  done
+  RELEASE_MANIFEST_JSON='{"status":"present","file":"release-manifest.json","external_images":"external-images.list"}'
+fi
+
 header "Plan"
 echo "  version      : $VERSION"
 echo "  created_at   : $CREATED_AT"
@@ -136,7 +172,11 @@ echo "  images       :"
 printf '                 %s\n' $ALL_REFS
 if [ -n "$EXTERNAL_REFS" ]; then
   echo "  NOT bundled  : (external prerequisites — the operator mirrors these)"
-  printf '                 %s\n' $EXTERNAL_REFS
+  if [ -n "$EXTERNAL_IMAGE_ROWS" ]; then
+    printf '%b' "$EXTERNAL_IMAGE_ROWS" | awk -F '\t' '{ printf "                 %s\n", $3 }'
+  else
+    printf '                 %s\n' $EXTERNAL_REFS
+  fi
 fi
 if [ -n "$TELEMETRY_EXTERNAL_REFS" ]; then
   echo "  operator-provided telemetry images:"
@@ -320,17 +360,24 @@ else
     K8S_STATUS="{\"status\":\"present\",\"file\":\"k8s/testlookup-airgap.yaml\",\"renderer\":\"${RENDER_CMD%% *}\",\"overlay\":\"k8s/overlays/openshift-artifactory\"}"
   else
     rm -f "$STAGING/k8s/testlookup-airgap.yaml"
-    warn "No working kustomize/kubectl — shipping the raw overlay only. Render on the far side with 'kubectl apply -k k8s/overlay'."
+    warn "No working kustomize/kubectl — shipping complete raw sources for import-bundle.sh to copy into its generated output tree."
     K8S_STATUS='{"status":"unavailable","reason":"neither kustomize nor kubectl was available on the build host"}'
   fi
 fi
-# Always ship the raw overlay + base so operators can customize and re-render.
+# Always ship the raw overlay plus every relative base/component resource it
+# references, so import-bundle.sh can make a complete generated fallback tree.
 mkdir -p "$STAGING/k8s/overlay"
 cp -r "$REPO_ROOT/k8s/base"                             "$STAGING/k8s/base"
+mkdir -p "$STAGING/k8s/components"
+cp -r "$REPO_ROOT/k8s/components/backup"                "$STAGING/k8s/components/backup"
+cp -r "$REPO_ROOT/k8s/components/colocated-data-stores" "$STAGING/k8s/components/colocated-data-stores"
 cp -r "$REPO_ROOT/k8s/overlays/openshift-artifactory/." "$STAGING/k8s/overlay/"
-# The overlay references ../../base — rewrite to the flattened bundle layout.
+# The overlay lives one level closer to these trees in the flattened bundle.
 if [ -f "$STAGING/k8s/overlay/kustomization.yaml" ]; then
-  sed -i.bak 's|- \.\./\.\./base|- ../base|' "$STAGING/k8s/overlay/kustomization.yaml"
+  sed -i.bak \
+    -e 's|- \.\./\.\./base|- ../base|' \
+    -e 's|- \.\./\.\./components/|- ../components/|' \
+    "$STAGING/k8s/overlay/kustomization.yaml"
   rm -f "$STAGING/k8s/overlay/kustomization.yaml.bak"
 fi
 find "$STAGING/k8s" -name '*.deploy-bak' -delete 2>/dev/null || true
@@ -344,6 +391,10 @@ chmod +x "$STAGING/prepare-live-fanout-cutover.sh" 2>/dev/null || true
 cp "$REPO_ROOT/scripts/run-k8s-migrations.sh" "$STAGING/run-k8s-migrations.sh"
 chmod +x "$STAGING/run-k8s-migrations.sh" 2>/dev/null || true
 cp "$REPO_ROOT/deploy/images.manifest.txt" "$STAGING/images.manifest.txt"
+if [ -n "$RELEASE_MANIFEST" ]; then
+  cp "$RELEASE_MANIFEST" "$STAGING/release-manifest.json"
+  printf '%b' "$EXTERNAL_IMAGE_ROWS" > "$STAGING/external-images.list"
+fi
 # Licence texts travel with the redistributed software (Apache-2.0 §4).
 for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
   if [ -f "$REPO_ROOT/$f" ]; then cp "$REPO_ROOT/$f" "$STAGING/$f"; else warn "$f not found in the repo — not shipped in the bundle"; fi
@@ -355,8 +406,20 @@ for ref in $EXTERNAL_REFS; do
   if [ -z "$EXTERNAL_JSON" ]; then EXTERNAL_JSON="\"$ref\""; else EXTERNAL_JSON="$EXTERNAL_JSON, \"$ref\""; fi
 done
 EXTERNAL_MD=""
-for ref in $EXTERNAL_REFS; do EXTERNAL_MD="${EXTERNAL_MD}* \`$ref\`
+EXTERNAL_IMAGE_JSON=""
+if [ -n "$EXTERNAL_IMAGE_ROWS" ]; then
+  while IFS=$'\t' read -r component ref source_ref registry_ref; do
+    [ -n "${component:-}" ] || continue
+    entry="{\"component\":\"$component\",\"ref\":\"$ref\",\"source_ref\":\"$source_ref\"}"
+    [ -z "$EXTERNAL_IMAGE_JSON" ] || EXTERNAL_IMAGE_JSON="$EXTERNAL_IMAGE_JSON, "
+    EXTERNAL_IMAGE_JSON="$EXTERNAL_IMAGE_JSON$entry"
+    EXTERNAL_MD="${EXTERNAL_MD}* \`$ref\`, locked by the release to \`$source_ref\`
+"
+  done < <(printf '%b' "$EXTERNAL_IMAGE_ROWS")
+else
+  for ref in $EXTERNAL_REFS; do EXTERNAL_MD="${EXTERNAL_MD}* \`$ref\` (custom bundle; supply and authenticate your own immutable identity)
 "; done
+fi
 [ -n "$EXTERNAL_MD" ] || EXTERNAL_MD="* (none)
 "
 TELEMETRY_EXTERNAL_JSON=""
@@ -382,7 +445,9 @@ cat > "$STAGING/MANIFEST.json" <<JSON
   },
   "sbom_mode": "$SBOM_MODE",
   "k8s_manifests": $K8S_STATUS,
+  "release_manifest": $RELEASE_MANIFEST_JSON,
   "external_prerequisites": [$EXTERNAL_JSON],
+  "external_prerequisite_images": [$EXTERNAL_IMAGE_JSON],
   "telemetry_external_prerequisites": [$TELEMETRY_EXTERNAL_JSON],
   "images": [
 $IMAGE_JSON
@@ -409,11 +474,13 @@ Compose files, and the import script.
 | \`images/*.tar\` | one \`docker save\` archive per image |
 | \`images.list\` | \`<tar>\\t<image ref>\` — what \`import-bundle.sh\` reads |
 | \`images.manifest.txt\` | the source-of-truth image manifest this was built from |
+| \`release-manifest.json\` | official release identity, including external prerequisite digests (official bundles) |
+| \`external-images.list\` | exact external source refs used by the import instructions (official bundles) |
 | \`MANIFEST.json\` | image list + sha256 + image ids + **per-image SBOM status** |
 | \`checksums.sha256\` | checksum of every other file in the bundle |
 | \`compose/\` | \`docker-compose.release.yml\` + \`docker-compose.airgap.yml\` + \`.env.example\` |
 | \`k8s/testlookup-airgap.yaml\` | rendered manifests, registry/storage placeholders intact |
-| \`k8s/base/\`, \`k8s/overlay/\` | the raw Kustomize sources, for customizing |
+| \`k8s/base/\`, \`k8s/components/\`, \`k8s/overlay/\` | complete checksummed Kustomize inputs; the importer renders only an external generated copy |
 | \`sbom/\` | SPDX SBOMs, **when the build host had \`syft\`** (see below) |
 | \`import-bundle.sh\` | verify → load → retag → (optional) push → next steps |
 | \`LICENSE\`, \`NOTICE\`, \`THIRD_PARTY_NOTICES.md\` | licence texts for TestLookup and the software it ships |
@@ -421,13 +488,14 @@ Compose files, and the import script.
 ## Not in this bundle — mirror these yourself
 
 The deployment also needs the image(s) below, which this bundle does **not**
-redistribute (licence: MongoDB Community Server is SSPL-1.0). Pull each one
-from its upstream registry on a connected host, review its licence, and push
-it to your registry under the same naming contract as everything else
-(\`<registry>/<image>:<tag>\`) before you start the stack:
+redistribute (licence: MongoDB Community Server is SSPL-1.0). For an official
+bundle, authenticate \`release-manifest.json\`, copy the exact digest below
+with \`skopeo copy --all --preserve-digests\`, and verify that digest in your
+registry before you start the stack:
 
 ${EXTERNAL_MD}
-\`MANIFEST.json\` lists them under \`external_prerequisites\`.
+\`MANIFEST.json\` lists the catalogue tags under \`external_prerequisites\`
+and the release-bound identities under \`external_prerequisite_images\`.
 
 ## Quick start (after publisher authentication)
 
@@ -443,6 +511,10 @@ tar xzf ${BUNDLE_NAME}.tar.gz && cd $BUNDLE_NAME
 ./import-bundle.sh --verify-only                       # checksums only
 ./import-bundle.sh --registry registry.internal --push # load, retag, push
 \`\`\`
+
+Generated Kubernetes files are written beside the extracted bundle under
+\`../${BUNDLE_NAME}.generated/k8s/\`; checksummed files in this directory stay
+unchanged, so rerunning with different render options verifies the same inputs.
 
 Then follow the printed next steps for your target (Compose / Kubernetes /
 OpenShift). Full procedure: \`user-guide/air-gapped-install.md\` in the repo.

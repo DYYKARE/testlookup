@@ -27,7 +27,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
-from typing import TYPE_CHECKING, Optional, Union
+import zlib
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import httpx
 
@@ -251,3 +252,96 @@ async def close_http_client() -> None:
     _shared_loop = None
     _public_loop = None
     _integration_loops.clear()
+
+
+# ── Bounded responses ────────────────────────────────────────────────────────
+
+#: Enough for a webhook receiver's acknowledgement and for a diagnostic preview.
+ACKNOWLEDGEMENT_MAX_BYTES = 64 * 1024
+
+
+class ResponseTooLargeError(httpx.HTTPError):
+    """The body of a response went past the limit its caller set."""
+
+
+def _decoded_within(raw: bytes, encoding: str, max_bytes: int) -> tuple[bytes, bool]:
+    """``raw`` decoded when it is gzip or deflate, never past ``max_bytes``; and whether more was left."""
+    if encoding not in ("gzip", "x-gzip", "deflate"):
+        return raw, False
+    try:
+        decoder = zlib.decompressobj(wbits=47)  # zlib or gzip, by header
+        body = decoder.decompress(raw, max_bytes + 1)
+    except zlib.error:
+        return raw, False
+    return body[:max_bytes], len(body) > max_bytes or bool(decoder.unconsumed_tail)
+
+
+async def bounded_request(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    max_bytes: int = ACKNOWLEDGEMENT_MAX_BYTES,
+    total_timeout: float = 30.0,
+    refuse_larger: bool = False,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send a request and keep at most ``max_bytes`` of the answer.
+
+    For an endpoint a user or an administrator named: ``client.post()`` reads
+    and decompresses the whole body before the caller sees a status, so a
+    receiver could answer a 65 KB request with gigabytes. This asks for an
+    uncompressed body, reads the wire bytes up to the limit, decodes gzip or
+    deflate itself up to the same limit, and closes the connection on the rest.
+    httpx's ``timeout`` is per read, so the whole exchange also has a
+    wall-clock limit.
+
+    The answer is an ordinary response whose body is what was kept. A body cut
+    at the limit is returned as it is, or raises :class:`ResponseTooLargeError`
+    with ``refuse_larger``, for a document that must be read whole to be parsed.
+    """
+    headers = httpx.Headers(kwargs.pop("headers", None) or {})
+    headers["Accept-Encoding"] = "identity"
+    try:
+        async with asyncio.timeout(total_timeout):
+            async with client.stream(method, url, headers=headers, **kwargs) as response:
+                raw = bytearray()
+                cut = False
+                encoding = response.headers.get("content-encoding", "").strip().lower()
+                if response.is_stream_consumed:
+                    # A transport that hands over a body it already read (a
+                    # test double): there is no stream left to bound.
+                    raw.extend(response.content[: max_bytes + 1])
+                    cut, encoding = len(raw) > max_bytes, ""
+                else:
+                    async for chunk in response.aiter_raw():
+                        raw.extend(chunk)
+                        if len(raw) > max_bytes:
+                            cut = True
+                            break
+                body, more = _decoded_within(bytes(raw[: max_bytes + 1]), encoding, max_bytes)
+                body = body[:max_bytes]
+                if (cut or more) and refuse_larger:
+                    raise ResponseTooLargeError(f"the response is larger than {max_bytes} bytes")
+                kept = httpx.Headers(
+                    [
+                        (name, value)
+                        for name, value in response.headers.multi_items()
+                        if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+                    ]
+                )
+                return httpx.Response(
+                    status_code=response.status_code,
+                    headers=kept,
+                    content=body,
+                    request=response.request,
+                    extensions={
+                        key: value
+                        for key, value in response.extensions.items()
+                        if key in ("http_version", "reason_phrase")
+                    },
+                )
+    except TimeoutError as exc:
+        raise httpx.ReadTimeout(
+            f"no complete answer within {total_timeout:g} seconds"
+        ) from exc

@@ -187,7 +187,7 @@ COMPOSE_STACKS = {
     "release": ["docker-compose.release.yml"],
     "airgap": ["docker-compose.release.yml", "docker-compose.airgap.yml"],
     "dev": ["docker-compose.yml"],
-    "gcp-vm": ["docker-compose.yml", "docker-compose.gcp-vm.yml"],
+    "gcp-vm": ["docker-compose.release.yml", "docker-compose.gcp-vm.yml"],
 }
 
 

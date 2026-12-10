@@ -10,7 +10,7 @@ Scim List Groups
 
 SCIM 2.0: list groups (W20 ADM-09); ``filter=displayName eq "<name>"`` only.
 
-Source: [backend/app/routers/scim.py:954](../../../backend/app/routers/scim.py#L954).
+Source: [backend/app/routers/scim.py:958](../../../backend/app/routers/scim.py#L958).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -120,7 +120,7 @@ Scim Create Group
 
 SCIM 2.0: create a group; its members' project memberships follow the group's mappings.
 
-Source: [backend/app/routers/scim.py:994](../../../backend/app/routers/scim.py#L994).
+Source: [backend/app/routers/scim.py:998](../../../backend/app/routers/scim.py#L998).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -192,7 +192,7 @@ Scim Delete Group
 
 SCIM 2.0: delete a group; memberships it alone granted are removed.
 
-Source: [backend/app/routers/scim.py:1103](../../../backend/app/routers/scim.py#L1103).
+Source: [backend/app/routers/scim.py:1107](../../../backend/app/routers/scim.py#L1107).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -254,7 +254,7 @@ Scim Get Group
 
 SCIM 2.0: one group with its members.
 
-Source: [backend/app/routers/scim.py:982](../../../backend/app/routers/scim.py#L982).
+Source: [backend/app/routers/scim.py:986](../../../backend/app/routers/scim.py#L986).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -329,7 +329,7 @@ Scim Patch Group
 
 SCIM 2.0 PatchOp on ``members`` (add / remove / replace, and ``members[value eq "<id>"]``) and ``displayName``.
 
-Source: [backend/app/routers/scim.py:1053](../../../backend/app/routers/scim.py#L1053).
+Source: [backend/app/routers/scim.py:1057](../../../backend/app/routers/scim.py#L1057).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -413,7 +413,7 @@ Scim Replace Group
 
 SCIM 2.0: replace a group's name and members.
 
-Source: [backend/app/routers/scim.py:1028](../../../backend/app/routers/scim.py#L1028).
+Source: [backend/app/routers/scim.py:1032](../../../backend/app/routers/scim.py#L1032).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -494,7 +494,7 @@ Scim Resource Types
 
 SCIM 2.0: List provisionable resource types.
 
-Source: [backend/app/routers/scim.py:341](../../../backend/app/routers/scim.py#L341).
+Source: [backend/app/routers/scim.py:342](../../../backend/app/routers/scim.py#L342).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -559,7 +559,7 @@ Scim Resource Type
 
 SCIM 2.0: Retrieve one provisionable resource type.
 
-Source: [backend/app/routers/scim.py:350](../../../backend/app/routers/scim.py#L350).
+Source: [backend/app/routers/scim.py:351](../../../backend/app/routers/scim.py#L351).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -640,7 +640,7 @@ Scim Schemas
 
 SCIM 2.0: List supported resource schemas.
 
-Source: [backend/app/routers/scim.py:364](../../../backend/app/routers/scim.py#L364).
+Source: [backend/app/routers/scim.py:365](../../../backend/app/routers/scim.py#L365).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -763,7 +763,7 @@ Scim Service Provider Config
 
 SCIM 2.0: Discover implemented protocol capabilities.
 
-Source: [backend/app/routers/scim.py:332](../../../backend/app/routers/scim.py#L332).
+Source: [backend/app/routers/scim.py:333](../../../backend/app/routers/scim.py#L333).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -828,7 +828,7 @@ Scim List
 
 SCIM 2.0: List users.
 
-Source: [backend/app/routers/scim.py:387](../../../backend/app/routers/scim.py#L387).
+Source: [backend/app/routers/scim.py:388](../../../backend/app/routers/scim.py#L388).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -972,7 +972,7 @@ Scim Create
 
 SCIM 2.0: Create a user.
 
-Source: [backend/app/routers/scim.py:469](../../../backend/app/routers/scim.py#L469).
+Source: [backend/app/routers/scim.py:470](../../../backend/app/routers/scim.py#L470).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -1102,7 +1102,7 @@ The last active administrator is never deactivated or erased over SCIM: the requ
 the account stays active. A token that is not bound to an identity provider reaches only accounts that SCIM
 created or that have a federated link; any other id answers 404.
 
-Source: [backend/app/routers/scim.py:800](../../../backend/app/routers/scim.py#L800).
+Source: [backend/app/routers/scim.py:803](../../../backend/app/routers/scim.py#L803).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -1170,7 +1170,7 @@ Scim Get
 
 SCIM 2.0: Get a single user.
 
-Source: [backend/app/routers/scim.py:444](../../../backend/app/routers/scim.py#L444).
+Source: [backend/app/routers/scim.py:445](../../../backend/app/routers/scim.py#L445).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -1283,7 +1283,7 @@ Scim Patch
 
 SCIM 2.0: Patch (partial update) a user.
 
-Source: [backend/app/routers/scim.py:611](../../../backend/app/routers/scim.py#L611).
+Source: [backend/app/routers/scim.py:613](../../../backend/app/routers/scim.py#L613).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 
@@ -1415,7 +1415,7 @@ Scim Replace
 
 SCIM 2.0: Replace (full update) a user.
 
-Source: [backend/app/routers/scim.py:536](../../../backend/app/routers/scim.py#L536).
+Source: [backend/app/routers/scim.py:537](../../../backend/app/routers/scim.py#L537).
 
 Dependency chain: `get_db`, `verify_scim_bearer`.
 

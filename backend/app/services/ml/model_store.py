@@ -21,8 +21,18 @@ store is present in every deployment. So:
 
 Only names that look like a model version or its metadata are accepted from
 the store: an object called ``../../x`` or ``evil.pkl`` is never written, let
-alone loaded (a ``.joblib`` is a pickle). The bucket is private to the
-deployment; anyone who can write to it can already replace every report.
+alone loaded.
+
+A ``.joblib`` is a pickle, and loading a pickle runs whatever it says. So a
+model comes down only with a signature this deployment made: ``publish``
+writes ``<name>.sig`` (HMAC-SHA256 over the file name and bytes, keyed from
+``APP_SECRET_KEY``) beside each model, and ``sync_down`` checks it before the
+file reaches ``ML_MODEL_DIR``. Someone who can write to the bucket but does
+not hold the application secret can no longer get code executed in every API
+and worker process. ``APP_SECRET_KEY_PREVIOUS`` is accepted too, so a key
+rotation does not strand the current model; ``ML_MODEL_ALLOW_UNSIGNED`` admits
+models published before signatures existed, until the next training run
+replaces them.
 
 Best-effort in both directions: a publish or sync failure is logged and the
 local model keeps serving. ``ML_MODEL_SYNC_ENABLED`` switches it on (the
@@ -32,6 +42,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import os
 import re
 import tempfile
@@ -49,6 +61,41 @@ _ALLOWED_NAME = re.compile(
     r"^(?:(?:classifier|flaky_confidence)_v\d{8}_\d{6}\.joblib"
     r"|training_metadata\.json|flaky_confidence_metadata\.json)"
 )
+#: A model's signature object in the store: ``<model name>.sig``. Never written to ``ML_MODEL_DIR``.
+SIGNATURE_SUFFIX = ".sig"
+_SIGNING_CONTEXT = b"testlookup-ml-model-signature-v1"
+
+
+def _signing_keys() -> list[bytes]:
+    """The current key first, then the previous one while a rotation is in progress."""
+    secrets = [settings.APP_SECRET_KEY, getattr(settings, "APP_SECRET_KEY_PREVIOUS", None)]
+    return [
+        hmac.new(secret.encode("utf-8"), _SIGNING_CONTEXT, hashlib.sha256).digest()
+        for secret in secrets if secret
+    ]
+
+
+def model_signature(name: str, content: bytes, *, key: bytes | None = None) -> str:
+    """Hex HMAC-SHA256 over the file name and its bytes (the name is signed so one
+    version cannot be served under another's name)."""
+    signing_key = key if key is not None else _signing_keys()[0]
+    mac = hmac.new(signing_key, name.encode("utf-8") + b"\x00", hashlib.sha256)
+    mac.update(content)
+    return mac.hexdigest()
+
+
+def signature_is_valid(name: str, content: bytes, signature: object) -> bool:
+    if isinstance(signature, bytes):
+        try:
+            signature = signature.decode("ascii")
+        except UnicodeDecodeError:
+            return False
+    if not isinstance(signature, str):
+        return False
+    presented = signature.strip()
+    return any(
+        hmac.compare_digest(model_signature(name, content, key=key), presented) for key in _signing_keys()
+    )
 
 
 def _is_allowed_name(name: str) -> bool:
@@ -87,6 +134,12 @@ async def publish(*paths: Path) -> list[str]:
             key = _prefix() + path.name
             content_type = "application/json" if path.suffix == ".json" else "application/octet-stream"
             content = await asyncio.to_thread(path.read_bytes)
+            if path.suffix == ".joblib":
+                # The signature first: a reader that sees the model can then always verify it.
+                await storage.put_object(
+                    key + SIGNATURE_SUFFIX, model_signature(path.name, content).encode("ascii"),
+                    content_type="text/plain",
+                )
             await storage.put_object(key, content, content_type=content_type)
             written.append(key)
     except Exception as exc:  # noqa: BLE001 -- the local model still serves this pod
@@ -158,6 +211,20 @@ def _same_content(target: Path, content: bytes) -> bool:
     return target.exists() and target.read_bytes() == content
 
 
+async def _signed_by_this_deployment(storage: object, key: str, name: str, content: bytes) -> bool:
+    """Whether ``content`` carries a signature made with this deployment's secret.
+
+    A model with no signature object, or one that does not verify, is not
+    written (so never unpickled) unless ``ML_MODEL_ALLOW_UNSIGNED`` is on and
+    the signature is merely ABSENT: a wrong signature is refused either way.
+    """
+    try:
+        signature = await storage.get_object_content(key + SIGNATURE_SUFFIX)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 -- absent (or unreadable): treated as unsigned
+        return bool(getattr(settings, "ML_MODEL_ALLOW_UNSIGNED", False))
+    return signature_is_valid(name, content, signature)
+
+
 async def sync_down(*, force: bool = False) -> list[str]:
     """Copy model versions this pod does not have yet. Returns the names written.
 
@@ -187,7 +254,8 @@ async def sync_down(*, force: bool = False) -> list[str]:
             key = str(item.get("key") or item.get("Key") or "")
             name = key[len(prefix):] if key.startswith(prefix) else ""
             if not _is_allowed_name(name):
-                if name:
+                is_signature = name.endswith(SIGNATURE_SUFFIX) and _is_allowed_name(name[: -len(SIGNATURE_SUFFIX)])
+                if name and not is_signature:
                     logger.warning("ml_model_store_unexpected_object", key=key)
                 continue
             size = item.get("size", item.get("Size"))
@@ -204,6 +272,9 @@ async def sync_down(*, force: bool = False) -> list[str]:
                     continue
                 content = await storage.get_object_content(key)
                 if is_metadata and await asyncio.to_thread(_same_content, target, content):
+                    continue
+                if not is_metadata and not await _signed_by_this_deployment(storage, key, name, content):
+                    logger.warning("ml_model_signature_refused", key=key)
                     continue
                 # File IO off the event loop: this runs on the API's and the
                 # agents' async paths (R-B45-3).

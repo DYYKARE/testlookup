@@ -3,30 +3,9 @@ kind: ServiceAccount
 metadata:
   name: testlookup-sa
   namespace: testlookup
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: testlookup-pod-reader
-  namespace: qa-testing     # The namespace where test pods run
-rules:
-  - apiGroups: [""]
-    resources: ["pods", "pods/log", "events"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    verbs: ["get", "list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: testlookup-pod-reader-binding
-  namespace: qa-testing
-subjects:
-  - kind: ServiceAccount
-    name: testlookup-sa
-    namespace: testlookup
-roleRef:
-  kind: Role
-  apiGroup: rbac.authorization.k8s.io
-  name: testlookup-pod-reader
+# No Role is bound to this account. The application reads pod events with the
+# token saved for the OpenShift/Kubernetes integration (OCP_SA_TOKEN), which
+# belongs to a service account you create in the namespace your tests run in;
+# docs/operations/integrations.md has the manifest. A Role written here is
+# moved into TestLookup's own namespace by the `namespace:` transformer, where
+# it would let the API and worker pods read the logs of every pod beside them.

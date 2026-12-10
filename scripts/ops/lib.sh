@@ -125,3 +125,15 @@ stop_app_services() {
         compose stop "${to_stop[@]}"
     fi
 }
+
+# The image that tars and untars the object-store volume. The digest is the one
+# deploy/images.manifest.txt lists for the telemetry stack, so it is fetched
+# and checked by content, not by a tag that can move. On a host with no
+# registry access (the air-gapped install loads images from a bundle, and a
+# loaded image has no registry digest), name the loaded image instead:
+#   TL_VOLUME_HELPER_IMAGE=busybox:1.36
+VOLUME_HELPER_IMAGE="${TL_VOLUME_HELPER_IMAGE:-busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662}"
+case "$VOLUME_HELPER_IMAGE" in
+    *@sha256:*) ;;
+    *) echo "note: TL_VOLUME_HELPER_IMAGE=$VOLUME_HELPER_IMAGE is not pinned by digest; it is used as named" >&2 ;;
+esac

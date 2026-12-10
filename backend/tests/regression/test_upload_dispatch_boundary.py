@@ -77,6 +77,7 @@ def world(monkeypatch, publisher, upload_receipt_store):
     storage = _Storage()
     monkeypatch.setattr("app.db.storage.get_storage_provider", lambda: storage)
     monkeypatch.setattr(ingest, "resolve_project_scope", AsyncMock())
+    monkeypatch.setattr(ingest, "ensure_ingest_role_in_project", AsyncMock())
     monkeypatch.setattr(ingest, "record_activity", AsyncMock())
     monkeypatch.setattr(ingest, "_resolve_run_id", AsyncMock(return_value=str(uuid.uuid4())))
     monkeypatch.setattr(ingest, "run_is_tombstoned", AsyncMock(return_value=False))

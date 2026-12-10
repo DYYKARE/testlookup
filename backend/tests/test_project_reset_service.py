@@ -65,6 +65,8 @@ def _fake_db(*, project, run_count=0, full_table_counts=None, unresolved_upload=
       1b. SELECT live retention holds (W22a, after the confirmation check)
                                 → _Result() — ``.all()`` is ``[]``, nothing held
       2. SELECT COUNT test_runs → _Result(scalar=run_count)
+      2b. SELECT overridden release decisions (only when there are runs)
+                                → _Result() — none to copy to the audit log
       3. DELETE test_runs       → return value not read
       [if mode == "full"]
       4..N: alternating SELECT COUNT + DELETE for each table in
@@ -78,8 +80,14 @@ def _fake_db(*, project, run_count=0, full_table_counts=None, unresolved_upload=
         _Result(scalar=project),
         _Result(),
         _Result(scalar=run_count),
-        MagicMock(),
     ]
+    if run_count:
+        # The runs' object prefixes, noted before the delete: no rows here.
+        results.append(_Result())
+        # The overridden release decisions of the runs, copied to the audit
+        # log before the delete: ``.all()`` is ``[]``, none here.
+        results.append(_Result())
+    results.append(MagicMock())
     if full_table_counts is not None:
         for n in full_table_counts:
             results.append(_Result(scalar=n))
@@ -123,7 +131,12 @@ async def test_reset_project_runs_mode_deletes_runs_only():
 
     # W32 F-7 (deliberate): the result always carries ``documents``; with no
     # Mongo store given it is ``None`` (not measured), never zeros.
-    assert result == {"mode": "runs", "deleted": {"test_runs": 42}, "documents": None}
+    assert result == {
+        "mode": "runs",
+        "deleted": {"test_runs": 42},
+        "documents": None,
+        "stores_pending": {"run_ids": [], "prefixes": [], "refused": []},
+    }
     db.commit.assert_awaited_once()
     # An audit log row is added on success.
     assert db.add.called
@@ -294,7 +307,11 @@ class _MongoStub:
             if self._fail:
                 raise RuntimeError("mongo unavailable")
             self._journal.append(("mongo", name))
-            ((_field, cond),) = flt.items()
+            cond = next(
+                value
+                for value in flt.values()
+                if isinstance(value, dict) and "$in" in value
+            )
             return SimpleNamespace(deleted_count=len(cond["$in"]))
 
         return SimpleNamespace(delete_many=delete_many)
@@ -302,7 +319,7 @@ class _MongoStub:
 
 def _mongo_phase_db(*, project, run_ids, journal):
     """The ``_fake_db`` sequence with the Mongo phase's three reads (run ids,
-    pipeline ids, live-session slugs) between the count and the delete, and a
+    pipeline ids, live-session ids) between the count and the delete, and a
     one-page case stream. Every execute / commit is journaled."""
     results = iter([
         _Result(scalar=project),
@@ -311,6 +328,8 @@ def _mongo_phase_db(*, project, run_ids, journal):
         _Result(scalars=run_ids),
         _Result(scalars=[]),
         _Result(scalars=[]),
+        _Result(),  # the runs' object prefixes, noted before the delete: none
+        _Result(),  # overridden release decisions, read before the delete: none
         MagicMock(),
     ])
 

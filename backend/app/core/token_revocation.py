@@ -59,15 +59,15 @@ set ``AUTH_REVOCATION_FAIL_OPEN=true`` in the environment and restart: that
 restores the old behaviour, is env-only (no in-app toggle), and logs an error
 on every use so it can never become a quiet default.
 
-Write-path caveat (unchanged, and deliberately so)
---------------------------------------------------
-``revoke_jti`` / ``revoke_all_user_tokens`` remain best-effort: with Redis
-down they cannot record anything, so a logout issued *during* an outage is
-not persisted and the token becomes usable again once Redis recovers. They
-now log at ERROR with a metric instead of WARNING, but they do not raise —
-raising would 500 ``/auth/logout`` and ``/auth/change-password``, which do
-real Postgres work (refresh-family revocation) that must still commit. The
-residual gap is documented in ``architecture/SECURITY.md`` §7.
+Write path
+----------
+``revoke_jti`` / ``revoke_all_user_tokens`` write to PostgreSQL first; Redis
+is a cache of it. In ``production`` and ``staging`` (``_durable_required``) a
+failed PostgreSQL write raises ``RevocationUnavailable`` and the handler
+answers 503, so a logout is never reported as done when it was not recorded.
+In ``development`` the failure is logged at ERROR and the call continues, so
+a revocation issued during an outage is lost. See ``architecture/SECURITY.md``
+§7.
 """
 from __future__ import annotations
 

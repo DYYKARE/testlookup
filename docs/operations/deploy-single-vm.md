@@ -2,22 +2,30 @@
 
 [Documentation home](../README.md) · [Deployment guide](deployment.md) · [Compose guide](deploy-compose.md)
 
-This page runs the full stack on one Linux VM with Docker Compose, using production build targets: `docker-compose.yml` plus the `docker-compose.gcp-vm.yml` override and the `.env.gcp-vm.example` template. The commands use Google Compute Engine, but any Linux VM with Docker works the same way once it exists. The second part covers the [Cloud Run templates](#cloud-run-templates) in `infra/cloudrun/`.
+This page runs the published release stack on one Linux VM with Docker Compose. The commands use Google Compute Engine, but any Linux VM with Docker works after the VM exists.
 
-If you do not need to build from source, the [release-image install](deploy-compose.md#release-images-without-a-clone) on the same VM is simpler.
+The production path does not clone or build a branch. It authenticates an immutable release with the repository's trusted bootstrap, validates the signed schema-v2 release manifest, and starts this exact merge order:
 
-## What the override changes
+```text
+docker-compose.release.yml
+docker-compose.gcp-vm.yml
+docker-compose.images.yml  # generated from the authenticated manifest; always last
+```
 
-| Service | Change |
+The bootstrap selects only releases carrying the authenticated GCP capability, override, checksums and schema-v2 manifest. The installer then stops before replacing an existing install if provenance is missing, a deployment file fails its signed checksum, the incomplete merge is still runnable, a source build survives, or any service in any profile resolves to an image without `@sha256`.
+
+## What the GCP override changes
+
+| Area | Behavior |
 |---|---|
-| `backend` | Production build target, `uvicorn` with 2 workers, `APP_ENV=production` and `APP_DEBUG=false` by default, `TRUSTED_PROXY_IPS=172.16.0.0/12` (the Docker bridge range the frontend's nginx connects from) |
-| `frontend` | Production nginx image on host port 80; the API URL is compiled in from `VITE_API_BASE_URL` |
-| `worker`, `worker-children`, `beat`, `flower` | Moved to the `async` profile; the worker consumes `default,critical,ingestion,ai_analysis` with `CELERY_WORKER_CONCURRENCY` (template default 1) |
-| `ollama`, `chromadb` | Moved to the `ai` profile |
-| `backend`, `frontend`, workers, `db-migrate`, `seed-init` | No source bind mounts: `volumes: !reset []` drops the development file's mounts, so each runs the image that was built (a plain `volumes: []` would keep them, because Compose merges volumes from every file) |
-| All application images | Tagged `gcr.io/${GCP_PROJECT_ID}/testlookup-{backend,frontend,mcp}:${IMAGE_TAG}`; both variables are required. The images are built on the VM; nothing is pushed unless you push them |
+| Images | Resets every inherited image and source-build definition, making the GCP merge invalid until the final `docker-compose.images.yml` supplies every application and infrastructure digest |
+| Routing | Publishes the frontend's nginx listener on host port 80; backend, MCP, datastores and object storage remain loopback-only |
+| Workers | Keeps `worker`, `worker-children` and `beat` together in the required `async` profile; the installer enables it automatically in GCP mode |
+| Optional profiles | Supports release `demo` and `local-llm` profiles; the former GCP name `ai` remains an alias for `local-llm` |
+| Persistence | Keeps the release stack's `postgres_data`, `mongo_data`, `redis_data`, `minio_data`, Chroma and Ollama volumes |
+| Private application registry | `TESTLOOKUP_IMAGE` can point application images at a private mirror while retaining the authenticated digest; infrastructure images remain at their signed source identities |
 
-Uploads are processed by the Celery workers, so always run the `async` profile. Without it the API accepts files that are never parsed.
+Uploads are processed by the Celery workers. Do not remove the `async` profile from later Compose commands.
 
 ## Sizing
 
@@ -42,68 +50,57 @@ gcloud compute firewall-rules create testlookup-allow-web \
   --target-tags=testlookup-web
 ```
 
-The reserved address keeps the external IP stable across restarts; the frontend has the URL compiled in. Open only 22, 80 and 443: the API (8000), the object store (9000), PostgreSQL (5433) and the MCP server stay unreachable from outside. Restrict `--source-ranges` to your network if you can.
+The reserved address keeps the external IP stable. Open only 22, 80 and 443: the API (8000), MCP server (8002), object store (9000), PostgreSQL (5433), MongoDB and Valkey stay unreachable from outside. Restrict `--source-ranges` to your network if you can.
 
-## Step 2: install Docker and get the code
+## Step 2: install an authenticated release
+
+Connect to the VM:
 
 ```bash
 gcloud compute ssh testlookup-vm --zone=us-central1-a
 ```
 
-On the VM, install Docker Engine and the Compose plugin (2.24.4 or newer, for `!reset`) from Docker's Debian repository ([Docker's instructions](https://docs.docker.com/engine/install/debian/)), add your user to the `docker` group, then:
+Install Docker Engine and the Compose plugin 2.24.4 or newer from [Docker's Debian instructions](https://docs.docker.com/engine/install/debian/). Install a current [GitHub CLI](https://cli.github.com/), then authenticate with `gh auth login` or set `GH_TOKEN` with Contents and Attestations read access to `test-intelligence/testlookup`.
+
+Fetch the immutable bootstrap by its computed Git blob ID. In GCP mode it rejects older installers, selects only a release with the signed `testlookup-gcp-vm-v1` capability and GCP artifacts, verifies and stages those assets, then authenticates the installer from `offline-bundle.yml` on `main`. The bootstrap forces `TL_NO_UP=1`; no selected installer can start containers before the complete staged merge passes the installer checks and you configure the public URL.
 
 ```bash
-sudo apt-get install -y git make
-git clone https://github.com/test-intelligence/testlookup.git
-cd testlookup
-cp .env.gcp-vm.example .env
+(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/d7bc661d3b22a6628cf1d8b008521cacede88261)" && TL_GCP_VM=1 TL_NO_UP=1 bash -c "$installer") &&
+  cd testlookup
 ```
 
-## Step 3: generate secrets
+To install a particular release, export `TL_INSTALLER_VERSION=vX.Y.Z` first. GCP mode rejects `TL_REF=main`, branch names, commits and other untagged inputs even when explicitly selected.
+
+### Private Artifact Registry mirror
+
+If policy requires the application images in Artifact Registry, first copy each published application manifest without changing its bytes, authenticate Docker to the registry, and set the application namespace before invoking the bootstrap:
 
 ```bash
-for name in APP_SECRET_KEY JWT_SECRET_KEY WEBHOOK_SECRET POSTGRES_PASSWORD MONGO_PASSWORD MINIO_SECRET_KEY FLOWER_PASSWORD REDIS_PASSWORD; do
-  echo "$name: $(openssl rand -hex 32)"
-done
+gcloud auth configure-docker us-central1-docker.pkg.dev
+export TESTLOOKUP_IMAGE=us-central1-docker.pkg.dev/PROJECT/REPOSITORY/testlookup
 ```
 
-Keep the output somewhere safe; you paste the values into `.env` in the next step. `APP_SECRET_KEY` encrypts stored integration credentials, so losing it makes them unreadable.
+The installer writes that namespace with the signed backend, frontend and MCP digests into `docker-compose.images.yml`. A missing or differently copied digest fails at pull time; the installer never falls back to a tag. Re-export the same namespace for every upgrade. The signed third-party images are not repointed by this option.
 
-## Step 4: configure `.env`
+## Step 3: configure `.env`
 
-Edit `.env` (`nano .env`) and set:
+The installer generated `.env` with random production secrets and mode `0600`. Keep those values in your secrets store; losing `APP_SECRET_KEY` makes stored integration credentials unreadable. Edit these deployment values:
 
 ```bash
-APP_SECRET_KEY=<your generated key from step 3>
-JWT_SECRET_KEY=<your generated key from step 3>
-WEBHOOK_SECRET=<your generated key from step 3>
-POSTGRES_PASSWORD=<your generated key from step 3>
-MONGO_PASSWORD=<your generated key from step 3>
-MINIO_ACCESS_KEY=testlookup
-MINIO_SECRET_KEY=<your generated key from step 3>
-FLOWER_PASSWORD=<your generated key from step 3>
-REDIS_PASSWORD=<your generated key from step 3>
+CORS_ORIGINS=https://testlookup.example.com
+PUBLIC_BASE_URL=https://testlookup.example.com
+FRONTEND_PUBLISH_ADDR=0.0.0.0
 
-GCP_PROJECT_ID=<your project id>
-IMAGE_TAG=<a tag for this build, e.g. the commit from git rev-parse --short HEAD>
-COMPOSE_FILE=docker-compose.yml:docker-compose.gcp-vm.yml
+# Keep the authenticated files and required workers in every command.
+COMPOSE_FILE=docker-compose.release.yml:docker-compose.gcp-vm.yml:docker-compose.images.yml
 COMPOSE_PROFILES=async
-
-CORS_ORIGINS=http://<VM external IP>
-PUBLIC_BASE_URL=http://<VM external IP>
-VITE_API_BASE_URL=http://<VM external IP>
 ```
 
-Notes:
-
-- `WEBHOOK_SECRET`, `REDIS_PASSWORD`, `GCP_PROJECT_ID`, `IMAGE_TAG`, `COMPOSE_FILE`, `COMPOSE_PROFILES` and `PUBLIC_BASE_URL` are not in the template; add the lines. In production mode the backend refuses to start while `APP_SECRET_KEY`, `JWT_SECRET_KEY` or `WEBHOOK_SECRET` is a placeholder.
-- `COMPOSE_FILE` and `COMPOSE_PROFILES` make a plain `docker compose ...` (and the `make backup` / `make upgrade` scripts) use the override and the worker profile, so you do not have to repeat `-f` and `--profile` flags.
-- `VITE_API_BASE_URL` is the frontend's own address: its nginx proxies `/api/`, `/ws/` and `/webhooks/` to the backend over the internal network, so port 8000 never needs to be public.
-- Leave `APP_ENV=production` and `APP_DEBUG=false` from the template.
+For initial HTTP-only setup, use `http://<VM external IP>` for `CORS_ORIGINS` and `PUBLIC_BASE_URL`, then switch both to the final HTTPS URL before real users or credentials reach the VM. `TRUSTED_PROXY_IPS` defaults to the pinned Compose bridge range; never set it to `*`.
 
 ### Choose how analysis runs
 
-TestLookup is offline-first: the default is a local model served by Ollama, and nothing leaves the VM. The template ships a hosted-provider example instead; for the local default, change the AI lines to:
+The release default uses configured rules and ML behavior without starting local model containers. For Ollama and ChromaDB on this VM, set:
 
 ```bash
 LLM_PROVIDER=ollama
@@ -111,68 +108,97 @@ LLM_MODEL=qwen2.5:7b-instruct
 EMBEDDING_PROVIDER=ollama
 EMBEDDING_MODEL=nomic-embed-text:v1.5
 AI_OFFLINE_MODE=true
-COMPOSE_PROFILES=async,ai
+COMPOSE_PROFILES=async,local-llm
 ```
 
-and pull the models once the stack is running (step 5):
+After the stack starts, pull model data into the persistent Ollama volume:
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:7b-instruct
 docker compose exec ollama ollama pull nomic-embed-text:v1.5
 ```
 
-To use a hosted model provider instead, set `AI_OFFLINE_MODE=false`, `LLM_PROVIDER` (`openai`, `gemini`, `anthropic` or `openrouter`), `LLM_MODEL` and the matching key (`OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY`), and leave the `ai` profile out. Test failure details are then sent to that provider. Without any model, analysis uses the ML and rules engines.
+To use a hosted provider, leave `local-llm` out, set `AI_OFFLINE_MODE=false`, choose `LLM_PROVIDER` and `LLM_MODEL`, and add the matching provider key. Test failure details are then sent to that provider.
 
-## Step 5: start the stack
+For demo projects, add `demo` to the comma-separated `COMPOSE_PROFILES`. Multiple optional profiles may be combined, for example `async,demo,local-llm`. Every profile's image is already covered by the generated digest override even when that profile is not started.
+
+## Step 4: start and verify the stack
+
+The `.env` settings above make plain Compose commands include all three files and the workers. Keep this block as one shell session: `set -euo pipefail` prevents pull or startup after any artifact, build, or digest check fails.
 
 ```bash
-docker compose up -d --build
+set -euo pipefail
+test -s docker-compose.gcp-vm.yml
+test -s docker-compose.images.yml
+rendered="$(docker compose --profile "*" config)"
+if grep -q '^[[:space:]]*build:' <<< "$rendered"; then
+  echo "A source build survived the authenticated GCP merge" >&2
+  exit 1
+fi
+docker compose --profile "*" config --images | awk '
+  NF {
+    count += 1
+    if (!match($0, /@sha256:[0-9a-f]+$/) || RLENGTH != 72) bad = 1
+  }
+  END { if (count == 0 || bad) exit 1 }
+'
+docker compose pull
+docker compose up -d --no-build
 docker compose ps
+docker compose config --images
 ```
 
-The first build takes several minutes. `db-migrate` applies the schema before the backend starts, and `minio-setup` creates the storage buckets. Check readiness from the VM:
+Every line from `docker compose config --images` must end in `@sha256:<64 lowercase hexadecimal characters>`. Omitting `docker-compose.images.yml` now makes the Compose model invalid rather than restoring release tags. If either GCP file is absent, rerun the authenticated bootstrap; do not copy one from a branch or an older source checkout.
+
+Check readiness from the VM:
 
 ```bash
 curl -s http://localhost:8000/health/ready
 ```
 
-The override also runs the `seed-init` service, which loads the demo projects and five demo accounts with random passwords that are never printed (one of them is named `admin`). Delete the demo projects from the UI when you no longer need them.
+The first start applies migrations and creates the `admin` account on a new database. Its generated password is stored in `.env` as `INITIAL_ADMIN_PASSWORD`; the installer never prints the value. Sign in, change the password, then remove that line from `.env`.
 
-## Step 6: create your administrator
-
-```bash
-docker compose exec -e ADMIN_USERNAME=<your user name> -e ADMIN_EMAIL=<your email> backend python /app/scripts/create_admin.py
-```
-
-The script creates an `ADMIN` user, generates a random password when `ADMIN_PASSWORD` is not set, prints it once, and requires a new password at the first sign-in. Use a user name other than `admin`, which the demo seed already took. Sign in at `http://<VM external IP>`.
-
-## Step 7: verify
-
-- Open `http://<VM external IP>` and sign in.
-- Upload a JUnit XML file (Runs → Upload) and wait until the run shows its results.
-- For the API reference and the MCP server, tunnel from your workstation instead of opening ports:
+For the API reference and MCP server, tunnel from your workstation instead of opening their ports:
 
 ```bash
 gcloud compute ssh testlookup-vm --zone=us-central1-a -- -N -L 8000:127.0.0.1:8000 -L 8002:127.0.0.1:8002
 ```
 
-Then browse [localhost:8000/api-docs](http://localhost:8000/api-docs), and point MCP clients at `http://127.0.0.1:8002/sse` with their own `Authorization: Bearer <access token>` header. The MCP container publishes 8002 on the VM's loopback only. Client configuration: [`mcp/README.md`](../../mcp/README.md).
+Browse [localhost:8000/api-docs](http://localhost:8000/api-docs), and point MCP clients at `http://127.0.0.1:8002/sse` with their own `Authorization: Bearer <access token>` header. Client configuration: [`mcp/README.md`](../../mcp/README.md).
 
-## Step 8: add TLS
+## Step 5: add TLS
 
-Before real users or credentials reach the VM, terminate HTTPS in front of port 80: a reverse proxy on the VM (Caddy or nginx with a certificate) or a Google Cloud load balancer. Then set `CORS_ORIGINS`, `PUBLIC_BASE_URL` and `VITE_API_BASE_URL` to the `https://` address and rebuild the frontend with `docker compose up -d --build frontend`. If the proxy runs outside the Docker network, include its address in `TRUSTED_PROXY_IPS` (never `*`).
+Before real users or credentials reach the VM, terminate HTTPS in front of port 80 with a same-host reverse proxy or a Google Cloud load balancer. Set `CORS_ORIGINS` and `PUBLIC_BASE_URL` to the HTTPS address, then recreate the affected services with `docker compose up -d --no-build`. If the proxy connects from outside the Compose network, include only its address or CIDR in `TRUSTED_PROXY_IPS`.
+
+## Upgrades
+
+Back up PostgreSQL, MongoDB and object storage together before an upgrade. Then rerun the same authenticated bootstrap against the existing directory; the installer reuses `.env`, authenticates the new release files and manifest in a private staging directory, regenerates the complete digest override, and validates the merged Compose configuration before replacing containers.
+
+For an existing source deployment, schedule a maintenance window and keep the install directory and its `.env`. After backing up and before staging the release, run `docker compose --profile "*" down` with the existing source configuration to remove the old containers, including Flower. Omitting `--volumes` preserves the data. Run the bootstrap from the parent with `TL_DIR` naming the existing directory, then update `COMPOSE_FILE` and `COMPOSE_PROFILES` as described in [Step 3](#step-3-configure-env). Both Compose roots declare project `testlookup` and use the same PostgreSQL, MongoDB, Valkey, object-store, Chroma and Ollama volume names.
+
+```bash
+set -euo pipefail
+cd ..
+export TL_INSTALLER_VERSION=vX.Y.Z
+# Re-export TESTLOOKUP_IMAGE here when using an application-image mirror.
+(installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/d7bc661d3b22a6628cf1d8b008521cacede88261)" && TL_GCP_VM=1 TL_DIR=testlookup TL_NO_UP=1 bash -c "$installer")
+cd testlookup
+```
+
+After staging succeeds and `.env` selects the authenticated merge, use [Step 4](#step-4-start-and-verify-the-stack) to verify and start the release.
+
+Do not use `git pull`, rebuild an existing checkout, set `IMAGE_TAG`, or edit generated image references during an upgrade. Keep the previous `docker-compose.images.yml` and backup until readiness and one ingest-to-report flow succeed.
 
 ## Operating the VM
 
 | Task | Command |
 |---|---|
-| Logs | `docker compose logs -f backend worker` |
+| Logs | `docker compose logs -f backend worker worker-children beat` |
 | Migration status | `docker compose exec backend alembic current` |
-| Backup | `make backup` (`QUIESCE=1` for a consistent snapshot); copy `backups/` off the VM |
-| Upgrade | `git pull`, set a new `IMAGE_TAG`, then `make upgrade` (rebuilds, migrates, restarts, smoke-tests) |
-| Stop / start | `docker compose stop` / `docker compose up -d`; data stays in the named volumes |
+| Stop / start | `docker compose stop` / `docker compose up -d --no-build` |
+| Release identity | `docker compose config --images` and `/health/version` |
 
-Containers use `restart: unless-stopped`, so they come back when the VM reboots. Data lives in the Docker volumes `postgres_data`, `mongo_data`, `redis_data` and `minio_data`; `docker compose down -v` deletes them. Restore and upgrade details: [Compose guide](deploy-compose.md#backups-restore-and-upgrades).
+Containers use `restart: unless-stopped`, so they return after a VM reboot. Data lives in named Docker volumes; `docker compose down -v` irreversibly deletes it. See the [Compose administration guidance](deploy-compose.md#backups-restore-and-upgrades) for coordinated backups and restores.
 
 ## Cloud Run templates
 

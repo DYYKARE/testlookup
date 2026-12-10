@@ -31,6 +31,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
+from urllib.parse import quote
 
 import structlog
 from sqlalchemy import func, select, update
@@ -59,12 +60,19 @@ from app.agents.fixer.state import (
 from app.db.postgres import AsyncSessionLocal
 from app.models.postgres import FixAttempt
 from app.services import fixer_service
-from app.services.github_urls import github_html_root
 from app.services.llm_cost_reservation import cost_budget_scope
 
 logger = structlog.get_logger("agents.fixer.workflow")
 
 GenerateFn = Callable[..., Awaitable[dict[str, Any]]]
+
+
+def _repository_archive_url(api_base_url: str, repo_owner: str, repo_name: str) -> str:
+    """GitHub archive endpoint on the exact configured API origin."""
+    return (
+        f"{api_base_url.rstrip('/')}/repos/"
+        f"{quote(repo_owner, safe='')}/{quote(repo_name, safe='')}/tarball"
+    )
 
 
 class TerminalDecision:
@@ -166,13 +174,6 @@ async def _kill_switch_tripped(project_id: uuid.UUID, db=None) -> bool:
         return True
 
 
-def _clone_host(api_base_url: Optional[str]) -> str:
-    """HTML/clone host for the integration's API base: github.com only when the
-    API base's hostname IS api.github.com; GitHub Enterprise strips the /api/v3
-    suffix (``github_urls.github_html_root``, shared with commit links)."""
-    return github_html_root(api_base_url)
-
-
 async def _github_ctx(project_id: uuid.UUID) -> Optional[dict[str, Any]]:
     """Load the project's GitHub integration + PAT for PR opening / dispatch.
     None when offline / not configured. Also resolves the repo's real default
@@ -207,7 +208,12 @@ async def _github_ctx(project_id: uuid.UUID) -> Optional[dict[str, Any]]:
             "repo_owner": repo_owner,
             "repo_name": repo_name,
             "pat": pat,
-            "repo_url": f"{_clone_host(api_base_url)}/{repo_owner}/{repo_name}.git",
+            # The Docker runner downloads this archive through the GitHub
+            # integration's connection-pinned transport. Unlike ``git clone``,
+            # it cannot perform an independent DNS lookup outside that policy.
+            "repository_archive_url": _repository_archive_url(
+                api_base_url, repo_owner, repo_name,
+            ),
             "default_branch": default_branch,
         }
     except Exception as exc:  # noqa: BLE001
@@ -385,7 +391,7 @@ async def run_fixer_run(
                         patch=patch,
                         patch_summary=pipeline.summarize_patch(patch),
                         reason=(
-                            "patch touches non-test files: " + ", ".join(offending[:5])
+                            "patch is not a plain change to test files only: " + ", ".join(offending[:5])
                             if offending else "patch touched no files"
                         ),
                     )
@@ -535,14 +541,14 @@ def _build_spec(
         command_template=str(runner_cfg.get("command_template") or "pytest -x {test_selector}"),
         test_selector=candidate.test_name or candidate.test_fingerprint,
     )
-    repo_url = (ghctx or {}).get("repo_url") or ""
     return ValidationSpec(
-        repo_url=repo_url,
+        repo_url="",
         # The repo's REAL default branch (resolved in _github_ctx); "main"
         # only when it could not be determined.
         ref=(ghctx or {}).get("default_branch") or "main",
         patch=patch,
         test_identity=identity,
+        repository_archive_url=(ghctx or {}).get("repository_archive_url"),
         reruns=reruns,
         runner_image=runner_cfg.get("runner_image"),
         workflow_ref=runner_cfg.get("workflow_ref"),

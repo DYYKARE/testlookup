@@ -34,6 +34,15 @@ def store(tmp_path, monkeypatch):
     model_store.reset_sync_clock()
 
 
+async def _put_signed(store, name: str, content: bytes) -> None:
+    """A model in the store as ``publish`` leaves it: the bytes and their signature."""
+    await store.put_object(
+        f"ml-models/{name}{model_store.SIGNATURE_SUFFIX}",
+        model_store.model_signature(name, content).encode("ascii"), content_type="text/plain",
+    )
+    await store.put_object(f"ml-models/{name}", content, content_type="application/octet-stream")
+
+
 def _pod(tmp_path: Path, name: str, monkeypatch) -> Path:
     directory = tmp_path / name
     directory.mkdir()
@@ -87,14 +96,14 @@ async def test_publish_refuses_a_file_that_is_not_a_model_version(store, tmp_pat
 async def test_sync_is_throttled_and_force_bypasses_it(store, tmp_path, monkeypatch):
     _pod(tmp_path, "pod", monkeypatch)
     assert await model_store.sync_down() == []
-    await store.put_object(f"ml-models/{VERSION}", b"m", content_type="application/octet-stream")
+    await _put_signed(store, VERSION, b"m")
     assert await model_store.sync_down() == []  # within the interval
     assert await model_store.sync_down(force=True) == [VERSION]
 
 
 @pytest.mark.asyncio
 async def test_changed_metadata_is_refreshed_and_versions_are_not_refetched(store, tmp_path, monkeypatch):
-    await store.put_object(f"ml-models/{VERSION}", b"m", content_type="application/octet-stream")
+    await _put_signed(store, VERSION, b"m")
     await store.put_object("ml-models/training_metadata.json", b'{"v": 1}')
     pod = _pod(tmp_path, "pod", monkeypatch)
     await model_store.sync_down()
@@ -121,7 +130,7 @@ async def test_disabled_is_a_no_op(store, tmp_path, monkeypatch):
     assert await store.list_objects("ml-models/") == []
     # A version is in the store; a disabled pod still does not pull it.
     other = "flaky_confidence_v20260911_010203.joblib"
-    await store.put_object(f"ml-models/{other}", b"x", content_type="application/octet-stream")
+    await _put_signed(store, other, b"x")
     assert await model_store.sync_down(force=True) == []
     assert not (pod / other).exists()
 
@@ -168,7 +177,10 @@ async def test_the_flaky_trainer_publishes_a_model_another_pod_can_use(store, tm
     assert result["status"] == "trained", result
 
     names = sorted(Path(o["Key"]).name for o in await store.list_objects("ml-models/"))
-    assert names[-1] == "flaky_confidence_v" + result["version"] + ".joblib"
+    assert names[-2:] == [                                       # the model and its signature
+        "flaky_confidence_v" + result["version"] + ".joblib",
+        "flaky_confidence_v" + result["version"] + ".joblib.sig",
+    ]
     assert "flaky_confidence_metadata.json" in names
 
     serving = _pod(tmp_path, "serving-pod", monkeypatch)
@@ -330,7 +342,7 @@ def test_a_failed_write_leaves_no_temp_file_and_keeps_the_old_model(tmp_path, mo
 async def test_sync_does_its_file_io_off_the_event_loop(store, tmp_path, monkeypatch):
     import threading
 
-    await store.put_object(f"ml-models/{VERSION}", b"m", content_type="application/octet-stream")
+    await _put_signed(store, VERSION, b"m")
     _pod(tmp_path, "pod", monkeypatch)
     loop_thread = threading.get_ident()
     threads: list[int] = []
@@ -361,12 +373,14 @@ async def test_a_name_with_a_trailing_newline_is_refused(store, tmp_path, monkey
 
         async def get_object_content(self, key, bucket=None):
             fetched.append(key)
+            if key.endswith(model_store.SIGNATURE_SUFFIX):
+                return model_store.model_signature(VERSION, b"m").encode("ascii")
             return b"m"
 
     fetched: list[str] = []
     monkeypatch.setattr(model_store, "_storage", lambda: Listing())
     assert await model_store.sync_down(force=True) == [VERSION]
-    assert fetched == [f"ml-models/{VERSION}"]
+    assert fetched == [f"ml-models/{VERSION}", f"ml-models/{VERSION}.sig"]   # never the newline name
     assert sorted(p.name for p in pod.iterdir()) == [VERSION]
     assert model_store._is_allowed_name(VERSION + "\n") is False
 
@@ -374,8 +388,8 @@ async def test_a_name_with_a_trailing_newline_is_refused(store, tmp_path, monkey
 @pytest.mark.asyncio
 async def test_one_object_that_fails_does_not_cost_the_others(store, tmp_path, monkeypatch):
     other = "flaky_confidence_v20260911_010203.joblib"
-    await store.put_object(f"ml-models/{VERSION}", b"m", content_type="application/octet-stream")
-    await store.put_object(f"ml-models/{other}", b"f", content_type="application/octet-stream")
+    await _put_signed(store, VERSION, b"m")
+    await _put_signed(store, other, b"f")
     pod = _pod(tmp_path, "pod", monkeypatch)
     original = store.get_object_content
 
@@ -439,3 +453,86 @@ def test_the_sweep_only_touches_temp_files(tmp_path):
         os.utime(tmp_path / name, (old, old))
     assert model_store._sweep_stale_downloads(tmp_path) == [f"{VERSION}.x.download"]
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted(names[:3])
+
+
+# ── a model comes down only with this deployment's signature (a .joblib is a pickle) ──
+
+SIGNED = "classifier_v20261209_000001.joblib"
+
+
+async def _publish(pod: Path, name: str = SIGNED, content: bytes = b"trained-here") -> None:
+    (pod / name).write_bytes(content)
+    await model_store.publish(pod / name)
+
+
+@pytest.mark.asyncio
+async def test_publish_writes_a_signature_beside_the_model(store, tmp_path, monkeypatch):
+    pod_a = _pod(tmp_path, "pod-a", monkeypatch)
+    await _publish(pod_a)
+    signature = await store.get_object_content(f"ml-models/{SIGNED}{model_store.SIGNATURE_SUFFIX}")
+    assert model_store.signature_is_valid(SIGNED, b"trained-here", signature)
+    assert not model_store.signature_is_valid(SIGNED, b"trained-elsewhere", signature)
+    assert not model_store.signature_is_valid("classifier_v20261209_000002.joblib", b"trained-here", signature)
+
+
+@pytest.mark.asyncio
+async def test_a_model_planted_in_the_store_without_a_signature_is_never_written(store, tmp_path, monkeypatch):
+    """Someone who can write to the bucket but not read the application secret."""
+    await store.put_object(f"ml-models/{SIGNED}", b"planted-pickle", content_type="application/octet-stream")
+    pod_b = _pod(tmp_path, "pod-b", monkeypatch)
+    assert await model_store.sync_down(force=True) == []
+    assert not (pod_b / SIGNED).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("forged", [b"", b"00" * 32, b"not hex at all", b"\xff\xfe"])
+async def test_a_model_with_a_wrong_signature_is_never_written(store, tmp_path, monkeypatch, forged):
+    await store.put_object(f"ml-models/{SIGNED}", b"planted-pickle", content_type="application/octet-stream")
+    await store.put_object(f"ml-models/{SIGNED}.sig", forged, content_type="text/plain")
+    monkeypatch.setattr(settings, "ML_MODEL_ALLOW_UNSIGNED", True, raising=False)   # does not admit a WRONG one
+    pod_b = _pod(tmp_path, "pod-b", monkeypatch)
+    assert await model_store.sync_down(force=True) == []
+    assert not (pod_b / SIGNED).exists()
+
+
+@pytest.mark.asyncio
+async def test_a_signed_model_whose_bytes_were_replaced_is_never_written(store, tmp_path, monkeypatch):
+    pod_a = _pod(tmp_path, "pod-a", monkeypatch)
+    await _publish(pod_a)
+    await store.put_object(f"ml-models/{SIGNED}", b"swapped-pickle", content_type="application/octet-stream")
+    pod_b = _pod(tmp_path, "pod-b", monkeypatch)
+    assert await model_store.sync_down(force=True) == []
+    assert not (pod_b / SIGNED).exists()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_model_does_not_cost_the_pod_the_good_one(store, tmp_path, monkeypatch):
+    pod_a = _pod(tmp_path, "pod-a", monkeypatch)
+    await _publish(pod_a)
+    newer = "classifier_v20261210_000001.joblib"
+    await store.put_object(f"ml-models/{newer}", b"planted-pickle", content_type="application/octet-stream")
+    pod_b = _pod(tmp_path, "pod-b", monkeypatch)
+    assert await model_store.sync_down(force=True) == [SIGNED]
+    assert (pod_b / SIGNED).read_bytes() == b"trained-here" and not (pod_b / newer).exists()
+    assert not list(pod_b.glob("*.sig"))                       # the signature object stays in the store
+
+
+@pytest.mark.asyncio
+async def test_the_previous_secret_still_verifies_during_a_rotation(store, tmp_path, monkeypatch):
+    pod_a = _pod(tmp_path, "pod-a", monkeypatch)
+    monkeypatch.setattr(settings, "APP_SECRET_KEY", "old-secret-zqxw")
+    await _publish(pod_a)
+    monkeypatch.setattr(settings, "APP_SECRET_KEY", "new-secret-zqxw")
+    _pod(tmp_path, "pod-b", monkeypatch)
+    assert await model_store.sync_down(force=True) == []       # the old key is unknown: refused
+    monkeypatch.setattr(settings, "APP_SECRET_KEY_PREVIOUS", "old-secret-zqxw")
+    assert await model_store.sync_down(force=True) == [SIGNED]
+
+
+@pytest.mark.asyncio
+async def test_the_upgrade_switch_admits_a_model_published_before_signatures(store, tmp_path, monkeypatch):
+    await store.put_object(f"ml-models/{SIGNED}", b"published-before", content_type="application/octet-stream")
+    _pod(tmp_path, "pod-b", monkeypatch)
+    assert await model_store.sync_down(force=True) == []
+    monkeypatch.setattr(settings, "ML_MODEL_ALLOW_UNSIGNED", True, raising=False)
+    assert await model_store.sync_down(force=True) == [SIGNED]

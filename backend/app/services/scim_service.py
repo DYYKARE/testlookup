@@ -472,6 +472,11 @@ async def scim_update_user(
             from app.services.agent_principal_service import deactivate_agents_of_sponsor
 
             await deactivate_agents_of_sponsor(db, user, actor=None, reason="sponsor deactivated by SCIM")
+            # A deprovisioned person's own credentials go too, in this transaction; the route ends
+            # their live sessions after its commit (``user_lockout.finish_staged``).
+            from app.services import user_lockout
+
+            await user_lockout.stage_for_caller_commit(db, user.id)
         elif not old_active and active:
             changes["reactivated"] = True
 

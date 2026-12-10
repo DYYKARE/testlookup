@@ -54,12 +54,15 @@ async def _assert_fetchable(url: str) -> None:
 def url_host_on_allowlist(url: str, allowlist: Optional[Sequence[str]]) -> bool:
     """Whether the URL's host is on the ADMIN domain allow-list.
 
-    An empty (or absent) list allows every host. Otherwise the host must equal
+    An empty (or absent) list allows every host, unless the deployment
+    requires a list (``KNOWLEDGE_URL_ALLOWLIST_REQUIRED``). Otherwise the host must equal
     a listed domain or be a subdomain of one. The one rule for both places the
     list is applied: creating a URL knowledge source, and fetching it.
     """
     if not allowlist:
-        return True
+        # An operator can make the list mandatory: then an empty one admits
+        # nothing (KNOWLEDGE_URL_ALLOWLIST_REQUIRED, off by default).
+        return not settings.KNOWLEDGE_URL_ALLOWLIST_REQUIRED
     hostname = (urlparse(url).hostname or "").lower()
     return any(hostname == d or hostname.endswith(f".{d}") for d in allowlist)
 

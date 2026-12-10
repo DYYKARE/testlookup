@@ -14,9 +14,11 @@ Exit-code contract (stable, for CI):
   must never silently green a build. Teams that prefer availability over
   strictness can pass ``--fail-open`` (exit 0 with a loud warning on
   infrastructure errors).
-* ``2`` — also when the run cannot be judged yet: it is still in progress
-  (its failures may not have arrived), or it holds zero tests (nothing was
-  ingested). ``--fail-open`` does not change this; ``--allow-partial`` judges
+* ``2`` — also when the run cannot be judged: it is still in progress
+  (its failures may not have arrived), it holds zero tests (nothing was
+  ingested), it has results whose status the server could not interpret, the
+  server rejected some of its results at ingest, or the server closed it as
+  STOPPED. ``--fail-open`` does not change this; ``--allow-partial`` judges
   the run as it is now.
 
 Matching: failures are matched against the manifest primarily by test
@@ -52,7 +54,7 @@ class RunNotReadyError(Exception):
 
 
 def _refuse_a_run_that_is_not_ready(run_id: str, run: dict) -> None:
-    """Refuse a run that is still in progress or holds zero tests.
+    """Refuse a run that is still in progress, holds zero tests, or is not gradable.
 
     Neither has a failed test *yet*, so without this the gate would answer
     "no real failures" and exit 0 for a build whose results have not arrived,
@@ -73,6 +75,39 @@ def _refuse_a_run_that_is_not_ready(run_id: str, run: dict) -> None:
             "is nothing to judge. Check that the results were ingested, or pass "
             "--allow-partial to accept an empty run."
         )
+    # A run the server itself does not grade green must not read as "no real
+    # failures" here. This command only asks for FAILED and BROKEN tests, so
+    # results it cannot see as failures would pass silently: a result whose
+    # status the server could not interpret (stored UNKNOWN), a result the
+    # server rejected at ingest, and a run it closed as STOPPED (nothing
+    # executed, or not every result was interpretable).
+    unknown = _reported_count(run, "unknown_tests")
+    if unknown:
+        raise RunNotReadyError(
+            f"Run {run_id} has {unknown} result(s) whose status the server could "
+            "not interpret, so they are neither passed nor failed. Fix the "
+            "reporter's status values, or pass --allow-partial to ignore them."
+        )
+    rejected = _reported_count(run, "ingestion_rejected_tests")
+    if run.get("ingestion_complete") is False or rejected:
+        raise RunNotReadyError(
+            f"Run {run_id} is incomplete: the server rejected "
+            f"{rejected or 'some'} result(s) at ingest, and a rejected result may "
+            "be a failure. Re-upload the results, or pass --allow-partial to "
+            "judge what was stored."
+        )
+    if status == "STOPPED":
+        raise RunNotReadyError(
+            f"Run {run_id} ended as STOPPED, which the server does not grade as "
+            "passed (nothing executed, or the run was stopped). Pass "
+            "--allow-partial to judge the failures it does hold."
+        )
+
+
+def _reported_count(run: dict, field: str) -> int:
+    """A non-negative count the server reported, or 0 when the field is absent or not a number."""
+    value = run.get(field)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 _POLL_INTERVAL_SECONDS = 5.0
 _PAGE_SIZE = 200
 

@@ -10,16 +10,16 @@ Download Project Export By Ticket
 
 Stream the export the ticket opens, exactly as the Bearer download does, plus ``Referrer-Policy:
 no-referrer``. Every refusal is the 404 ``LINK_GONE`` text; a storage fault before the first byte is a 502
-text. Writes NO SQL.
+text. Writes one audit row (the account the ticket was issued to) before the first byte.
 
-Source: [backend/app/routers/project_data_download.py:234](../../../backend/app/routers/project_data_download.py#L234).
+Source: [backend/app/routers/project_data_download.py:236](../../../backend/app/routers/project_data_download.py#L236).
 
 Dependency chain: `get_db`, `require_project_data_download_ticket.<locals>._check`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-data_job_id: uuid.UUID, db: AsyncSession=Depends(get_db), job: ProjectDataJob=Depends(require_project_data_download_ticket())
+data_job_id: uuid.UUID, request: Request, db: AsyncSession=Depends(get_db), job: ProjectDataJob=Depends(require_project_data_download_ticket())
 ```
 
 ### Declared wire contract
@@ -90,7 +90,7 @@ Get Project Data Job
 
 One export or import job (the page and the CLI poll it). Writes nothing.
 
-Source: [backend/app/routers/project_data.py:331](../../../backend/app/routers/project_data.py#L331).
+Source: [backend/app/routers/project_data.py:332](../../../backend/app/routers/project_data.py#L332).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_data_job_access.<locals>._check`.
 
@@ -170,16 +170,17 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 Download Project Export
 
 Stream a succeeded, unexpired export (``Content-Length`` = the stored size). 409 not an export / not
-ready / failed, 410 expired, 502 when storage cannot give the first byte. Writes NOTHING.
+ready / failed, 410 expired, 502 when storage cannot give the first byte. Writes one audit row (who
+took the archive) before the first byte; the job itself is not changed.
 
-Source: [backend/app/routers/project_data.py:347](../../../backend/app/routers/project_data.py#L347).
+Source: [backend/app/routers/project_data.py:348](../../../backend/app/routers/project_data.py#L348).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_data_job_access.<locals>._check`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-data_job_id: uuid.UUID, db: AsyncSession=Depends(get_db), job: ProjectDataJob=Depends(require_project_data_job_access())
+data_job_id: uuid.UUID, db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user), job: ProjectDataJob=Depends(require_project_data_job_access())
 ```
 
 ### Declared wire contract
@@ -341,7 +342,7 @@ List My Project Imports
 
 The caller's OWN import jobs, newest first. Writes nothing.
 
-Source: [backend/app/routers/project_data.py:450](../../../backend/app/routers/project_data.py#L450).
+Source: [backend/app/routers/project_data.py:457](../../../backend/app/routers/project_data.py#L457).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -426,7 +427,7 @@ Open a parted upload (ADMIN): a NEW import job in ``uploading`` (201), or — th
 caller's existing non-failed job of that ``client_token`` (200, with its received parts or its later
 status). Then the name check (W24's order): 422 ``name_invalid`` / 409 ``name_taken``. Nothing is read.
 
-Source: [backend/app/routers/project_data.py:483](../../../backend/app/routers/project_data.py#L483).
+Source: [backend/app/routers/project_data.py:490](../../../backend/app/routers/project_data.py#L490).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -516,7 +517,7 @@ time limits (202). A repeat on a job already queued / running / finished → 200
 a lost one is the janitor's). 409 ``upload_incomplete`` names the missing parts; 409 ``upload_not_open``
 for a failed / expired upload.
 
-Source: [backend/app/routers/project_data.py:619](../../../backend/app/routers/project_data.py#L619).
+Source: [backend/app/routers/project_data.py:626](../../../backend/app/routers/project_data.py#L626).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_data_job_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -603,7 +604,7 @@ digest → 409 ``part_conflict``. Then the body is counted + hashed (413 ``part_
 ``part_digest_mismatch`` / ``upload_parts_invalid`` — in every case NOTHING is stored), the job row locked
 (``FOR UPDATE``), the part written as ONE object, its receipt recorded, ONE commit.
 
-Source: [backend/app/routers/project_data.py:550](../../../backend/app/routers/project_data.py#L550).
+Source: [backend/app/routers/project_data.py:557](../../../backend/app/routers/project_data.py#L557).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_data_job_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -712,7 +713,7 @@ row exists (413 past 50 MB, nothing stored); a repeated ``client_token`` answers
 reads nothing. Commit, then enqueue; 202. W37 F-2 / F-7 (contract §2.2): the Form fields ``add_members`` /
 ``keep_reviews`` are ``"true"`` when chosen (sent only then); the job stores them only when true.
 
-Source: [backend/app/routers/project_data.py:406](../../../backend/app/routers/project_data.py#L406).
+Source: [backend/app/routers/project_data.py:413](../../../backend/app/routers/project_data.py#L413).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -798,7 +799,7 @@ List Project Exports
 
 The project's exports, newest first; ``total`` counts all of them. Writes nothing.
 
-Source: [backend/app/routers/project_data.py:312](../../../backend/app/routers/project_data.py#L312).
+Source: [backend/app/routers/project_data.py:313](../../../backend/app/routers/project_data.py#L313).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -903,7 +904,7 @@ F-W30-1: ``history_release_id`` (with history, without ``history_days``) must na
 unknown, another project's or deleted alike answer 422 ``history_release_invalid`` (no existence oracle).
 W37 F-2 / F-7: ``include_members`` / ``include_reviews`` (independent of history) are stored only when ticked.
 
-Source: [backend/app/routers/project_data.py:196](../../../backend/app/routers/project_data.py#L196).
+Source: [backend/app/routers/project_data.py:197](../../../backend/app/routers/project_data.py#L197).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -1011,7 +1012,7 @@ access). Writes NOTHING (no job, no object, no cache). An unreachable Mongo / ob
 ``history_release_id`` = the export POST's rule (with history, without ``history_days``, a release of THIS
 project — else 422 ``history_release_invalid``, one body).
 
-Source: [backend/app/routers/project_data.py:247](../../../backend/app/routers/project_data.py#L247).
+Source: [backend/app/routers/project_data.py:248](../../../backend/app/routers/project_data.py#L248).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 

@@ -149,13 +149,21 @@ def test_without_a_public_key_the_signature_is_not_checked(tmp_path):
     assert result.output.strip() == "OK: 3/3 files match; signature not checked (no --public-key)"
 
 
-def test_an_unsigned_pack_passes_unless_a_signature_is_required(tmp_path):
+def test_an_unsigned_pack_fails_against_a_key_unless_allowed(tmp_path):
     blob, _ = _pack(signed=False)
     pack = str(_write(tmp_path, "pack.zip", blob))
     pem = str(_write(tmp_path, "k.pem", _public_pem()))
+    # With a key given, an unsigned pack fails: a signed pack with signature.json
+    # removed and the manifest rebuilt looks exactly like this one.
     plain = _run(pack, "--public-key", pem)
-    assert plain.exit_code == 0
-    assert plain.output.strip() == "OK: 3/3 files match; the pack is unsigned (tamper-evident only)"
+    assert plain.exit_code == 1
+    assert "carries no signature" in plain.output and "--allow-unsigned" in plain.output
+    assert "OK:" not in plain.output
+    allowed = _run(pack, "--public-key", pem, "--allow-unsigned")
+    assert allowed.exit_code == 0
+    assert allowed.output.strip() == "OK: 3/3 files match; the pack is unsigned (tamper-evident only)"
+    no_key = _run(pack)
+    assert no_key.exit_code == 0, "without a key nothing was claimed about a signature"
     required = _run(pack, "--public-key", pem, "--require-signature")
     assert required.exit_code == 1
     assert "unsigned (--require-signature)" in required.output

@@ -417,6 +417,9 @@ def test_admin_delivery_retention(project, role_client, receiver):
         201,
     )
     endpoint = "webhooks/" + hook["id"]
+    # One read, no wait: the API commits before it answers 201, so the
+    # subscription is readable straight away whichever process serves this.
+    assert data(client.get(endpoint))["id"] == hook["id"]
     try:
 
         def received():

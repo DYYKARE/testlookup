@@ -551,7 +551,11 @@ async def _documents(env: Any, project_id: uuid.UUID) -> dict[str, list[dict[str
         ids = keyed[spec.key_map]
         found: list[dict[str, Any]] = []
         for start in range(0, len(ids), 500):
-            cursor = env.mongo[spec.collection].find({spec.key: {"$in": ids[start:start + 500]}})
+            query: dict[str, Any] = {spec.key: {"$in": ids[start:start + 500]}}
+            if spec.export_project_scope:
+                query[spec.project_field] = str(project_id)
+                query.update(dict(spec.export_filter))
+            cursor = env.mongo[spec.collection].find(query)
             found += [doc async for doc in cursor]
         out[spec.collection] = found
     return out
@@ -620,6 +624,8 @@ async def test_the_history_round_trip_copies_every_entity_with_new_ids_and_kept_
 
 
 async def test_every_document_is_copied_with_every_id_rewritten(env, imported):
+    from app.db.mongo import Collections
+    from app.models.postgres import LiveSession
     from app.services.project_export_documents import MONGO_COLLECTIONS
     from tests.integration.project_transfer_seed import expected_document_counts
 
@@ -641,7 +647,53 @@ async def test_every_document_is_copied_with_every_id_rewritten(env, imported):
                 assert doc[spec.project_field] == str(copy)
             for field in (*spec.run_fields, *spec.added_fields):
                 assert doc[field] in runs, (spec.collection, field)   # session_id / the added test_run_id
+    live_docs = copies[Collections.LIVE_EXECUTION_EVENTS]
+    assert all(
+        doc["project_id"] == str(copy)
+        and doc["session_id"] in runs
+        and doc["retention_scope"] == "project_session"
+        for doc in live_docs
+    )
+    async with env.sessions() as db:
+        assert (await db.execute(
+            select(LiveSession.id).where(LiveSession.project_id == copy).limit(1)
+        )).scalar_one_or_none() is None, "credential-bearing live_sessions rows must not be imported"
     assert imported.job.report["history"]["documents"] == {c: len(d) for c, d in copies.items()}
+
+
+async def test_imported_live_history_remains_reachable_by_retention(env, imported):
+    """TestRun ids replace excluded LiveSession rows in the trusted selector."""
+    from app.db.mongo import Collections
+    from app.services import retention_service
+
+    future = datetime.now(timezone.utc) + timedelta(days=3660)
+    cutoffs = {
+        "raw_events": future,
+        "runs": future,
+        "artifacts": future,
+        "audit": future,
+    }
+    async with env.sessions() as db:
+        candidates = await retention_service._collect_candidates(
+            db,
+            imported.copy,
+            cutoffs,
+            now=future,
+        )
+    live_docs = (await _documents(env, imported.copy))[Collections.LIVE_EXECUTION_EVENTS]
+    assert live_docs
+    assert {doc["session_id"] for doc in live_docs} <= set(candidates.raw_live_session_ids)
+    count = await retention_service._mongo_count(
+        env.mongo,
+        Collections.LIVE_EXECUTION_EVENTS,
+        "session_id",
+        candidates.raw_live_session_ids,
+        scope=retention_service._mongo_project_scope(
+            Collections.LIVE_EXECUTION_EVENTS,
+            imported.copy,
+        ),
+    )
+    assert count == len(live_docs)
 
 
 async def test_the_copys_report_cites_the_copys_artifact_so_its_retention_keeps_it(env, imported):
