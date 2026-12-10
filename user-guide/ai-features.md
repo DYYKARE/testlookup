@@ -175,6 +175,8 @@ A run can be analysed more than once (a re-triggered pipeline, a different engin
 
 The diff itself never needs a language model. Its one-paragraph narrative is written by the language model when one is reachable and the project's cost budget allows (labelled **AI narrative**); otherwise it is built from the diff and labelled **deterministic summary**. Viewing the history makes no model call.
 
+**The Comparison Report** on Run Compare is a saved report. Opening a comparison shows it when it exists and never starts a model call. One is written after an analysed ingest (each suite of the run against the previous finished run of that suite on the same branch) and when a user who may trigger analysis clicks **Generate comparison report** (`POST /api/v1/runs/compare/report`: the `analysis.trigger` permission in the project, and `project:write` for a scoped API key). The **Advisory test evidence** panel on the same page makes no model call.
+
 How many versions are kept (by default 20 per run and kind, 10 per test result; version 1 and any version cited by a published decision report are never pruned) is part of the project's retention policy: see [Administration & settings](administration.md). **Export AI history** in a run's ⋯ menu downloads them as JSON; like other AI report exports it goes through the [human review gate](#the-human-review-gate-for-ai-reports) (`409` while enforced and unreviewed).
 
 ## How the ML classifier learns
@@ -191,11 +193,12 @@ Below **50 human labels** (`ML_HUMAN_LABEL_FLOOR`) the ML tier reports itself as
 | Feature | Rules and ML only (default) | Needs a reachable language model |
 |---|---|---|
 | Failure categories, clusters, flaky scores, release verdicts | Yes | — |
+| **Triage evidence** on a failed or broken test result (`QA_ENGINEER` or higher) | Yes. It reads stored classifications and corrections and calls no model | — |
 | A run's Analysis tab | Yes (rules and ML content) | Richer narratives |
 | AI history, version diffs, "vs previous run" | Yes, with a **deterministic summary** | The **AI narrative** of a run-to-run comparison |
 | Root cause (AI) deep investigation | Yes, clustering and evidence (not in **Rules** mode) | Richer per-cluster analysis |
 | Ask AI | — | Yes |
-| Generated test cases (knowledge base) | A stub | Yes |
+| Generated test cases (knowledge base) | — (the request is refused; nothing is saved) | Yes |
 
 On Docker Compose, `make dev-llm` starts the stack with a local model (see [GETTING_STARTED.md](../GETTING_STARTED.md)).
 

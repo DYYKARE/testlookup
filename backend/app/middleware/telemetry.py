@@ -23,6 +23,7 @@ import contextvars
 import re
 import time
 import uuid
+from typing import Optional
 
 import structlog
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -38,6 +39,14 @@ logger = structlog.get_logger("http.access")
 # Readable from any async code within the same request scope.
 REQUEST_ID_CTX: contextvars.ContextVar[str] = contextvars.ContextVar(
     "request_id", default=""
+)
+
+#: ``(client address, user agent)`` of the request being served, or ``None``
+#: outside one. A sign-in records them on the session it opens, so the owner
+#: can tell their devices apart; the address is already the proxy-corrected
+#: one (``TRUSTED_PROXY_IPS``).
+REQUEST_CLIENT_CTX: contextvars.ContextVar[Optional[tuple[Optional[str], Optional[str]]]] = (
+    contextvars.ContextVar("request_client", default=None)
 )
 
 #: What an incoming ``X-Request-ID`` may look like to be trusted (VIZ-210).
@@ -76,6 +85,10 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
 
         # Set correlation ID for non-structlog consumers
         _token = REQUEST_ID_CTX.set(request_id)
+        _client_token = REQUEST_CLIENT_CTX.set((
+            request.client.host if request.client else None,
+            request.headers.get("User-Agent"),
+        ))
 
         # Bind context — all log calls in the same async context will carry these fields
         structlog.contextvars.clear_contextvars()
@@ -90,6 +103,7 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
         except Exception:
             structlog.contextvars.clear_contextvars()
             REQUEST_ID_CTX.reset(_token)
+            REQUEST_CLIENT_CTX.reset(_client_token)
             raise
 
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -106,4 +120,5 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
         response.headers["X-Request-ID"] = request_id
         structlog.contextvars.clear_contextvars()
         REQUEST_ID_CTX.reset(_token)
+        REQUEST_CLIENT_CTX.reset(_client_token)
         return response

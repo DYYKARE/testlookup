@@ -51,8 +51,10 @@ _DISPATCH_RESPONSES: dict[int | str, dict[str, Any]] = {
     503: {
         "description": (
             "Upload admission or queue confirmation unavailable. If Location and "
-            "X-Upload-Task-ID are present, processing may still start: poll the "
-            "existing upload before resubmitting."
+            "X-Upload-Task-ID are present, the upload was recorded and processing may "
+            "still start: poll that upload, or repeat the identical request with the "
+            "same Idempotency-Key. Do not send it as a new upload. Without those "
+            "headers nothing was recorded."
         ),
         "headers": {
             "Location": {"description": "Existing upload status URL, when dispatch is unconfirmed", "schema": {"type": "string"}},
@@ -253,7 +255,11 @@ async def ingest_batch(
     payload: IngestPayload,
     idempotency_key: str | None = Header(
         None, alias="Idempotency-Key", max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
-        description="Reuse for identical logical upload retries within receipt retention.",
+        description=(
+            "Optional. Repeat the identical request with the same key to get the first upload's "
+            "task_id and run_id back instead of a second run. The same key with different content or "
+            "metadata answers 409. Remembered while the upload's receipt is kept."
+        ),
     ),
     db: AsyncSession = Depends(get_db),
     auth: tuple[User, None] = Depends(get_api_key_context),
@@ -554,7 +560,11 @@ async def ingest_file(
     run_context: str = Form(None, max_length=16384),
     idempotency_key: str | None = Header(
         None, alias="Idempotency-Key", max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
-        description="Reuse for identical logical upload retries within receipt retention.",
+        description=(
+            "Optional. Repeat the identical request with the same key to get the first upload's "
+            "task_id and run_id back instead of a second run. The same key with different content or "
+            "metadata answers 409. Remembered while the upload's receipt is kept."
+        ),
     ),
     db: AsyncSession = Depends(get_db),
     auth: tuple[User, None] = Depends(get_api_key_context),
@@ -788,18 +798,23 @@ async def ingest_file(
 @router.get(
     "/uploads/{task_id}",
     response_model=UploadStatusResponse,
-    summary="Poll the status of an uploaded report's async processing",
+    summary="Read an upload's receipt: the processing status of a file upload or JSON batch",
 )
 async def get_upload_status(
     task_id: str,
     db: AsyncSession = Depends(get_db),
     auth: "tuple[User, uuid.UUID | None]" = Depends(get_api_key_context),
 ):
-    """Return the async parse/ingest status for an upload task.
+    """Return the receipt of a file upload or a JSON batch.
 
-    Project-scoped: 404 if unknown/expired, 403 if the caller can't access the
-    run's project (so a leaked/guessed task_id can't reveal another tenant's
-    run).
+    `state` is pending, parsing, ingesting, succeeded or failed; the last two are
+    final. `payload_state` and the three timestamps are null for a task queued
+    before upload receipts existed.
+
+    Any member of the receipt's project may read it. 404: unknown or expired.
+    403: not a member, or a key bound to another project (so a leaked or guessed
+    task_id cannot reveal another tenant's run). Revoking the key that sent the
+    upload does not remove the receipt.
     """
     from app.services import upload_status
 

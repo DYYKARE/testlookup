@@ -202,6 +202,7 @@ async def get_freshness(
 @router.post(
     "/connectors/test",
     response_model=ConnectorTestResult,
+    summary="Test the deployment's connector for one knowledge source type",
     dependencies=[Depends(require_role(UserRole.QA_ENGINEER))],
 )
 async def test_connector(
@@ -209,6 +210,16 @@ async def test_connector(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_active_user),
 ):
+    """Test the deployment's connector for one source type.
+
+    Needs QA Engineer or higher and Knowledge RAG enabled for at least one
+    project. While `AI_OFFLINE_MODE` is on, `jira_issue`, `jira_epic` and
+    `confluence_page` answer `success=false` with `error="offline_mode"` before
+    any credential is read or call is made, and a URL type answers that URL
+    fetches are disabled in offline mode. `uploaded_document` probes the
+    configured document storage and answers `storage_unavailable` or
+    `storage_timeout` when the probe fails.
+    """
     # Deployment-wide: a connector is the install's, not one project's, so
     # it may be tested while RAG is on for any project (allow-lists apply
     # to the project-scoped endpoints, not to this one).

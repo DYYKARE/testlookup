@@ -49,15 +49,15 @@ sequenceDiagram
   participant DB as Database
   C->>A: POST results
   A->>A: authenticate + validate
+  A->>Q: record the upload, enqueue
   A-->>C: 202 Accepted
-  A->>Q: enqueue
   Q->>W: dispatch
   W->>DB: parse, normalise, persist
   W->>DB: finalise run
   W->>Q: enqueue analysis
 ```
 
-**In words:** the API accepts and validates, returns 202 immediately, and queues the work. A worker parses and persists, finalises the run, and queues analysis. Nothing slow happens in the request.
+**In words:** the API validates, records the upload, queues the work and returns 202. A worker parses and persists, finalises the run, and queues analysis. Nothing slow happens in the request.
 
 ## Analysis path
 

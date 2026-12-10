@@ -158,3 +158,4 @@ Quarantined tests (see [FLAKY_INTELLIGENCE.md](./FLAKY_INTELLIGENCE.md)) are exc
 - **`/releases`** — gate status per tracked release.
 - **`/policies`** — the editor for thresholds, weights, rules, and pass-rate bands.
 - **MCP / REST** — the same verdict payloads, for CI pipelines that block on the gate.
+- **Advisory evidence** — `GET /api/v1/releases/{release_id}/gate/evidence` and `testlookup release evidence` compare a release's stored decision with the runs it names, for one commit, environment and suite list (`services/release_advisory_evidence.py`). Read-only: nothing is evaluated or recorded. See [Release gates](../user-guide/release-gates.md#check-build-scope-with-advisory-evidence).

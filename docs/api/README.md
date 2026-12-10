@@ -71,7 +71,7 @@ Accepted ingestion response shape (IDs below are illustrative):
 {"status":"accepted","run_id":"00000000-0000-0000-0000-000000000002","task_id":"00000000-0000-0000-0000-000000000003","total_results":1}
 ```
 
-`total_results` at acceptance is not proof of durable accepted rows. For file uploads follow the returned task ID; JSON batch ingestion has a separate worker path. A just-accepted run may not yet exist for a read.
+`total_results` at acceptance is not proof of durable accepted rows. Follow the returned task ID at `GET /api/v1/ingest/uploads/{task_id}`, for a file upload and for a JSON batch alike. A just-accepted run may not yet exist for a read.
 
 ```bash
 curl --fail-with-body "$TL_URL/api/v1/ingest/uploads/$TL_TASK_ID" \
@@ -103,7 +103,7 @@ Use the [Reports domain](../reference/api/reports.md) for PDF/evidence/share req
 
 FastAPI errors commonly use `{"detail": ...}`; `detail` may be a string, object or validation list. SCIM uses its own error format and binary/SSE responses have different bodies. The domain pages include direct handler `HTTPException` branches, but service/dependency/middleware errors can add outcomes. Endpoints that return unstructured dicts have response fields OpenAPI cannot fully document.
 
-Pagination/filter names and maximum limits are endpoint-specific; read their parameter schemas. Repeated query arrays use `?field=a&field=b`, not Axios-style brackets. Time ranges, release filters and environment semantics affect denominators. Retrying an arbitrary POST is unsafe unless the endpoint supplies an idempotency contract; ingestion identity is not a global API idempotency key.
+Pagination/filter names and maximum limits are endpoint-specific; read their parameter schemas. Repeated query arrays use `?field=a&field=b`, not Axios-style brackets. Time ranges, release filters and environment semantics affect denominators. Retrying an arbitrary POST is unsafe unless the endpoint supplies an idempotency contract. The two ingest routes do: send an `Idempotency-Key` header and repeat the identical request to get the same `task_id` and `run_id` back ([upload publication and recovery](../operations/upload-dispatch-recovery.md)). That key covers those two routes only; it is not a global API idempotency key.
 
 ## Streaming and operational routes
 

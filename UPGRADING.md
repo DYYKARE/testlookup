@@ -47,6 +47,12 @@ uploads until all ingestion workers and the API report the candidate revision.
 Keep PostgreSQL connections in direct or session mode and allocate at least two
 connections per ingestion worker child. [Upload dispatch and recovery](docs/operations/upload-dispatch-recovery.md).
 
+### Uploads, reads after a create, and live run lists
+
+- **Uploads.** `POST /api/v1/ingest` and `POST /api/v1/ingest/file` take an optional `Idempotency-Key` header; the same key with different content answers 409. When the queue write cannot be confirmed they answer 503 with `Location`, `X-Upload-Task-ID` and `X-Upload-Run-ID`: poll that task, or repeat the identical keyed request, and do not upload again. A client that treats every 503 as "nothing happened" can create a duplicate run.
+- **Reads after a create.** A request's database changes are committed before its response starts, so a read made straight after a create no longer answers 404. A commit that fails answers 500 where the request used to report success.
+- **Live run test list.** `GET /api/v1/runs/{run_id}/tests` on a run that is still streaming also lists the tests still in the live buffer, after the stored ones, and `total` counts both.
+
 ### Check `.env` if you installed the release images by hand
 
 The by-hand steps in `docker-compose.release.yml`, the offline bundle's "Next
@@ -547,6 +553,7 @@ as `actor_name_recorded`.
 - **Kubernetes RBAC:** the base no longer renders `Role/testlookup-pod-reader` and `RoleBinding/testlookup-pod-reader-binding`. `kubectl apply -k` does not delete objects it no longer renders, so remove them once: `kubectl -n <namespace> delete rolebinding testlookup-pod-reader-binding; kubectl -n <namespace> delete role testlookup-pod-reader`. If you had saved a token of `testlookup-sa` itself as the integration's Service Account Token to read pods in TestLookup's own namespace, create a dedicated reader account first (`docs/operations/integrations.md`).
 - **Security baseline:** nothing changes unless you set `SECURITY_BASELINE=strict`. Before you do, read the report at `GET /api/v1/settings/security-posture` as an administrator: every `fail`, and every `warn` whose `strict` field is true, would stop the next start.
 - **Personal notification webhooks (migration `0270`):** the two webhook columns of `notification_preferences` become `TEXT` and their values are encrypted with `APP_SECRET_KEY` by the first hourly maintenance run after the upgrade (500 preferences per run). API clients: `GET /api/v1/notifications/preferences` returns the URL fields as null with `*_webhook_set` and `*_webhook_host` beside them, and a `PUT` or `POST` that sends a null URL now keeps the saved webhook; send an empty string to remove it. After a downgrade the earlier release cannot read an encrypted value and treats that preference as having no webhook of its own until its owner saves the URL again.
+- **Sessions (migration `0271`):** five nullable columns and one index are added to `refresh_token_records`; nothing is backfilled. A session open at the upgrade appears in its owner's list without an address or browser until that device signs in again. The sign-in's client address and user agent are now stored with the session and are deleted with it (sign-out, expiry clean-up, account erasure).
 - **Live runs during the upgrade** keep sending: a session opened by the earlier release is still accepted and can still be revoked. After a rollback to the earlier release, sessions opened by this one are refused and the runner opens a new session.
 
 ### Development starts need real secrets

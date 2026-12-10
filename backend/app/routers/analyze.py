@@ -265,7 +265,7 @@ async def get_existing_analysis(
     "/analyze/{test_case_id}/triage-evidence",
     response_model=TriageEvidenceResponse,
     dependencies=[Depends(require_role(UserRole.QA_ENGINEER))],
-    summary="Review retained evidence for a failed test without running analysis",
+    summary="Read stored triage evidence for a failed or broken test (no analysis run)",
 )
 async def get_triage_evidence(
     test_case_id: UUID,
@@ -273,7 +273,19 @@ async def get_triage_evidence(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ) -> TriageEvidenceResponse:
-    """Keep triage evidence scoped to the same role and project as analysis."""
+    """
+    Return what is already stored about a failed or broken test: its current
+    result and classification, the newest human correction and up to three
+    prior analyses of the same test (same fingerprint) in the same project.
+    Read-only: it starts no analysis and calls no model.
+
+    Needs QA_ENGINEER or higher and membership of the test's project (403
+    otherwise). Returns 404 for an unknown test and 422 for a test that is
+    not FAILED or BROKEN. When the history cannot be read the response is
+    still 200, with `history_status` `unavailable` and no sources. The
+    response is sent with `Cache-Control: private, no-store`.
+    """
+    # Triage evidence is scoped to the same role and project as analysis.
     authorized = await resolve_authorized_test_case(db, current_user, test_case_id)
     test_case = cast(TestCase, authorized.test_case)
     if test_case.status not in (TestStatus.FAILED, TestStatus.BROKEN):

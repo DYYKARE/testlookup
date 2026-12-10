@@ -80,7 +80,7 @@ Every test result in the run. Filter chips (**All**, **failed**, **broken**, **p
 
 Click a row to open the test beside the list, with **Previous failure** / **Next failure** to step through the failures on the page and **Open full page** for the test result page. The address carries the open test (`?test=`), so a refresh or a shared link opens it again, and **Back** closes it. Ctrl- or ⌘-click opens the full page directly.
 
-While a run is still streaming, the list is read from the live buffer, so it matches what **Live** shows. If a live run shows no tests, **Recover from buffer** asks the server to rebuild them.
+While a run is still streaming, the list shows the tests already stored, then the tests still in the live buffer, and its count covers both, so it matches what **Live** shows. If a live run shows no tests, **Recover from buffer** asks the server to rebuild them.
 
 ### Analysis
 
@@ -166,7 +166,7 @@ Open a test from the Tests tab (**Open full page**) to reach `/runs/<run id>/tes
   - **Confirm** records that the analysis was right; **Correct** opens **Correct classification**, where you pick the right category (Flaky, Product Bug, Infrastructure, Test Data, Automation Defect) and **Record correction**. Corrections are kept alongside the original and are applied the next time the same test is analysed. See [Investigating failures](/docs/failure-analysis#correcting-a-classification).
   - When the result needs human review, a review control (**Pending Human Review**, **Reviewed**, **Defect filed**, **False positive**, **Reproducible**) records what a person concluded.
   - **Create Jira Defect** files a ticket when the project has a Jira project key configured and the result does not need review first. Once filed, it becomes **View Jira Ticket**.
-- Three tabs: **History** (this test's recent runs, oldest to newest, its flakiness, and **Cross-run step flakiness**: which step flips between pass and fail across runs, for step-based tests), **Steps**, and **Details** (result id, run, time, severity, feature, owner, failure category).
+- Tabs: **History** (this test's recent runs, oldest to newest, its flakiness, and **Cross-run step flakiness**: which step flips between pass and fail across runs, for step-based tests), **Steps**, **Details** (result id, run, time, severity, feature, owner, failure category) and **HTTP exchanges** (see [Capturing HTTP exchanges](/docs/ingestion#capturing-http-exchanges)). A failed or broken result also has **Similar failures** (see [Search and discovery](/docs/search#similar-failures)) and, for a QA engineer or higher, **Triage evidence** (see [Investigating failures](/docs/failure-analysis#review-triage-evidence)). The test opened beside the Tests list has **History**, **Steps** and **Details**, and **Triage evidence** on a failed or broken result.
 
 ## Comparing two runs
 
@@ -177,9 +177,9 @@ Open a test from the Tests tab (**Open full page**) to reach `/runs/<run id>/tes
 
 The result leads with what changed: **Pass rate**, **Failed tests**, **New failures** and **Duration** for each side, a **Comparison Report** (key differences, new risks, actions and, when the two runs' analyses differ, **Analysis changes**), an **Analysis** section, and **Status changes** — how many tests moved from one status to another.
 
-The Comparison Report is written the first time a QA engineer or above opens the comparison, and saved. A configured language model writes it; when no model answers, its answer cannot be read, or the model budget is spent, TestLookup writes it from the run diff alone and its subtitle ends **deterministic fallback**. A Viewer or Tester sees it once it exists; until then the page says that no report exists for these runs yet, and opening the comparison does not start a model call.
+The Comparison Report is shown when one is saved for the two runs. Opening a comparison never writes one and never starts a model call, whatever your role. When a run is ingested with analysis on, TestLookup writes one for each of its suites against the previous finished run of that suite on the same branch, so **Compare latest** usually has one. For any other pair the page says **No comparison report exists for these runs yet.** A QA engineer or above, a release manager or a developer then has **Generate comparison report**; everyone else reads "A user with analysis permission in this project can request one." A report that takes longer than 60 seconds is queued and appears on the page when it is ready. A configured language model writes it; when no model answers, its answer cannot be read, or the model budget is spent, TestLookup writes it from the run diff alone and its subtitle ends **deterministic fallback**.
 
-**Analysis** puts the two runs' analyses side by side (**Baseline** on the left, **Target** on the right): the verdict and risk, the engine and model that produced each (**deterministic** when no language model did), the failure categories and the top suggested root causes. Under them, what changed between the two analyses, the same way as the Analysis tab's **vs previous run**, and the label of the narrative (**AI narrative** or **deterministic summary**). Two runs of different projects are not compared. Click a flow to filter the table to those tests. Filter chips narrow the table to **New failures**, **Regressed**, **Still failing**, **Duration spikes**, **Fixed**, **New tests**, **Removed** or **Renamed**.
+**Analysis** puts the two runs' analyses side by side (**Baseline** on the left, **Target** on the right): the verdict and risk, the engine and model that produced each (**deterministic** when no language model did), the failure categories and the top suggested root causes. Under them, what changed between the two analyses, the same way as the Analysis tab's **vs previous run**, and the label of the narrative (**AI narrative** or **deterministic summary**). Under **Analysis**, the **Advisory test evidence** panel loads on request: see [Advisory test evidence](#advisory-test-evidence). Two runs of different projects are not compared. Click a flow to filter the table to those tests. Filter chips narrow the table to **New failures**, **Regressed**, **Still failing**, **Duration spikes**, **Fixed**, **New tests**, **Removed** or **Renamed**.
 
 The comparison is in the address (`/runs/compare?mode=manual&left=<run id>&right=<run id>&suite=<suite>`), so you can share it.
 
@@ -230,13 +230,29 @@ The **Build history** callout names the last green run by its build number (`The
 
 ## Advisory test evidence
 
-In **Runs → Compare**, select **Load advisory evidence** after choosing a baseline and a target. An eligible baseline finished before the target, and both runs have complete accepted results from the same project, branch and recorded environment. Recorded CI provider, repository and job fields must match across the pair when supplied. For a whole-run comparison, at least one observed suite must match. A missing suite signal also needs a shared named CI job. An empty target for an explicitly chosen suite needs a shared Jenkins job and another observed suite in common.
+In **Runs → Compare**, once a comparison is on screen, the **Advisory test evidence** panel sits under **Analysis**. Nothing is read until you click **Load advisory evidence** (afterwards **Refresh advisory evidence**). Anyone who can open both runs can load it, a Viewer included. It reads stored results and recorded events: it changes nothing and makes no model call.
 
-TestLookup compares stored test identities within their recorded suites and shows baseline, target and matched test counts. The signals distinguish new skips, missing results, missing suites, producer-reported retries that ended in a pass, recorded quarantine approvals and releases, and confirmed catalog retirements. A missing result can reflect a rename or a change in the pipeline's test selection. Quarantine events identify recorded actions between run finish times. Check the linked run evidence to determine whether the runner applied them.
+**When a pair is eligible.** The baseline finished before the target. Both runs are in the same project, on the same recorded branch and environment, with ingestion complete and the same recorded CI provider, repository and job (a value recorded on only one of the two runs counts as a difference). The results stored for each run must add up to the run's own totals, every result needs a suite and a unique test identity, and a run may hold at most 5,000 results. A whole-run comparison needs at least one suite found in both runs. A baseline suite with no results in the target is reported only when both runs name the same CI job and share another suite; otherwise the answer is insufficient evidence.
 
-Select a signal to inspect its contributing results and review check. Choose a disposition and preview the evidence brief. **Copy evidence brief** checks access again and copies the reviewed signal, disposition, application IDs, available full commit SHAs, counts, and observed and expected outcomes. Review the refreshed evidence if it changes before copying.
+When a check fails the panel reads **Insufficient evidence.** and the reason, for example "Choose two runs from the same environment." or "The retained results do not reconcile with the run totals.", with no signals and no counts. "No advisory signals were observed in this scope." means the pair was eligible and none of the signals below was found.
 
-**Insufficient evidence** appears when the run scope or retained results cannot support the comparison. Choose matching runs or builds with fewer recorded tests if you reach the evidence limit. **No advisory signals** means the eligible stored evidence contained none of the tracked signals.
+For an eligible pair the panel shows the counts it compared (`42 baseline tests, 41 target tests, 41 matched.`; matched means the same test in the same suite in both runs) and at most 50 signals with the total (`Showing 50 of 63 recorded signals.`):
+
+| Signal | Meaning |
+|---|---|
+| **New skip** | The same test in the same suite was not skipped in the baseline and is skipped in the target |
+| **Missing test result** | A baseline test has no result in the target, while its suite has other results there. A rename, a suite move, or a change in sharding or test selection can explain it |
+| **Missing suite results** | A baseline suite has no results at all in the target. One signal per suite, with the number of tests affected |
+| **Passed after a retry** | The target result passed, and the reporter recorded at least one retry and marked the result as flaky in that run. It appears only when the reporter sends retry data |
+| **Quarantine approved** | A quarantine of the test was approved after the baseline finished and no later than the target finished |
+| **Quarantine released** | A person released a quarantine of the test in the same interval. A release made automatically by the quarantine policy is not listed |
+| **Confirmed inventory retirement** | A baseline test missing from the target had its retirement confirmed in the test catalog in the same interval. The missing result or suite is still listed |
+
+Quarantine and retirement signals are recorded actions, not proof of what the test runner did: check the linked results.
+
+**Review one signal.** Click a signal to see its recorded results (`PASSED / SKIPPED`), the time of a recorded event, reported retries, the number of affected tests, a **Review check**, and **Open baseline result** / **Open target result** (**Open sample baseline result** for a missing suite). Choose a **Reviewer disposition**: **Needs investigation**, **Expected change** or **False positive**. The disposition is not saved in TestLookup. It is written into the brief you copy and is cleared when you pick another signal or refresh the evidence.
+
+**Copy evidence brief** is available once a disposition is chosen and the preview is shown. It reads the evidence again first, which checks your access again. If the evidence changed, the panel says "Evidence changed. Review it again before copying." and copies nothing; if it can no longer be read, "Advisory evidence is unavailable. Check access or try again." The brief is plain text: the signal, your disposition, the project ID, whether the scope was the selected suite or the whole run, both run IDs, each run's full commit SHA when one was recorded, the three counts, the test result IDs, the recorded facts above, and fixed **Observed**, **Expected** and **Review check** sentences for that kind of signal. It never contains suite, test, branch or environment names, logs or stack traces.
 
 ## A red-build routine
 

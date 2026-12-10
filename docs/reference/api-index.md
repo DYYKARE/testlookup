@@ -119,7 +119,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/analytics/trend-summary` | Get Trend Summary | [Analytics](api/analytics.md) |
 | POST | `/api/v1/analyze` | Analyze Test Case | [AI Analysis](api/ai-analysis.md) |
 | GET | `/api/v1/analyze/{test_case_id}` | Fetch existing AI analysis for a test case (no re-run) | [AI Analysis](api/ai-analysis.md) |
-| GET | `/api/v1/analyze/{test_case_id}/triage-evidence` | Review retained evidence for a failed test without running analysis | [AI Analysis](api/ai-analysis.md) |
+| GET | `/api/v1/analyze/{test_case_id}/triage-evidence` | Read stored triage evidence for a failed or broken test (no analysis run) | [AI Analysis](api/ai-analysis.md) |
 | GET | `/api/v1/audit-dashboard/categories` | List Categories | [Audit Dashboard](api/audit-dashboard.md) |
 | GET | `/api/v1/audit-dashboard/events` | List Audit Events | [Audit Dashboard](api/audit-dashboard.md) |
 | GET | `/api/v1/audit-dashboard/export` | Export Audit Events | [Audit Dashboard](api/audit-dashboard.md) |
@@ -147,6 +147,8 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/api/v1/auth/password/reset` | Reset Password | [Authentication](api/authentication.md) |
 | POST | `/api/v1/auth/refresh` | Refresh Tokens | [Authentication](api/authentication.md) |
 | POST | `/api/v1/auth/register` | Register | [Authentication](api/authentication.md) |
+| GET | `/api/v1/auth/sessions` | List My Sessions | [Authentication](api/authentication.md) |
+| DELETE | `/api/v1/auth/sessions/{sign_in_id}` | End My Session | [Authentication](api/authentication.md) |
 | GET | `/api/v1/auth/users` | List Users | [Authentication](api/authentication.md) |
 | GET | `/api/v1/billing/overview` | Billing Overview | [LLM Cost Budget](api/llm-cost-budget.md) |
 | GET | `/api/v1/canonical-test-cases` | List Canonical Cases | [Test Suites](api/test-suites.md) |
@@ -223,7 +225,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/identity/sync-status` | Get Identity Sync Status | [Identity & Audit](api/identity-audit.md) |
 | POST | `/api/v1/ingest` | Ingest test results (JSON batch) | [Ingest](api/ingest.md) |
 | POST | `/api/v1/ingest/file` | Upload test result file (JUnit/TestNG XML, Allure/Cypress/Playwright JSON) | [Ingest](api/ingest.md) |
-| GET | `/api/v1/ingest/uploads/{task_id}` | Poll the status of an uploaded report's async processing | [Ingest](api/ingest.md) |
+| GET | `/api/v1/ingest/uploads/{task_id}` | Read an upload's receipt: the processing status of a file upload or JSON batch | [Ingest](api/ingest.md) |
 | POST | `/api/v1/ingest/uploads/{task_id}/cleanup` | Remove a terminal upload's temporary queued payload | [Ingest](api/ingest.md) |
 | POST | `/api/v1/ingest/uploads/{task_id}/retry` | Resume a retained upload using its original identity | [Ingest](api/ingest.md) |
 | GET | `/api/v1/integration-health/history/{provider}` | Get Provider History | [Integration Health](api/integration-health.md) |
@@ -238,7 +240,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | DELETE | `/api/v1/keys/{key_id}` | Revoke Api Key | [API Keys](api/api-keys.md) |
 | GET | `/api/v1/knowledge-sources` | List Knowledge Sources | [Knowledge Sources](api/knowledge-sources.md) |
 | POST | `/api/v1/knowledge-sources` | Create Knowledge Source | [Knowledge Sources](api/knowledge-sources.md) |
-| POST | `/api/v1/knowledge-sources/connectors/test` | Test Connector | [Knowledge Sources](api/knowledge-sources.md) |
+| POST | `/api/v1/knowledge-sources/connectors/test` | Test the deployment's connector for one knowledge source type | [Knowledge Sources](api/knowledge-sources.md) |
 | GET | `/api/v1/knowledge-sources/governance/confluence-spaces` | Get Confluence Space Scope | [Knowledge Sources](api/knowledge-sources.md) |
 | PUT | `/api/v1/knowledge-sources/governance/confluence-spaces` | Update Confluence Space Scope | [Knowledge Sources](api/knowledge-sources.md) |
 | GET | `/api/v1/knowledge-sources/governance/domain-allowlist` | Get Domain Allowlist | [Knowledge Sources](api/knowledge-sources.md) |
@@ -466,7 +468,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/releases/{release_id}/gate` | Get Release Gate | [Releases](api/releases.md) |
 | GET | `/api/v1/releases/{release_id}/gate/baseline` | Get Release Gate Baseline | [Releases](api/releases.md) |
 | POST | `/api/v1/releases/{release_id}/gate/evaluate` | Evaluate Release Gate | [Releases](api/releases.md) |
-| GET | `/api/v1/releases/{release_id}/gate/evidence` | Get Release Advisory Evidence | [Releases](api/releases.md) |
+| GET | `/api/v1/releases/{release_id}/gate/evidence` | Read advisory evidence for a release's stored gate decision | [Releases](api/releases.md) |
 | POST | `/api/v1/releases/{release_id}/outcomes` | Mark Release Outcome | [Releases](api/releases.md) |
 | POST | `/api/v1/releases/{release_id}/phases` | Add Phase | [Releases](api/releases.md) |
 | POST | `/api/v1/releases/{release_id}/phases/bulk` | Create Release Phases Bulk | [Releases](api/releases.md) |
@@ -501,7 +503,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/runs/ai-verdicts` | Run Ai Verdicts | [Test Runs](api/test-runs.md) |
 | GET | `/api/v1/runs/branches` | List Run Branches | [Test Runs](api/test-runs.md) |
 | GET | `/api/v1/runs/compare` | Compare Two Runs | [Run Compare](api/run-compare.md) |
-| GET | `/api/v1/runs/compare/advisory` | Compare Run Advisory | [Run Compare](api/run-compare.md) |
+| GET | `/api/v1/runs/compare/advisory` | Read advisory evidence for two runs: skips, missing results, retries and recorded lifecycle changes | [Run Compare](api/run-compare.md) |
 | GET | `/api/v1/runs/compare/latest` | Compare Latest Suite Runs | [Run Compare](api/run-compare.md) |
 | POST | `/api/v1/runs/compare/report` | Generate Run Compare Report | [Run Compare](api/run-compare.md) |
 | GET | `/api/v1/runs/failed-ids` | List Failed Run Ids | [Test Runs](api/test-runs.md) |
@@ -536,7 +538,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/runs/{run_id}/summary` | Get Run Summary By Mode | [Run Intelligence](api/run-intelligence.md) |
 | GET | `/api/v1/runs/{run_id}/suspects` | Get Run Suspects | [Commit Attribution](api/commit-attribution.md) |
 | GET | `/api/v1/runs/{run_id}/test-health` | Get Test Health | [Test Health](api/test-health.md) |
-| GET | `/api/v1/runs/{run_id}/tests` | List Test Cases | [Test Runs](api/test-runs.md) |
+| GET | `/api/v1/runs/{run_id}/tests` | List a run's tests | [Test Runs](api/test-runs.md) |
 | GET | `/api/v1/runs/{run_id}/tests/{test_id}` | Get Test Case | [Test Runs](api/test-runs.md) |
 | GET | `/api/v1/runs/{run_id}/tests/{test_id}/ai-history` | Get Test Ai History | [AI History](api/ai-history.md) |
 | GET | `/api/v1/runs/{run_id}/tests/{test_id}/history` | Get Test Case History Endpoint | [Test Runs](api/test-runs.md) |
@@ -661,11 +663,11 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/test-cases/{test_case_id}/review` | Get Test Case Review | [Test Execution Reviews](api/test-execution-reviews.md) |
 | PUT | `/api/v1/test-cases/{test_case_id}/review` | Upsert Test Case Review | [Test Execution Reviews](api/test-execution-reviews.md) |
 | GET | `/api/v1/test-management/audit` | Get Audit Log | [Test Management](api/test-management.md) |
-| GET | `/api/v1/test-management/batches/{batch_id}` | Get Batch | [RAG Generation](api/rag-generation.md) |
-| POST | `/api/v1/test-management/batches/{batch_id}/accept` | Batch Accept | [RAG Generation](api/rag-generation.md) |
-| POST | `/api/v1/test-management/batches/{batch_id}/cases/{case_id}/accept` | Accept Case | [RAG Generation](api/rag-generation.md) |
-| POST | `/api/v1/test-management/batches/{batch_id}/cases/{case_id}/reject` | Reject Case | [RAG Generation](api/rag-generation.md) |
-| GET | `/api/v1/test-management/batches/{batch_id}/coverage` | Get Batch Coverage | [RAG Generation](api/rag-generation.md) |
+| GET | `/api/v1/test-management/batches/{batch_id}` | Read one generation batch | [RAG Generation](api/rag-generation.md) |
+| POST | `/api/v1/test-management/batches/{batch_id}/accept` | Accept several generated cases of one batch; they stay Drafts | [RAG Generation](api/rag-generation.md) |
+| POST | `/api/v1/test-management/batches/{batch_id}/cases/{case_id}/accept` | Accept one generated case; it stays a Draft | [RAG Generation](api/rag-generation.md) |
+| POST | `/api/v1/test-management/batches/{batch_id}/cases/{case_id}/reject` | Reject one generated case | [RAG Generation](api/rag-generation.md) |
+| GET | `/api/v1/test-management/batches/{batch_id}/coverage` | List the requirement coverage of one generation batch | [RAG Generation](api/rag-generation.md) |
 | GET | `/api/v1/test-management/batches/{batch_id}/eval` | Batch Eval | [RAG Generation](api/rag-generation.md) |
 | GET | `/api/v1/test-management/cases` | List Test Cases | [Test Management](api/test-management.md) |
 | POST | `/api/v1/test-management/cases` | Create Test Case | [Test Management](api/test-management.md) |
@@ -678,18 +680,18 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/test-management/cases/export/excel` | Export Test Cases Excel | [Test Management](api/test-management.md) |
 | POST | `/api/v1/test-management/cases/import` | Import Test Cases | [Test Management](api/test-management.md) |
 | GET | `/api/v1/test-management/cases/needs-review` | Cases Needing Review | [RAG Generation](api/rag-generation.md) |
-| POST | `/api/v1/test-management/cases/rag-generate` | Rag Generate | [RAG Generation](api/rag-generation.md) |
-| POST | `/api/v1/test-management/cases/rag-retrieve` | Rag Retrieve | [RAG Generation](api/rag-generation.md) |
-| GET | `/api/v1/test-management/cases/stale` | List Stale Cases | [RAG Generation](api/rag-generation.md) |
+| POST | `/api/v1/test-management/cases/rag-generate` | Generate Draft test cases from the project's synced knowledge sources | [RAG Generation](api/rag-generation.md) |
+| POST | `/api/v1/test-management/cases/rag-retrieve` | Preview the evidence a grounded generation would use (no model call, nothing saved) | [RAG Generation](api/rag-generation.md) |
+| GET | `/api/v1/test-management/cases/stale` | List generated cases whose cited source changed after generation | [RAG Generation](api/rag-generation.md) |
 | DELETE | `/api/v1/test-management/cases/{case_id}` | Deprecate Test Case | [Test Management](api/test-management.md) |
 | GET | `/api/v1/test-management/cases/{case_id}` | Get Test Case | [Test Management](api/test-management.md) |
 | PATCH | `/api/v1/test-management/cases/{case_id}` | Update Test Case | [Test Management](api/test-management.md) |
 | POST | `/api/v1/test-management/cases/{case_id}/ai-review` | Ai Review Case | [Test Management](api/test-management.md) |
 | GET | `/api/v1/test-management/cases/{case_id}/allowed-transitions` | Get Allowed Transitions | [Test Management](api/test-management.md) |
-| GET | `/api/v1/test-management/cases/{case_id}/citations` | Get Case Citations | [RAG Generation](api/rag-generation.md) |
+| GET | `/api/v1/test-management/cases/{case_id}/citations` | List the saved citations of a generated case | [RAG Generation](api/rag-generation.md) |
 | GET | `/api/v1/test-management/cases/{case_id}/comments` | List Comments | [Test Management](api/test-management.md) |
 | POST | `/api/v1/test-management/cases/{case_id}/comments` | Add Comment | [Test Management](api/test-management.md) |
-| POST | `/api/v1/test-management/cases/{case_id}/dismiss-stale` | Dismiss Stale | [RAG Generation](api/rag-generation.md) |
+| POST | `/api/v1/test-management/cases/{case_id}/dismiss-stale` | Clear the stale mark of a generated case | [RAG Generation](api/rag-generation.md) |
 | GET | `/api/v1/test-management/cases/{case_id}/history` | Get Test Case History | [Test Management](api/test-management.md) |
 | POST | `/api/v1/test-management/cases/{case_id}/request-review` | Request Review | [Test Management](api/test-management.md) |
 | GET | `/api/v1/test-management/cases/{case_id}/requirements` | List Case Requirements | [Test Management](api/test-management.md) |
@@ -778,4 +780,4 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/webhooks/minio` | Minio Webhook | [Webhooks](api/webhooks.md) |
 | POST | `/ws/events/{run_id}` | Ingest Live Event | [Live Reporting](api/live-reporting.md) |
 
-Total: **769 HTTP operations**, **651 paths**, **94 domain pages**.
+Total: **771 HTTP operations**, **653 paths**, **94 domain pages**.

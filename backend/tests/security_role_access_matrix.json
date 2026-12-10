@@ -1,5 +1,6 @@
 {
  "DELETE /api/v1/ai-eval/datasets/{dataset_id}": ["ADMIN"],
+ "DELETE /api/v1/auth/sessions/{sign_in_id}": ["VIEWER", "TESTER", "QA_ENGINEER", "QA_LEAD", "ADMIN", "RELEASE_MANAGER", "PROJECT_MANAGER", "PRODUCT_MANAGER", "DEVELOPER", "AGENT"],
  "DELETE /api/v1/canonical-test-cases/{canonical_id}/managed-link": ["QA_ENGINEER", "QA_LEAD", "ADMIN"],
  "DELETE /api/v1/compliance-packs/{pack_id}": ["ADMIN"],
  "DELETE /api/v1/dev/seed": ["ADMIN"],

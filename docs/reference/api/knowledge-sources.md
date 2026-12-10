@@ -259,9 +259,17 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 
 ## POST `/api/v1/knowledge-sources/connectors/test`
 
-Test Connector
+Test the deployment's connector for one knowledge source type
 
+Test the deployment's connector for one source type.
 
+Needs QA Engineer or higher and Knowledge RAG enabled for at least one
+project. While `AI_OFFLINE_MODE` is on, `jira_issue`, `jira_epic` and
+`confluence_page` answer `success=false` with `error="offline_mode"` before
+any credential is read or call is made, and a URL type answers that URL
+fetches are disabled in offline mode. `uploaded_document` probes the
+configured document storage and answers `storage_unavailable` or
+`storage_timeout` when the probe fails.
 
 Source: [backend/app/routers/knowledge_sources.py:202](../../../backend/app/routers/knowledge_sources.py#L202).
 
@@ -344,7 +352,7 @@ Get Confluence Space Scope
 
 
 
-Source: [backend/app/routers/knowledge_sources.py:276](../../../backend/app/routers/knowledge_sources.py#L276).
+Source: [backend/app/routers/knowledge_sources.py:287](../../../backend/app/routers/knowledge_sources.py#L287).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -421,7 +429,7 @@ Update Confluence Space Scope
 
 
 
-Source: [backend/app/routers/knowledge_sources.py:288](../../../backend/app/routers/knowledge_sources.py#L288).
+Source: [backend/app/routers/knowledge_sources.py:299](../../../backend/app/routers/knowledge_sources.py#L299).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -508,7 +516,7 @@ Get Domain Allowlist
 
 
 
-Source: [backend/app/routers/knowledge_sources.py:236](../../../backend/app/routers/knowledge_sources.py#L236).
+Source: [backend/app/routers/knowledge_sources.py:247](../../../backend/app/routers/knowledge_sources.py#L247).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -585,7 +593,7 @@ Update Domain Allowlist
 
 
 
-Source: [backend/app/routers/knowledge_sources.py:248](../../../backend/app/routers/knowledge_sources.py#L248).
+Source: [backend/app/routers/knowledge_sources.py:259](../../../backend/app/routers/knowledge_sources.py#L259).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 

@@ -113,7 +113,8 @@ def test_no_other_module_deletes_runs() -> None:
 
     app = Path(retention_service.__file__).resolve().parents[1]
     found = sorted(
-        str(path.relative_to(app))
+        # as_posix: a Windows checkout would list "services\\retention_service.py".
+        path.relative_to(app).as_posix()
         for path in app.rglob("*.py")
         if "delete(TestRun)" in path.read_text(encoding="utf-8")
     )

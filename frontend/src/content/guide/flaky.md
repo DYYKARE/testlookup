@@ -128,6 +128,7 @@ What a quarantine does change is how TestLookup *reads* the test's failures: the
 
 ## Related
 
+- [Advisory test evidence](/docs/runs#advisory-test-evidence) — for two compared runs: passes after a retry, and the quarantine approvals and releases recorded between them
 - [How decisions are made](/docs/decisions) — where flakiness sits among the other decisions
 - [Investigating failures](/docs/failure-analysis) — for tests that are failing, not flipping
 - [Troubleshooting](/docs/troubleshooting)

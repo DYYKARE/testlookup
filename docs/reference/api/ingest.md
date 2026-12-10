@@ -14,14 +14,14 @@ The batch is dispatched to a Celery worker which creates the TestRun,
 upserts test cases, runs post-ingestion tagging, and triggers the
 AI analysis pipeline.
 
-Source: [backend/app/routers/ingest.py:245](../../../backend/app/routers/ingest.py#L245).
+Source: [backend/app/routers/ingest.py:247](../../../backend/app/routers/ingest.py#L247).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_current_user_or_api_key`, `get_db`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-payload: IngestPayload, idempotency_key: str | None=Header(None, alias='Idempotency-Key', max_length=128, pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$', description='Reuse for identical logical upload retries within receipt retention.'), db: AsyncSession=Depends(get_db), auth: tuple[User, None]=Depends(get_api_key_context)
+payload: IngestPayload, idempotency_key: str | None=Header(None, alias='Idempotency-Key', max_length=128, pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$', description="Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept."), db: AsyncSession=Depends(get_db), auth: tuple[User, None]=Depends(get_api_key_context)
 ```
 
 Direct handler error branches (dependency/service errors can add others):
@@ -39,7 +39,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
   "operationId": "ingest_batch_api_v1_ingest_post",
   "parameters": [
     {
-      "description": "Reuse for identical logical upload retries within receipt retention.",
+      "description": "Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept.",
       "in": "header",
       "name": "Idempotency-Key",
       "required": false,
@@ -54,7 +54,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
             "type": "null"
           }
         ],
-        "description": "Reuse for identical logical upload retries within receipt retention.",
+        "description": "Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept.",
         "title": "Idempotency-Key"
       }
     },
@@ -110,7 +110,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
       "description": "Validation Error"
     },
     "503": {
-      "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, processing may still start: poll the existing upload before resubmitting.",
+      "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, the upload was recorded and processing may still start: poll that upload, or repeat the identical request with the same Idempotency-Key. Do not send it as a new upload. Without those headers nothing was recorded.",
       "headers": {
         "Location": {
           "description": "Existing upload status URL, when dispatch is unconfirmed",
@@ -155,14 +155,14 @@ The Cypress and Playwright parsers are gated behind the ``cypress_ingest``
 and ``playwright_ingest`` feature flags respectively — 503 is returned if
 a disabled format is requested.
 
-Source: [backend/app/routers/ingest.py:502](../../../backend/app/routers/ingest.py#L502).
+Source: [backend/app/routers/ingest.py:508](../../../backend/app/routers/ingest.py#L508).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_current_user_or_api_key`, `get_db`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-file: UploadFile=File(...), project_id: str=Form(...), build_number: str=Form(..., min_length=1, max_length=BUILD_NUMBER_MAX_LENGTH), branch: str=Form(None, max_length=255), commit_hash: str=Form(None, max_length=64), release_name: str=Form(None, max_length=255), format: str=Form('auto'), run_ai: bool=Form(True), ci_provider: str=Form(None, max_length=30), ci_repo: str=Form(None, max_length=300), pr_number: int=Form(None, ge=1), ci_actor: str=Form(None, max_length=120), ci_run_url: str=Form(None, max_length=1000), jenkins_job: str=Form(None, max_length=500), environment: str=Form(None, max_length=100), executed_at: datetime=Form(None), commit_range: str=Form(None), run_context: str=Form(None, max_length=16384), idempotency_key: str | None=Header(None, alias='Idempotency-Key', max_length=128, pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$', description='Reuse for identical logical upload retries within receipt retention.'), db: AsyncSession=Depends(get_db), auth: tuple[User, None]=Depends(get_api_key_context)
+file: UploadFile=File(...), project_id: str=Form(...), build_number: str=Form(..., min_length=1, max_length=BUILD_NUMBER_MAX_LENGTH), branch: str=Form(None, max_length=255), commit_hash: str=Form(None, max_length=64), release_name: str=Form(None, max_length=255), format: str=Form('auto'), run_ai: bool=Form(True), ci_provider: str=Form(None, max_length=30), ci_repo: str=Form(None, max_length=300), pr_number: int=Form(None, ge=1), ci_actor: str=Form(None, max_length=120), ci_run_url: str=Form(None, max_length=1000), jenkins_job: str=Form(None, max_length=500), environment: str=Form(None, max_length=100), executed_at: datetime=Form(None), commit_range: str=Form(None), run_context: str=Form(None, max_length=16384), idempotency_key: str | None=Header(None, alias='Idempotency-Key', max_length=128, pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$', description="Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept."), db: AsyncSession=Depends(get_db), auth: tuple[User, None]=Depends(get_api_key_context)
 ```
 
 Direct handler error branches (dependency/service errors can add others):
@@ -184,7 +184,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
   "operationId": "ingest_file_api_v1_ingest_file_post",
   "parameters": [
     {
-      "description": "Reuse for identical logical upload retries within receipt retention.",
+      "description": "Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept.",
       "in": "header",
       "name": "Idempotency-Key",
       "required": false,
@@ -199,7 +199,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
             "type": "null"
           }
         ],
-        "description": "Reuse for identical logical upload retries within receipt retention.",
+        "description": "Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept.",
         "title": "Idempotency-Key"
       }
     },
@@ -255,7 +255,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
       "description": "Validation Error"
     },
     "503": {
-      "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, processing may still start: poll the existing upload before resubmitting.",
+      "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, the upload was recorded and processing may still start: poll that upload, or repeat the identical request with the same Idempotency-Key. Do not send it as a new upload. Without those headers nothing was recorded.",
       "headers": {
         "Location": {
           "description": "Existing upload status URL, when dispatch is unconfirmed",
@@ -288,15 +288,20 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 
 ## GET `/api/v1/ingest/uploads/{task_id}`
 
-Poll the status of an uploaded report's async processing
+Read an upload's receipt: the processing status of a file upload or JSON batch
 
-Return the async parse/ingest status for an upload task.
+Return the receipt of a file upload or a JSON batch.
 
-Project-scoped: 404 if unknown/expired, 403 if the caller can't access the
-run's project (so a leaked/guessed task_id can't reveal another tenant's
-run).
+`state` is pending, parsing, ingesting, succeeded or failed; the last two are
+final. `payload_state` and the three timestamps are null for a task queued
+before upload receipts existed.
 
-Source: [backend/app/routers/ingest.py:788](../../../backend/app/routers/ingest.py#L788).
+Any member of the receipt's project may read it. 404: unknown or expired.
+403: not a member, or a key bound to another project (so a leaked or guessed
+task_id cannot reveal another tenant's run). Revoking the key that sent the
+upload does not remove the receipt.
+
+Source: [backend/app/routers/ingest.py:798](../../../backend/app/routers/ingest.py#L798).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_current_user_or_api_key`, `get_db`.
 
@@ -383,7 +388,7 @@ Remove a terminal upload's temporary queued payload
 
 
 
-Source: [backend/app/routers/ingest.py:915](../../../backend/app/routers/ingest.py#L915).
+Source: [backend/app/routers/ingest.py:930](../../../backend/app/routers/ingest.py#L930).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_current_user_or_api_key`, `get_db`.
 
@@ -476,7 +481,7 @@ Resume a retained upload using its original identity
 
 
 
-Source: [backend/app/routers/ingest.py:861](../../../backend/app/routers/ingest.py#L861).
+Source: [backend/app/routers/ingest.py:876](../../../backend/app/routers/ingest.py#L876).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_api_key_context`, `get_current_user_or_api_key`, `get_db`.
 
@@ -545,7 +550,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
       "description": "Validation Error"
     },
     "503": {
-      "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, processing may still start: poll the existing upload before resubmitting.",
+      "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, the upload was recorded and processing may still start: poll that upload, or repeat the identical request with the same Idempotency-Key. Do not send it as a new upload. Without those headers nothing was recorded.",
       "headers": {
         "Location": {
           "description": "Existing upload status URL, when dispatch is unconfirmed",

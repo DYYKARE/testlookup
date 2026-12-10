@@ -37296,25 +37296,30 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Optional preferences: `test_type`, `priority`, `count` and `top_k`.",
       "title": "Generation Config"
     },
     "persist": {
       "default": false,
+      "description": "Save the generated cases as Drafts. False returns a preview and saves no case.",
       "title": "Persist",
       "type": "boolean"
     },
     "project_id": {
+      "description": "Project the Drafts are created in.",
       "format": "uuid",
       "title": "Project Id",
       "type": "string"
     },
     "prompt_text": {
       "default": "",
+      "description": "What to generate. May be empty when sources are selected.",
       "maxLength": 10000,
       "title": "Prompt Text",
       "type": "string"
     },
     "source_ids": {
+      "description": "Knowledge sources of this project to ground on. Every id must be a source of the project that is not archived, or the request is refused with 404. Empty generates from the prompt alone, with no citations.",
       "items": {
         "format": "uuid",
         "type": "string"
@@ -37337,11 +37342,13 @@ These are the full generated JSON Schema definitions, including required fields,
 {
   "properties": {
     "batch_id": {
+      "description": "The generation batch recorded for this request.",
       "format": "uuid",
       "title": "Batch Id",
       "type": "string"
     },
     "citations": {
+      "description": "Evidence the model named for a case and that was retrieved for this request, at most five per case. `case_index` is the case's position in `test_cases`.",
       "items": {
         "$ref": "#/components/schemas/CitationSchema"
       },
@@ -37357,9 +37364,11 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "How many retrieved requirements a generated case cites. Null without retrieved evidence.",
       "title": "Coverage Summary"
     },
     "created_ids": {
+      "description": "Ids of the Drafts that were saved. Empty when `persist` is false.",
       "items": {
         "type": "string"
       },
@@ -37367,6 +37376,7 @@ These are the full generated JSON Schema definitions, including required fields,
       "type": "array"
     },
     "gaps_noted": {
+      "description": "Requirements no generated case cites.",
       "items": {
         "type": "string"
       },
@@ -37374,10 +37384,12 @@ These are the full generated JSON Schema definitions, including required fields,
       "type": "array"
     },
     "generation_mode": {
+      "description": "`grounded` when sources were selected; `raw` when only a prompt was sent.",
       "title": "Generation Mode",
       "type": "string"
     },
     "test_cases": {
+      "description": "The generated cases, in the order the model returned them.",
       "items": {
         "additionalProperties": true,
         "type": "object"
@@ -37404,17 +37416,20 @@ These are the full generated JSON Schema definitions, including required fields,
   "properties": {
     "min_score": {
       "default": 0.0,
+      "description": "Lowest relevance score an excerpt may have.",
       "maximum": 1.0,
       "minimum": 0.0,
       "title": "Min Score",
       "type": "number"
     },
     "project_id": {
+      "description": "Project whose knowledge sources are searched.",
       "format": "uuid",
       "title": "Project Id",
       "type": "string"
     },
     "query_text": {
+      "description": "Text to find evidence for.",
       "maxLength": 5000,
       "minLength": 1,
       "title": "Query Text",
@@ -37433,10 +37448,12 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Knowledge sources of this project to search. Every id must be a source of the project that is not archived, or the request is refused with 404. Omit to search all of them.",
       "title": "Source Ids"
     },
     "top_k": {
       "default": 10,
+      "description": "Most excerpts to return.",
       "maximum": 50.0,
       "minimum": 1.0,
       "title": "Top K",
@@ -37488,7 +37505,7 @@ These are the full generated JSON Schema definitions, including required fields,
       "type": "boolean"
     },
     "feature_flag": {
-      "default": "KNOWLEDGE_RAG_ENABLED",
+      "default": "knowledge_rag",
       "title": "Feature Flag",
       "type": "string"
     },
@@ -41904,14 +41921,17 @@ These are the full generated JSON Schema definitions, including required fields,
 {
   "properties": {
     "baseline_tests": {
+      "description": "Baseline results in scope.",
       "title": "Baseline Tests",
       "type": "integer"
     },
     "matched_tests": {
+      "description": "Tests with the same fingerprint and the same suite in both runs.",
       "title": "Matched Tests",
       "type": "integer"
     },
     "target_tests": {
+      "description": "Target results in scope.",
       "title": "Target Tests",
       "type": "integer"
     }
@@ -41939,7 +41959,8 @@ These are the full generated JSON Schema definitions, including required fields,
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Counts behind the comparison; null when the state is `insufficient`."
     },
     "reason": {
       "anyOf": [
@@ -41969,12 +41990,14 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Why the pair could not be compared; set only when the state is `insufficient`.",
       "title": "Reason"
     },
     "scope": {
       "$ref": "#/components/schemas/RunAdvisoryScope"
     },
     "signals": {
+      "description": "At most 50 signals, sorted by kind, suite and source id.",
       "items": {
         "$ref": "#/components/schemas/RunAdvisorySignal"
       },
@@ -41982,6 +42005,7 @@ These are the full generated JSON Schema definitions, including required fields,
       "type": "array"
     },
     "state": {
+      "description": "`ready` (signals found), `no_signals`, or `insufficient` (the pair could not be compared).",
       "enum": [
         "ready",
         "no_signals",
@@ -41992,6 +42016,7 @@ These are the full generated JSON Schema definitions, including required fields,
     },
     "total_signals": {
       "default": 0,
+      "description": "Signals found before the 50-signal cap.",
       "title": "Total Signals",
       "type": "integer"
     }
@@ -42020,6 +42045,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "The baseline run's commit when it was recorded as a full 40- or 64-character hexadecimal SHA, in lower case; otherwise null. Always null when the state is `insufficient`.",
       "title": "Baseline Commit Sha"
     },
     "baseline_run_id": {
@@ -42032,6 +42058,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Baseline run (`left`); null when it was omitted.",
       "title": "Baseline Run Id"
     },
     "branch": {
@@ -42043,6 +42070,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Branch shared by both runs; null until they are known to match.",
       "title": "Branch"
     },
     "environment": {
@@ -42054,6 +42082,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Environment shared by both runs; null until they are known to match.",
       "title": "Environment"
     },
     "project_id": {
@@ -42066,6 +42095,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Project of both runs; null until the runs are known to share one.",
       "title": "Project Id"
     },
     "suite_name": {
@@ -42077,6 +42107,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "The requested suite scope; null for a whole-run comparison.",
       "title": "Suite Name"
     },
     "target_commit_sha": {
@@ -42089,9 +42120,11 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "The target run's commit when it was recorded as a full 40- or 64-character hexadecimal SHA, in lower case; otherwise null. Always null when the state is `insufficient`.",
       "title": "Target Commit Sha"
     },
     "target_run_id": {
+      "description": "Target run (`right`).",
       "format": "uuid",
       "title": "Target Run Id",
       "type": "string"
@@ -42113,6 +42146,7 @@ These are the full generated JSON Schema definitions, including required fields,
   "properties": {
     "affected_tests": {
       "default": 1,
+      "description": "Baseline tests covered by the signal; more than 1 only for `missing_suite`.",
       "title": "Affected Tests",
       "type": "integer"
     },
@@ -42131,6 +42165,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Recorded status in the baseline run; null without a result there.",
       "title": "Baseline Status"
     },
     "baseline_test_id": {
@@ -42143,6 +42178,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Result id in the baseline run; null when the test has no result there. For `missing_suite` it is one sample result.",
       "title": "Baseline Test Id"
     },
     "kind": {
@@ -42168,6 +42204,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "When the quarantine or retirement event was recorded; null for execution signals.",
       "title": "Observed At"
     },
     "retry_count": {
@@ -42179,14 +42216,17 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Retries the reporter recorded; set only for `retry_to_pass`.",
       "title": "Retry Count"
     },
     "source_id": {
+      "description": "Id of the record the signal rests on: a test result, the quarantine request (`quarantine_approved`) or the audit record (`quarantine_released`, `inventory_retired`).",
       "format": "uuid",
       "title": "Source Id",
       "type": "string"
     },
     "suite_name": {
+      "description": "Suite of the result the signal is anchored on.",
       "title": "Suite Name",
       "type": "string"
     },
@@ -42205,6 +42245,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Recorded status in the target run; null without a result there.",
       "title": "Target Status"
     },
     "target_test_id": {
@@ -42217,6 +42258,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Result id in the target run; null when the test has no result there.",
       "title": "Target Test Id"
     }
   },
@@ -47025,6 +47067,84 @@ These are the full generated JSON Schema definitions, including required fields,
     "reply"
   ],
   "title": "SendMessageResponse",
+  "type": "object"
+}
+```
+
+## SessionRead
+
+```json
+{
+  "description": "One signed-in device or browser of the caller.",
+  "properties": {
+    "client_address": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Client Address"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expires At"
+    },
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "last_used_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Last Used At"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Started At"
+    },
+    "user_agent": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "User Agent"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "title": "SessionRead",
   "type": "object"
 }
 ```
@@ -56332,6 +56452,7 @@ These are the full generated JSON Schema definitions, including required fields,
   "description": "Current observation and historical records, without a generated diagnosis.",
   "properties": {
     "build_number": {
+      "description": "Build number of that run.",
       "title": "Build Number",
       "type": "string"
     },
@@ -56348,6 +56469,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "Who set `current_category`. Null when there is no category or the result does not record who set it.",
       "title": "Classification Source"
     },
     "current_category": {
@@ -56358,9 +56480,11 @@ These are the full generated JSON Schema definitions, including required fields,
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Category recorded on the test result. Null when none is recorded or it is UNKNOWN."
     },
     "history_status": {
+      "description": "`available`: sources were found and every category agrees, `current_category` included when set. `conflicting`: the categories differ. `insufficient`: no source was found. `unavailable`: the history could not be read and `sources` is empty.",
       "enum": [
         "available",
         "insufficient",
@@ -56371,11 +56495,13 @@ These are the full generated JSON Schema definitions, including required fields,
       "type": "string"
     },
     "run_id": {
+      "description": "Run of the requested test result.",
       "format": "uuid",
       "title": "Run Id",
       "type": "string"
     },
     "sources": {
+      "description": "The newest human correction, if any, then up to three prior analyses, newest run first.",
       "items": {
         "$ref": "#/components/schemas/TriageEvidenceSource"
       },
@@ -56383,9 +56509,11 @@ These are the full generated JSON Schema definitions, including required fields,
       "type": "array"
     },
     "status": {
-      "$ref": "#/components/schemas/TestStatus"
+      "$ref": "#/components/schemas/TestStatus",
+      "description": "Status of the test result: FAILED or BROKEN."
     },
     "test_case_id": {
+      "description": "The requested test result.",
       "format": "uuid",
       "title": "Test Case Id",
       "type": "string"
@@ -56413,13 +56541,16 @@ These are the full generated JSON Schema definitions, including required fields,
   "description": "A retained source record reachable through an authorized test result.",
   "properties": {
     "build_number": {
+      "description": "Build number of that run.",
       "title": "Build Number",
       "type": "string"
     },
     "category": {
-      "$ref": "#/components/schemas/FailureCategory"
+      "$ref": "#/components/schemas/FailureCategory",
+      "description": "Category the source recorded. Never UNKNOWN."
     },
     "kind": {
+      "description": "`human_correction`: a person's recorded correction. `prior_analysis`: a retained analysis version from an earlier run.",
       "enum": [
         "human_correction",
         "prior_analysis"
@@ -56428,21 +56559,25 @@ These are the full generated JSON Schema definitions, including required fields,
       "type": "string"
     },
     "recorded_at": {
+      "description": "When the correction or the analysis version was stored.",
       "format": "date-time",
       "title": "Recorded At",
       "type": "string"
     },
     "run_id": {
+      "description": "Run of the test result the source belongs to.",
       "format": "uuid",
       "title": "Run Id",
       "type": "string"
     },
     "source_id": {
+      "description": "Id of the feedback record (`human_correction`) or of the analysis version (`prior_analysis`).",
       "format": "uuid",
       "title": "Source Id",
       "type": "string"
     },
     "test_case_id": {
+      "description": "Test result the source belongs to.",
       "format": "uuid",
       "title": "Test Case Id",
       "type": "string"
@@ -56895,6 +57030,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "When the receipt was recorded; this can be before the upload's bytes were stored.",
       "title": "Accepted At"
     },
     "completed_at": {
@@ -56907,6 +57043,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "When the upload reached succeeded or failed.",
       "title": "Completed At"
     },
     "error": {
@@ -56931,6 +57068,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "When the queued copy was confirmed stored.",
       "title": "Payload Ready At"
     },
     "payload_state": {
@@ -56947,6 +57085,7 @@ These are the full generated JSON Schema definitions, including required fields,
           "type": "null"
         }
       ],
+      "description": "The queued copy of the upload: reserved (not stored yet), ready (stored) or deleted (removed after processing ended).",
       "title": "Payload State"
     },
     "progress": {
@@ -56985,6 +57124,7 @@ These are the full generated JSON Schema definitions, including required fields,
       "title": "Run Id"
     },
     "state": {
+      "description": "pending, parsing, ingesting, succeeded or failed. succeeded and failed are final.",
       "title": "State",
       "type": "string"
     },

@@ -8,6 +8,8 @@ The agent workflow consumes persisted run/evidence context. Deterministic rules/
 
 Run finalization/manual triggers dispatch a pipeline. Public agent invocation selects a catalog capability and its dependency closure within the ordinary workflow engine. Sync mode still dispatches worker work and waits a bounded time; it is not a second synchronous engine. Invocation supports a stored subject; concrete input schemas in the catalog do not imply arbitrary raw payload execution is accepted by the invoke endpoint. Poll or obtain a short-lived single-use event ticket for progress. [invocation API](../reference/api/agent-invocations.md).
 
+One analysis route dispatches nothing: `GET /api/v1/analyze/{test_case_id}/triage-evidence` returns stored classifications and corrections for a failed or broken test from PostgreSQL. It starts no pipeline, calls no model and writes nothing. [triage evidence service](../../backend/app/services/triage_evidence_service.py).
+
 Per-project settings, provider ceilings, model tier, tool allowlist, cost/token/time limits and workflow authority are resolved/frozen. Config and workflow changes participate in review/evaluation and version authority. Read the actual resolved configuration and provenance rather than assuming `.env` alone chooses every stage's model.
 
 ## Workflow graphs

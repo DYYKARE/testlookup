@@ -4,12 +4,12 @@ This page moved into the in-app user guide, which is the single source for using
 
 | Topic | In the app | Source |
 |---|---|---|
-| The run list, a run's tabs (Tests, Analysis, Changes, Evidence, Timing), the run's AI history and "vs previous run", one test result, comparing runs (with both runs' AI analyses), configuration drift, likely affected tests, observability evidence, narrowing a failure to its last pass, bisect from last green, a red-build routine | `/docs/runs` | [runs.md](../frontend/src/content/guide/runs.md) |
+| The run list, a run's tabs (Tests, Analysis, Changes, Evidence, Timing), the run's AI history and "vs previous run", one test result, comparing runs (with both runs' AI analyses and the advisory test evidence), configuration drift, likely affected tests, observability evidence, narrowing a failure to its last pass, bisect from last green, a red-build routine | `/docs/runs` | [runs.md](../frontend/src/content/guide/runs.md) |
 | Watching a run while it streams | `/docs/live` | [live.md](../frontend/src/content/guide/live.md) |
 
 For wiring CI so runs arrive in the first place, see [Connecting CI and test frameworks](getting-results-in.md).
 
-Four features of the run page are summarised here for operators, because they depend on what CI sends and on how the instance is configured.
+Five features of the run and compare pages are summarised here for operators, because they depend on what CI sends and on how the instance is configured.
 
 ### Configuration drift
 
@@ -81,3 +81,13 @@ Five lanes, always in this order, each naming who fetched its evidence:
 **Why lanes are often empty today.** The deep analysis rarely knows a service name and failure time to search Splunk with, so its trace lane is usually `not recorded`. Prometheus needs the integration under **Settings › Integrations** and failures that carry a service name. The per-test Splunk and OpenShift look-ups run when a test is re-analysed (**Re-analyse**), not in the automatic pipeline.
 
 `GET /api/v1/runs/{run_id}/observability-timeline` (any role that can open the run; anyone else gets `404` "Test run not found") returns `run_id`, `run_window`, `analysis` (`pipeline_run_id`, `analysed_at`, `other_analyses`), `offline_now`, `configured_now` (`splunk`, `ocp`, `prometheus`), `axis` and `lanes` (each with `source`, `label`, `fetched_by`, `state`, `sentence`, `truncated`, `series`, `events`, `untimed`). At most 5 clusters × 4 series × 120 points, 40 trace steps per cluster, the newest 200 pod events and 200 per-test items; a lane that cut anything says `truncated: true`.
+
+### Advisory test evidence
+
+On **Runs → Compare**, the **Advisory test evidence** panel compares the stored results of a baseline and a target run. It lists new skips, missing test or suite results, passes after a retry, and the quarantine approvals, quarantine releases and confirmed catalog retirements recorded between the two runs' finish times. It is **advisory only** and a read: it writes nothing, starts no analysis and makes no model call, and nothing reads it to gate, skip or quarantine a test. It is always on (no flag). Using the panel, the seven signals and the copied evidence brief are in the in-app guide (`/docs/runs#advisory-test-evidence`, source [runs.md](../frontend/src/content/guide/runs.md#advisory-test-evidence)).
+
+**What it needs from CI.** A pair is compared only when both runs carry the same `branch` and `environment` and the same `ci_provider`, `ci_repo` and `jenkins_job` (a value sent with only one of the two runs counts as a difference). Missing suite results are reported only when both runs carry the same non-empty `jenkins_job`. A run's `commit_hash` is returned only when it is a full 40- or 64-character hexadecimal SHA. **Passed after a retry** needs a reporter that records retries.
+
+**Insufficient evidence.** When the pair cannot be compared the answer is `state: "insufficient"` with one `reason` and no signals: `baseline_required`, `different_projects`, `branch_unknown`, `branch_mismatch`, `environment_unknown`, `environment_mismatch`, `ci_lane_mismatch`, `run_incomplete` (ingestion not complete, no tests, no finish time, or a status other than passed or failed; a finished run whose tests were all skipped is accepted), `baseline_order` (the baseline did not finish before the target), `input_limit` (more than 5,000 results in a run, or more than 5,000 quarantine or retirement records), `row_count_mismatch` (the stored results do not add up to the run's totals), `missing_suite_identity`, `missing_test_identity`, `unknown_test_status`, `baseline_suite_missing`, `no_shared_suites` or `target_suite_unverified`.
+
+`GET /api/v1/runs/compare/advisory?right=<target run id>&left=<baseline run id>&suite_name=<suite>` (any role that can open both runs; `403` when a run is in a project you cannot open, `404` "Comparison run not found" for an unknown id; `left` and `suite_name` are optional, and without `left` the answer is `insufficient` with `baseline_required`) returns `state` (`ready`, `no_signals` or `insufficient`), `reason`, `scope` (`baseline_run_id`, `target_run_id`, `project_id`, `suite_name`, `branch`, `environment`, `baseline_commit_sha`, `target_commit_sha`), `denominators` (`baseline_tests`, `target_tests`, `matched_tests`), `signals` (at most 50, each with `kind`, `suite_name`, `baseline_test_id`, `target_test_id`, `baseline_status`, `target_status`, `source_id`, `observed_at`, `affected_tests`, `retry_count`) and `total_signals`. The response is sent with `Cache-Control: private, no-store`. The reviewer's disposition and the copied brief exist only in the browser: no route stores them. The CLI and the MCP server have no command or tool for this read.

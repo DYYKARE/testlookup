@@ -53,9 +53,11 @@ Analysis never hard-fails on a missing model; it falls back from the language mo
 
 ## Generated test cases look wrong or do not appear
 
-- **Generation needs the language-model tier.** Offline without a model, it returns a stub.
+- **Generation needs the language-model tier.** Without a reachable model the request is refused ("test case generation provider is unavailable" or "test case generation timed out") and no draft is saved.
+- **"Knowledge RAG feature is not enabled"** means the `knowledge_rag` flag is off for this project: either it was never enabled, or an administrator paused generation ([Pausing generation for a project](knowledge-base.md#pausing-generation-for-a-project)). Drafts saved before the pause are still in the catalogue.
+- **"One or more selected knowledge sources are not available in this project"**: a selected source was archived or deleted. Select the sources again.
 - **Low faithfulness** is the signal to reject the draft: it is not supported by its citations. Read the cited passages.
-- **No relevant results**: the wrong project, or the source has not been indexed yet (check its freshness). See [Knowledge base & test generation](knowledge-base.md).
+- **No relevant results**: the wrong project, or the source has not been indexed yet (check its sync status in the source picker). See [Knowledge base & test generation](knowledge-base.md).
 
 ## Changes are not showing in the app
 

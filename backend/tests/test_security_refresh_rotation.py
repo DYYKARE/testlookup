@@ -428,3 +428,110 @@ async def test_a_token_without_a_usable_start_counts_from_now_not_as_unlimited()
     # A start in the future is clamped, so it cannot buy a longer session.
     ahead = int((now + timedelta(days=30)).timestamp())
     assert session_started_at({"sst": ahead}, now=now) == now
+
+
+# ── sessions ─────────────────────────────────────────────────────────────────
+
+
+def _bearer(resp_or_token) -> dict:
+    return {"Authorization": f"Bearer {resp_or_token}"}
+
+
+async def _login_tokens(client, user: User, agent: str) -> dict:
+    resp = await client.post(
+        "/api/v1/auth/login",
+        data={"username": user.username, "password": PASSWORD},
+        headers={"User-Agent": agent},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def test_each_sign_in_is_a_session_the_owner_can_see(client, sessions):
+    user = await _user(sessions, "ses-ada")
+    laptop = await _login_tokens(client, user, "Laptop/1.0")
+    await _login_tokens(client, user, "Phone/2.0")
+
+    resp = await client.get("/api/v1/auth/sessions", headers=_bearer(laptop["access_token"]))
+
+    assert resp.status_code == 200, resp.text
+    listed = resp.json()
+    assert sorted(s["user_agent"] for s in listed) == ["Laptop/1.0", "Phone/2.0"]
+    assert all(s["client_address"] and s["started_at"] and s["last_used_at"] for s in listed)
+    assert len({s["id"] for s in listed}) == 2
+
+
+async def test_a_refresh_keeps_the_session_and_does_not_add_one(client, sessions):
+    user = await _user(sessions, "ses-bo")
+    first = await _login_tokens(client, user, "Laptop/1.0")
+    before = (await client.get("/api/v1/auth/sessions", headers=_bearer(first["access_token"]))).json()
+
+    rotated = (await _refresh(client, first["refresh_token"])).json()
+    after = (await client.get("/api/v1/auth/sessions", headers=_bearer(rotated["access_token"]))).json()
+
+    assert [s["id"] for s in after] == [s["id"] for s in before]
+    assert after[0]["started_at"] == before[0]["started_at"]
+    assert after[0]["user_agent"] == "Laptop/1.0"
+
+
+async def test_ending_one_session_leaves_the_others_signed_in(client, sessions):
+    user = await _user(sessions, "ses-cy")
+    laptop = await _login_tokens(client, user, "Laptop/1.0")
+    phone = await _login_tokens(client, user, "Phone/2.0")
+    listed = (await client.get("/api/v1/auth/sessions", headers=_bearer(laptop["access_token"]))).json()
+    phone_session = next(s["id"] for s in listed if s["user_agent"] == "Phone/2.0")
+
+    ended = await client.delete(
+        f"/api/v1/auth/sessions/{phone_session}", headers=_bearer(laptop["access_token"])
+    )
+
+    assert ended.status_code == 204, ended.text
+    _assert_refused(await _refresh(client, phone["refresh_token"]))
+    assert (await _refresh(client, laptop["refresh_token"])).status_code == 200
+    remaining = (await client.get("/api/v1/auth/sessions", headers=_bearer(laptop["access_token"]))).json()
+    assert [s["user_agent"] for s in remaining] == ["Laptop/1.0"]
+
+
+async def test_another_persons_session_cannot_be_seen_or_ended(client, sessions):
+    owner, other = await _user(sessions, "ses-di"), await _user(sessions, "ses-ed")
+    owned = await _login_tokens(client, owner, "Laptop/1.0")
+    theirs = await _login_tokens(client, other, "Tablet/3.0")
+    owner_session = (
+        await client.get("/api/v1/auth/sessions", headers=_bearer(owned["access_token"]))
+    ).json()[0]["id"]
+
+    seen = (await client.get("/api/v1/auth/sessions", headers=_bearer(theirs["access_token"]))).json()
+    refused = await client.delete(
+        f"/api/v1/auth/sessions/{owner_session}", headers=_bearer(theirs["access_token"])
+    )
+
+    assert [s["user_agent"] for s in seen] == ["Tablet/3.0"]
+    assert refused.status_code == 404
+    assert (await _refresh(client, owned["refresh_token"])).status_code == 200
+
+
+async def test_a_token_from_before_sessions_is_listed_gets_a_session_on_refresh_and_can_be_ended(
+    client, sessions
+):
+    user = await _user(sessions, "ses-flo")
+    current = await _login_tokens(client, user, "Laptop/1.0")
+    # As an earlier release stored it: no session columns at all.
+    old, old_jti, old_expires = create_refresh_token(str(user.id))
+    async with sessions() as db:
+        db.add(RefreshTokenRecord(user_id=user.id, jti_hash=hash_token(old_jti), expires_at=old_expires))
+        await db.commit()
+    old_record = await _record(sessions, old)
+    assert old_record.family_id is None
+
+    listed = (await client.get("/api/v1/auth/sessions", headers=_bearer(current["access_token"]))).json()
+    assert str(old_record.id) in {s["id"] for s in listed}
+
+    rotated = (await _refresh(client, old)).json()["refresh_token"]
+    family = (await _record(sessions, rotated)).family_id
+    assert family is not None
+
+    ended = await client.delete(
+        f"/api/v1/auth/sessions/{family}", headers=_bearer(current["access_token"])
+    )
+    assert ended.status_code == 204
+    _assert_refused(await _refresh(client, rotated))

@@ -40,7 +40,7 @@ export default function KnowledgeSourcePicker({ sources, selectedIds, onToggle, 
   if (!sources.length) {
     return (
       <div className="text-sm text-[var(--color-text-muted)] py-4">
-        No knowledge sources registered for this project. Add sources in the Knowledge Sources settings.
+        No knowledge sources registered for this project. A QA engineer adds them through the knowledge-sources API.
       </div>
     )
   }

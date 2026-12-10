@@ -1,6 +1,6 @@
 # TestLookup release checks
 
-The regression inventory contains six P0 and seven P1 journeys. The disposable suite exercises onboarding, ingestion, triage, AI review, failure investigation, release decisions, quarantine, membership, test management, administration, search and streaming. A separate installation and rollback drill supplies the thirteenth journey. Each case has a stable ID in `catalogue.yaml`. An unexecuted required check remains visible in the release decision.
+The regression inventory covers thirteen journeys, J01 to J13. `catalogue.yaml` holds 38 case IDs across them: 24 P0 and 14 P1. With the role, format and framework expansions, a regression or full run on the disposable stack records 73 cases: 59 P0 and 14 P1. The disposable suite exercises onboarding, ingestion, triage, AI review, failure investigation, release decisions, quarantine, membership, test management, administration, search and streaming. A separate installation and rollback drill supplies the thirteenth journey. Each case has a stable ID in `catalogue.yaml`. An unexecuted required check remains visible in the release decision.
 
 ## Report ingestion coverage
 
@@ -90,6 +90,12 @@ exit code as `--suite-exit` and the operator's actual exit code as
 upgrade is the only pending obligation. Promotion still requires the verified
 upgrade result and the combined release verdict.
 
+The Job has no worker hold. Only `ephemeral.py` serves `TL_CONTROL_DIR`, by
+freezing the `worker` container of its own Compose project. On Kubernetes
+**TL-CLI-005** therefore reports BLOCKED and the regression verdict is NO_GO.
+The pilot readiness checker needs a first-attempt pass of TL-CLI-005, which
+this lane does not produce.
+
 ## Repeat independent campaigns
 
 To check whether results hold across fresh stacks, set `repeat` to `2` or `3` when dispatching **Release functional verification**. Use `regression` or `full` for release evidence. The equivalent command on a runner with Podman and access to the verified images and Actions artifacts is
@@ -99,7 +105,7 @@ python e2e-runner/release_campaign.py --manifest /path/to/release-manifest.json 
   --tier regression --repeat 3 --out /path/to/new-results
 ```
 
-Every iteration uses the same verified candidate manifest and starts a fresh campaign, including its previous-build upgrade and rollback rehearsal. An iteration failure leaves the remaining iterations running and keeps the overall result failed. Find the progress record and summary at the output root. Each individual report is under `iterations/run-NN/`. Nightly and promotion runs use one campaign.
+Every iteration uses the same verified candidate manifest and starts a fresh campaign, including its previous-build upgrade and rollback rehearsal. An iteration failure leaves the remaining iterations running and keeps the overall result failed. The output directory must not exist yet. Its root holds `iterations.json` and `summary.md`, both rewritten after each campaign, and no `results.json`, `index.html` or `release-junit.xml`. Each campaign's reports are under `iterations/run-NN/`. `iterations.json` records `source_sha`, `manifest_hash`, `tier`, `requested_iterations`, an overall `verdict` (`IN_PROGRESS`, then `GO` only if every campaign passed, otherwise `NO_GO`) and one row per campaign with `exit_code`, `verdict`, `status` (`PASSED`, `FAILED` or `BLOCKED`) and `reason`. A campaign is `BLOCKED` when it left no readable report, or its report names a different tier, target, manifest, build or image set. The command exits 0 only for `GO`. The workflow gives a repeated run 360 minutes and adds `iterations.json` and the `iterations/run-NN/` reports to the `release-functional-evidence` artifact. Nightly and promotion runs use one campaign.
 
 On the disposable stack the private network's name service can fail for a moment when a container joins or leaves it. Hosted repeat runs showed three effects: a runner request failing with "Temporary failure in name resolution" during a worker hold, a 503 from `auth/me` in the first seconds of a campaign, and a first-attempt failure of the public login case. The runner therefore waits, for up to a minute, until `/health/ready` has answered ready five times in a row before the first case (`settle` in `run.py`), and the live clients retry a connection that could not be opened (`connecting_transport` in `live/conftest.py`). A failed connect sent nothing, so the retry cannot repeat a request. Neither change retries a case or an answered request.
 
@@ -232,6 +238,29 @@ python e2e-runner/pilot_readiness.py \
   --manifest release-manifest.json --results results.json \
   --profile pilot-profile.json --receipts receipts.json
 ```
+
+The command prints one JSON object. With exit code 0 it holds
+`status: "READY_FOR_OWNER_REVIEW"`, the `candidate` (`source_sha`,
+`manifest_sha256`, `profile_sha256`), `previous_source_sha`,
+`previous_manifest_sha256`, `release_verdict`, `release_lane`
+(`execution_backend`, `tier`, `case_counts`), `evidence_sha256` for each check
+and `disable_recovery.receipt_pending_at_revocation`. With exit code 1 it holds
+`status: "BLOCKED"` and one `reason`, which never repeats input data.
+
+The checker answers `BLOCKED` when:
+
+- the results are not from the `ephemeral` target at tier `regression` or `full` on `podman` or `kubernetes`, or their `manifest_hash`, `observed_build.revision` or `images` differ from the manifest;
+- the results lack `verdict: "GO"`, an empty `errors` list or `suite_exit: 0`, or the recorded cases do not give `GO` under `policy.py`;
+- `upgrade_proof` is not a `PASSED` **TL-DEPLOY-001** for this source SHA, manifest and backend with `cleanup_verified: true`, or names no different previous source SHA and manifest hash;
+- any of **TL-AI-002**, **TL-CLI-004**, **TL-CLI-005**, **TL-DEPLOY-001**, **TL-GATE-003**, **TL-TCM-001**, **TL-TCM-002** or **TL-TCM-003** is not `PASSED`;
+- the case IDs and priorities differ from the runner's inventory for that tier, an ID repeats, or a passing browser case has more than one attempt;
+- the negative controls did not detect the wrong build (**TL-DEPLOY-002**) and each wrong identity (**TL-ROLE-002**, one per role);
+- on Kubernetes, or when the results carry image evidence, `image_verification` is not `matched`;
+- the profile lacks a field, has a flag that is not a boolean, or sets `egress_mode: "sealed"` with `model_mode: "hosted"`;
+- a required receipt is missing, is not `PASSED`, names another source SHA, manifest or profile hash, or its evidence is not a `.json` file beside the receipts whose bytes match `evidence_sha256`;
+- an operator record lacks a `true` outcome, or the recovery record has no boolean `receipt_pending_at_revocation`;
+- the model report is not `evidence_kind: "measured"` for the profile's workflow, corpus and rubric; the selected arm's `source_revision`, `settings_sha256` or, for a local model, `artifact_sha256` differ; the arm, its held-out set or its guardrails did not pass; a held-out case is `not_attempted`; a required threshold is missing or unmet; or a serious-error kind has no `safe` result, or has an `unsafe` or `unreviewed` one;
+- an input file is over 16 MiB, is not a JSON object, repeats a key or holds a non-finite number.
 
 `READY_FOR_OWNER_REVIEW` means the criteria recorded in the supplied artifacts
 match the build and profile. The verifier checks the full release inventory,
