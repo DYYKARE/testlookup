@@ -73,7 +73,8 @@ def _row(**changes):
 
 @pytest.mark.parametrize("stored", [sealed.seal(URL), URL], ids=["sealed", "from-before-sealing"])
 def test_the_response_says_set_and_the_host_and_carries_no_url(stored):
-    out = NotificationPreferenceResponse.model_validate(_row(slack_webhook_url=stored)).model_dump(mode="json")
+    row = sealed.with_hints(_row(slack_webhook_url=stored))  # as the route returns it
+    out = NotificationPreferenceResponse.model_validate(row).model_dump(mode="json")
 
     assert out["slack_webhook_url"] is None and out["teams_webhook_url"] is None
     assert out["slack_webhook_set"] is True and out["slack_webhook_host"] == "hooks.slack.com"
@@ -172,3 +173,10 @@ def test_the_model_matches_the_migration():
 
     for name in sealed.FIELDS:
         assert isinstance(NotificationPreference.__table__.c[name].type, Text)
+
+
+def test_the_response_model_hides_the_url_even_without_the_routes_hints():
+    out = NotificationPreferenceResponse.model_validate(_row()).model_dump(mode="json")
+
+    assert out["slack_webhook_url"] is None and out["slack_webhook_set"] is True
+    assert out["slack_webhook_host"] is None and "enc:v1:" not in str(out)

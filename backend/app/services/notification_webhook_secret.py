@@ -70,6 +70,17 @@ def host_hint(stored: Optional[str]) -> Optional[str]:
         return None
 
 
+def with_hints(pref: Any) -> Any:
+    """Attach ``slack_webhook_host`` / ``teams_webhook_host`` to a preference about to be returned.
+
+    Plain attributes on the instance, read by ``NotificationPreferenceResponse``;
+    they are not columns and are never written back.
+    """
+    for channel in ("slack", "teams"):
+        setattr(pref, f"{channel}_webhook_host", host_hint(getattr(pref, f"{channel}_webhook_url", None)))
+    return pref
+
+
 def apply(pref: Any, field: str, submitted: Optional[str]) -> None:
     """Write one submitted webhook value onto a preference.
 

@@ -2794,9 +2794,10 @@ class NotificationPreferenceResponse(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _hide_webhook_urls(cls, value: Any) -> Any:
-        from app.services import notification_webhook_secret as webhook_secret
-
-        derived = ("slack_webhook_set", "teams_webhook_set", "slack_webhook_host", "teams_webhook_host")
+        # No service import here: the route attaches the host hints
+        # (``notification_webhook_secret.with_hints``); this only makes sure
+        # that whatever is stored never leaves through this model.
+        derived = ("slack_webhook_set", "teams_webhook_set")
         if isinstance(value, dict):
             data = dict(value)
         else:
@@ -2807,7 +2808,6 @@ class NotificationPreferenceResponse(BaseModel):
             stored = data.get(f"{channel}_webhook_url")
             data[f"{channel}_webhook_url"] = None
             data.setdefault(f"{channel}_webhook_set", bool(stored))
-            data.setdefault(f"{channel}_webhook_host", webhook_secret.host_hint(stored))
         return data
 
 
