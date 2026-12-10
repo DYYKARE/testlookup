@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 import PageHeader from '@/components/ui/PageHeader'
 import { PANEL_TITLE_CLASS } from '@/components/ui/PanelHeader'
 import { helpTopicParam } from '@/components/help/helpTopics'
+import MySessionsCard from '@/components/account/MySessionsCard'
 import MfaSecuritySection from '@/components/mfa/MfaSecuritySection'
 import MyDataCard from '@/components/subjectRights/MyDataCard'
 import { newestExport } from '@/components/subjectRights/myDataModel'
@@ -403,6 +404,9 @@ export default function ProfilePage() {
 
       {/* ── Two-Factor Authentication ─────────────────────────────────────── */}
       <MfaSecuritySection />
+
+      {/* ── Where you're signed in: listed on request, one session ended at a time ── */}
+      <MySessionsCard />
 
       {/* ── Your data (W31 STRAT-12): my own export; erasure is an administrator's step ── */}
       <MyDataCard loadError={myExportsError} latest={newestExport(myExports)} onChanged={refreshMyExports} />
