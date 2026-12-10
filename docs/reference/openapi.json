@@ -33546,6 +33546,11 @@
             ],
             "title": "Description"
           },
+          "discard_raw_uploads": {
+            "default": false,
+            "title": "Discard Raw Uploads",
+            "type": "boolean"
+          },
           "end_date": {
             "anyOf": [
               {
@@ -33839,6 +33844,17 @@
               }
             ],
             "title": "Description"
+          },
+          "discard_raw_uploads": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discard Raw Uploads"
           },
           "end_date": {
             "anyOf": [
@@ -66330,6 +66346,20 @@
         "description": "The caller's live sessions, most recently used first. Interactive sessions only.",
         "operationId": "list_my_sessions_api_v1_auth_sessions_get",
         "parameters": [
+          {
+            "description": "The most recently used sessions to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "The most recently used sessions to return.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
           {
             "in": "header",
             "name": "X-API-Key",

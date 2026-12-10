@@ -36,6 +36,11 @@ export interface Project {
    * runs. Suggest-only (nothing is filed until someone clicks it). Default off; an older server sends nothing.
    */
   cluster_epic_suggestions?: boolean
+  /**
+   * Migration 0272: keep no copy of the uploaded report file. The file is parsed and then discarded, so it cannot
+   * be replayed later. Default off; an older server sends nothing.
+   */
+  discard_raw_uploads?: boolean
 }
 
 export interface ProjectUpdate {
@@ -56,4 +61,6 @@ export interface ProjectUpdate {
   automation_target_pct?: number
   /** W36 STRAT-03: sent only when it differs from the project's current value (QA_LEAD+, the existing PUT). */
   cluster_epic_suggestions?: boolean
+  /** Sent only when it differs from the project's current value (QA_LEAD+, the existing PUT). */
+  discard_raw_uploads?: boolean
 }

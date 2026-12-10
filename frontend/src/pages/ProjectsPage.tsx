@@ -452,6 +452,8 @@ function EditProjectModal({ project, onClose, onSaved, slot }: { project: Projec
   const [requireCaseReview, setRequireCaseReview] = useState(project.require_case_review ?? false)
   // W36 STRAT-03: the per-project opt-in for the cluster epic suggestion (an older server sends nothing: off).
   const [clusterEpicSuggestions, setClusterEpicSuggestions] = useState(project.cluster_epic_suggestions ?? false)
+  // Keep no copy of uploaded report files (an older server sends nothing: off).
+  const [discardRawUploads, setDiscardRawUploads] = useState(project.discard_raw_uploads ?? false)
   const [saving, setSaving] = useState(false)
   // W10 INT-03: the server's 422 sentence per field, shown under it.
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -481,6 +483,7 @@ function EditProjectModal({ project, onClose, onSaved, slot }: { project: Projec
       if (clusterEpicSuggestions !== (project.cluster_epic_suggestions ?? false)) {
         updates.cluster_epic_suggestions = clusterEpicSuggestions
       }
+      if (discardRawUploads !== (project.discard_raw_uploads ?? false)) updates.discard_raw_uploads = discardRawUploads
 
       if (Object.keys(updates).length === 0) {
         toast('No changes to save')
@@ -585,6 +588,19 @@ function EditProjectModal({ project, onClose, onSaved, slot }: { project: Projec
             </div>
             <p id="ep-cluster-epics-help" className="text-xs text-[var(--color-text-faint)] mt-1">
               Shows a &apos;Create epic&apos; action on failure clusters that recur in 3 or more runs. Nothing is filed until someone clicks it.
+            </p>
+          </div>
+
+          <div>
+            <div className="text-sm">
+              <input id="ep-discard-uploads" type="checkbox" className="mr-2 align-middle" checked={discardRawUploads}
+                onChange={e => setDiscardRawUploads(e.target.checked)} aria-describedby="ep-discard-uploads-help" />
+              <label htmlFor="ep-discard-uploads" className="align-middle text-[var(--color-text)]">
+                Do not keep uploaded report files
+              </label>
+            </div>
+            <p id="ep-discard-uploads-help" className="text-xs text-[var(--color-text-faint)] mt-1">
+              When on, an uploaded report is read and then discarded: the results are kept, the original file is not, so it cannot be re-read later. Files already stored are not removed.
             </p>
           </div>
 
