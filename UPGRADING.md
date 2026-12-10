@@ -542,6 +542,7 @@ as `actor_name_recorded`.
 - **Frontend container port.** nginx listens on 8080 inside the container. If you publish or route to the container port yourself (your own `ports:` line, a numeric `targetPort`, a pod NetworkPolicy), change the container side from 80 to 8080, and keep the Compose file and the frontend image on the same version. A file of your own in `/etc/nginx/conf.d` must `listen 8080`.
 - **Read-only containers.** A custom patch that replaces a whole `volumes` or `volumeMounts` list on the TestLookup Deployments removes the new `emptyDir`s; append with `/-`. A pod of your own in the namespace that uses `hostPath`, a host namespace, a host port or privileged mode is refused by the `baseline` rule when next created.
 - **Backups.** With MongoDB authentication on, `MONGO_URI` in the Secret must carry the credentials (the deploy scripts write it that way).
+- **Project reset** removes the runs' uploaded files and search-index entries on the worker after the reset returns, so the bucket empties a little later than the page reports success. A worker must be consuming the `default` queue. Uploads left behind by resets made before this release are not found by it: their run records are gone, so remove what remains under `uploads/<project id>/` in the bucket by hand if a project was reset and its uploads must go.
 
 ### Development starts need real secrets
 
