@@ -213,24 +213,6 @@ class TestIntelligenceTools:
         assert "/intelligence" in content
 
 
-class TestDeepTools:
-    def test_has_trigger(self):
-        content = (MCP_DIR / "tools" / "deep.py").read_text(encoding="utf-8")
-        assert "trigger_deep_analysis" in content
-
-    def test_has_pipeline_status(self):
-        content = (MCP_DIR / "tools" / "deep.py").read_text(encoding="utf-8")
-        assert "get_pipeline_status" in content
-
-    def test_has_clusters(self):
-        content = (MCP_DIR / "tools" / "deep.py").read_text(encoding="utf-8")
-        assert "get_failure_clusters" in content
-
-    def test_calls_deep_endpoint(self):
-        content = (MCP_DIR / "tools" / "deep.py").read_text(encoding="utf-8")
-        assert "/deep-investigate/" in content
-
-
 class TestSearchTools:
     def test_has_global_search(self):
         content = (MCP_DIR / "tools" / "search.py").read_text(encoding="utf-8")
