@@ -47,8 +47,15 @@ written with separators and international numbers written with a `+`; card
 numbers of 13 to 19 digits that pass the card check digit, and any sixteen
 digits in groups of four; IBANs that pass their check; US social security
 numbers written with separators; IPv4 addresses, and IPv6 addresses in live
-results. Names, postal addresses, dates of birth and national identity numbers
-are not detected. The original files you upload, with their
+results. Secrets recognised by their own form, wherever they appear in text:
+this product's API keys and SCIM tokens; GitHub, GitLab, Slack, Stripe,
+Hugging Face, npm, PyPI, Google and `sk-` provider keys; AWS access key ids
+(permanent and temporary); an Azure storage account key and the signature of
+a shared-access URL; a PEM private key block; JSON web tokens; and a password
+written inside a connection URL. A secret in a format not on this list is
+caught only when a word such as `password`, `token` or `api_key` stands in
+front of it. Names, postal addresses, dates of birth and national identity
+numbers are not detected. The original files you upload, with their
 attachments, are kept unchanged in object storage until retention removes them.
 
 ## What can leave your network, and only if you configure it
