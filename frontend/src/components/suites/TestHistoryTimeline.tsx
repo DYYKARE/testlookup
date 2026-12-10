@@ -31,6 +31,7 @@ import { useMemo } from 'react'
 import { PANEL_TITLE_CLASS } from '@/components/ui/PanelHeader'
 import type { CanonicalRunHistoryItem } from '@/types/suites'
 import { formatCompactDateTime } from '@/utils/formatters'
+import { retryAttempts, wasRetried } from '@/utils/retryEvidence'
 
 /** Outcome buckets the strip renders. Keep in sync with backend TestStatus. */
 const PASSED = new Set(['PASSED', 'passed'])
@@ -101,7 +102,7 @@ export function TestHistoryTimeline({ items }: TestHistoryTimelineProps) {
     for (const item of ordered) {
       const bucket = bucketOf(item.status)
       counts[bucket] += 1
-      if ((item.retry_count ?? 0) > 0 || item.is_flaky_run) retried += 1
+      if (wasRetried(item)) retried += 1
       if (item.environment) environments.add(item.environment)
       // Flips are counted over pass/fail only — a skip is an absence of
       // evidence, not a change of outcome, and counting it as a transition
@@ -140,7 +141,7 @@ export function TestHistoryTimeline({ items }: TestHistoryTimelineProps) {
       <ol className="flex flex-wrap gap-1" aria-label="Outcome per run, oldest first">
         {ordered.map((item) => {
           const bucket = bucketOf(item.status)
-          const retried = (item.retry_count ?? 0) > 0 || item.is_flaky_run === true
+          const retried = wasRetried(item)
           const title = [
             item.status,
             item.build_number ? `build ${item.build_number}` : null,
@@ -148,7 +149,7 @@ export function TestHistoryTimeline({ items }: TestHistoryTimelineProps) {
             environmentLabel(item),
             formatDuration(item.duration_ms),
             retried
-              ? `passed on attempt ${(item.retry_count ?? 0) + 1}`
+              ? `passed on attempt ${retryAttempts(item)}`
               : null,
             formatCompactDateTime(item.created_at),
           ]

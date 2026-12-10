@@ -60,6 +60,13 @@ describe('TestHistoryTimeline', () => {
     expect(cell?.getAttribute('title')).toContain('passed on attempt 3')
   })
 
+  it('says attempt 2 for a run flagged flaky without a retry count, like the run page', () => {
+    // retryAttempts() floors a flaky flag at 2 attempts; the timeline used to say attempt 1.
+    render(<TestHistoryTimeline items={[item({ retry_count: null, is_flaky_run: true })]} />)
+    const cell = screen.getAllByRole('listitem')[0].querySelector('span')
+    expect(cell?.getAttribute('title')).toContain('passed on attempt 2')
+  })
+
   it('counts a run flagged flaky without a retry count as retried', () => {
     render(<TestHistoryTimeline items={[item({ retry_count: null, is_flaky_run: true })]} />)
     expect(screen.getByText('Runs with retries').parentElement?.textContent).toContain('1')
