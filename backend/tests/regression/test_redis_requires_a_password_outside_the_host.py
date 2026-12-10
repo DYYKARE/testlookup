@@ -126,6 +126,10 @@ def production(monkeypatch):
     monkeypatch.setattr(settings, "DATABASE_URL", "postgresql+asyncpg://postgres:5432/db")
     for name in REDIS_FIELDS:
         monkeypatch.setattr(settings, name, _redis_url("redis", GENERATED))
+    # The public address is judged as well (plain http is a warning): named
+    # here, so the baseline does not depend on the environment the tests run in.
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://testlookup.example.test")
+    monkeypatch.setattr(settings, "CORS_ORIGINS_RAW", "https://testlookup.example.test")
     assert settings.validate_production_secrets() == [], "the baseline must be clean"
     return monkeypatch
 

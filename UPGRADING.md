@@ -189,6 +189,8 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
 - **Fixer command templates** need no change. A test whose name begins with `-` is refused instead of being run.
 - **Live view behind many viewers:** a new limit, `WS_MAX_PENDING_CONNECTIONS` (500), applies to sockets that are still signing in, and a socket has 5 seconds to do so. After a backend restart with more viewers than that reconnecting in the same few seconds, some are closed with code 1013 and reconnect. Raise the setting if you see that. The live SSE stream allows 10 open streams per person.
 - **SMTP with `HTTP_VERIFY_TLS=false` or `HTTP_CA_BUNDLE` set:** SMTP now follows them. With `HTTP_VERIFY_TLS=false` the relay's certificate is no longer checked either; with a bundle, a relay signed by that CA is now accepted.
+- **Backup and restore on a host without registry access:** `scripts/ops/backup.sh` and `restore.sh` now run `busybox:1.36` by digest. An image loaded from the offline bundle has no registry digest, so set `TL_VOLUME_HELPER_IMAGE=busybox:1.36` (or the name you loaded it under) for those two scripts. With registry access nothing changes except that the image is pulled by digest.
+- **New startup warnings:** a production or staging backend may now log `WARNING: ... is short or a well-known default` for a datastore password, and `WARNING: the application is published over plain HTTP`. They do not stop the start. Rotate the password to a generated value of 16 characters or more; serve the site over HTTPS and set `PUBLIC_BASE_URL` and `CORS_ORIGINS` to `https://`.
 
 ### API answers that changed
 

@@ -272,9 +272,14 @@ The project is the tenancy boundary, enforced at more than one layer:
 - **Queries** — data access is project-scoped in SQL (and fingerprint lookups
   are scoped per project — a global fingerprint index would leak cross-tenant
   test existence).
-- **Vector stores & caches** — ChromaDB collections are created per project;
-  the semantic analysis cache is per-project too (see
-  [AI_QUALITY.md](./AI_QUALITY.md)). Content-addressable caches being
+- **Vector stores & caches** — the semantic analysis cache has a ChromaDB
+  collection per project (see [AI_QUALITY.md](./AI_QUALITY.md)). Two
+  collections are shared by every project: `test_case_search` (semantic
+  search) and `agent_memory_vectors` (agent memory). Each entry carries its
+  `project_id`, every query filters on it, and what a query returns is read
+  again from PostgreSQL with the project in the `WHERE` clause, so a row of
+  another project is not returned even if the vector filter were wrong.
+  Isolation there is by filter, not by a separate store. Content-addressable caches being
   tenant-scoped is an explicit convention: same error text from two customers
   must not share a cache entry.
 - **Rate limiting** — ingest budgets are charged per project, with the project
