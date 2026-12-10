@@ -317,6 +317,31 @@ def scrub_label_text(value: str, *, emails: bool = True) -> str:
     return redact_credential_shapes(token_pass(value), emails=emails)
 
 
+#: The name-like fields of an uploaded result. They are shown, searched, grouped on and sent to notifications,
+#: Jira and reports, and a test framework fills them from whatever the test was parametrised with.
+DISPLAY_NAME_FIELDS: tuple[str, ...] = (
+    "test_name", "full_name", "suite_name", "class_name", "package_name", "feature", "story", "epic",
+)
+
+
+def display_names(case_data: Mapping[str, Any]) -> dict[str, Any]:
+    """The name-like fields of ``case_data`` as they may be stored and shown.
+
+    A parametrised test can carry a credential in its name (``test_login[https://user:token@host]``,
+    ``test_api[sk-...]``). Failure text was redacted before it was stored; the names were not. Each present
+    string field goes through :func:`scrub_label_text` with e-mail addresses left alone: the high-precision
+    credential shapes only, so ordinary names are not rewritten and two tests that differ by an address stay
+    distinguishable.
+
+    The test's fingerprint is NOT computed from these: it is a hash of the name as uploaded, so history,
+    flaky detection and re-ingest matching are unaffected by what the display name hides.
+    """
+    return {
+        field: scrub_label_text(value, emails=False) if isinstance(value, str) else value
+        for field, value in ((name, case_data.get(name)) for name in DISPLAY_NAME_FIELDS)
+    }
+
+
 def sanitize_test_result_payload(payload: object, *, keep_server_tags: bool = False) -> dict[str, Any]:
     """Return a sanitized copy suitable for Redis, Mongo, or SQL persistence.
 
