@@ -6,6 +6,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+from pydantic import BaseModel
+
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
@@ -411,6 +413,58 @@ async def update_user_status(
     await user_lockout.finish_credential_revocation(revoked_credentials)
     await db.refresh(user)
     return user
+
+
+class RevokeSessionsRequest(BaseModel):
+    """Whether the person's API keys go as well as their sessions."""
+
+    include_api_keys: bool = False
+
+
+class RevokeSessionsResponse(BaseModel):
+    sessions_ended: int
+    api_keys_revoked: int
+
+
+# activity: none - instance-level account action, no project; audited in access_audit_log
+@router.post("/{user_id}/revoke-sessions", response_model=RevokeSessionsResponse)
+async def revoke_user_sessions(
+    user_id: uuid.UUID,
+    payload: Optional[RevokeSessionsRequest] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
+):
+    """Sign a person out on every device without deactivating them. Requires ADMIN.
+
+    Every access token issued so far stops working and every refresh token is
+    deleted. With ``include_api_keys`` their active API keys are switched off
+    too (they mint new ones). The account stays active. 503 when the token
+    cutoff cannot be written: nothing is revoked then.
+    """
+    from app.core.token_revocation import RevocationUnavailable
+
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    with_keys = bool(payload and payload.include_api_keys)
+    try:
+        revoked = await (
+            user_lockout.stage_credential_revocation(db, user.id) if with_keys
+            else user_lockout.stage_session_revocation(db, user.id)
+        )
+    except RevocationUnavailable as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Token revocation store unavailable; no session was ended",
+        ) from exc
+    await log_access_change(
+        db, "sessions_revoked", current_user, target_user_id=user_id,
+        after_value={"sessions_ended": revoked.sessions, "api_keys_revoked": len(revoked.key_hashes)},
+    )
+    await db.commit()
+    await user_lockout.finish_credential_revocation(revoked)
+    return RevokeSessionsResponse(sessions_ended=revoked.sessions, api_keys_revoked=len(revoked.key_hashes))
 
 
 @router.patch("/{user_id}", response_model=UserListResponse)

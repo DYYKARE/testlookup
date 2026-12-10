@@ -754,6 +754,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/users/{user_id}/erasure-preview` | Get Erasure Preview | [User Management](api/user-management.md) |
 | GET | `/api/v1/users/{user_id}/memberships` | Get User Memberships | [User Management](api/user-management.md) |
 | POST | `/api/v1/users/{user_id}/password-reset-link` | Issue Password Reset Link | [User Management](api/user-management.md) |
+| POST | `/api/v1/users/{user_id}/revoke-sessions` | Revoke User Sessions | [User Management](api/user-management.md) |
 | PATCH | `/api/v1/users/{user_id}/role` | Update User Role | [User Management](api/user-management.md) |
 | PATCH | `/api/v1/users/{user_id}/status` | Update User Status | [User Management](api/user-management.md) |
 | GET | `/api/v1/value-metrics` | Get Metrics | [Value Metrics](api/value-metrics.md) |
@@ -777,4 +778,4 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/webhooks/minio` | Minio Webhook | [Webhooks](api/webhooks.md) |
 | POST | `/ws/events/{run_id}` | Ingest Live Event | [Live Reporting](api/live-reporting.md) |
 
-Total: **768 HTTP operations**, **650 paths**, **94 domain pages**.
+Total: **769 HTTP operations**, **651 paths**, **94 domain pages**.
