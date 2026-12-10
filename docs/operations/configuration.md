@@ -222,6 +222,7 @@ The backend talks to any S3-compatible endpoint through `aioboto3` (signature v4
 | `CANONICAL_DELETION_WINDOW_RUNS` | int | `5` | A canonical test case is marked deleted when it is absent from this many of the project's latest runs. `0` disables deletion detection. |
 | `WS_MAX_CONNECTIONS_PER_PROJECT` | int | `500` | Live-view WebSocket connections per project per API process. |
 | `WS_MAX_TOTAL_CONNECTIONS` | int | `5000` | Live-view WebSocket connections per API process. |
+| `WS_MAX_PENDING_CONNECTIONS` | int | `500` | Live-view WebSocket connections per API process that are open and have not signed in yet. A socket has 5 seconds to sign in; past this number a new one is closed with code 1013 and the client reconnects. Raise it if many viewers reconnect at once after a restart. |
 | `WS_BROADCAST_TIMEOUT` | float | `5.0` | Seconds before a slow WebSocket client is dropped. |
 
 ## AI and LLM providers

@@ -49,6 +49,13 @@ from app.services.ingestion_rate_limit import enforce_ingest_rate_limit
 
 router = APIRouter(prefix="/api/v1/stream", tags=["Live Stream"])
 
+from app.services.activity.live import StreamSlots  # noqa: E402
+
+#: Open live SSE streams, per person and for the process. Its own instance: the
+#: activity stream counts separately. A slot that is never released (a client
+#: that vanished before the stream was read) is reclaimed by age.
+SSE_SLOTS = StreamSlots(per_user=10, per_process=2000)
+
 _sse_subscribers: dict[str, set[asyncio.Queue]] = {}
 _sse_bootstrap_floors: dict[asyncio.Queue, str] = {}
 
@@ -439,6 +446,18 @@ async def sse_stream(
     if last_event_id and re.fullmatch(r"\d+-\d+", last_event_id) is None:
         raise HTTPException(status_code=400, detail="Invalid Last-Event-ID")
 
+    # Each open stream is a 500-message queue that every event of the project
+    # is copied into. One member could open any number of them; a person now
+    # holds a few at a time and the process has a ceiling.
+    stream_user_id = user.id
+    refusal = SSE_SLOTS.acquire(stream_user_id)
+    if refusal is not None:
+        raise HTTPException(
+            status_code=429 if refusal == "too_many_streams" else 503,
+            detail="Too many live streams are open" if refusal == "too_many_streams" else "The server is busy",
+            headers={"Retry-After": "5"},
+        )
+
     queue: asyncio.Queue = asyncio.Queue(maxsize=500)
     from app.streams.live_fanout import (
         latest_live_sequence,
@@ -448,30 +467,35 @@ async def sse_stream(
     from app.streams.live_run_state import RedisLiveRunState
 
     bootstrap: list[dict] = []
-    async with project_delivery_lock(project_id):
-        high_water = await latest_live_sequence(project_id)
-        active = await RedisLiveRunState.get_all_active()
-        project_sessions = [session for session in active if session.get("project_id") == project_id]
-        if last_event_id:
-            replay, reconcile = await replay_live_notifications(
-                project_id, last_event_id, through_id=high_water,
-            )
-            if reconcile:
+    try:
+        async with project_delivery_lock(project_id):
+            high_water = await latest_live_sequence(project_id)
+            active = await RedisLiveRunState.get_all_active()
+            project_sessions = [session for session in active if session.get("project_id") == project_id]
+            if last_event_id:
+                replay, reconcile = await replay_live_notifications(
+                    project_id, last_event_id, through_id=high_water,
+                )
+                if reconcile:
+                    bootstrap.append({
+                        "type": "reconcile_required",
+                        "sessions": project_sessions,
+                        "sequence_id": high_water,
+                    })
+                else:
+                    bootstrap.extend(replay)
+            else:
                 bootstrap.append({
-                    "type": "reconcile_required",
+                    "type": "initial_state",
                     "sessions": project_sessions,
                     "sequence_id": high_water,
                 })
-            else:
-                bootstrap.extend(replay)
-        else:
-            bootstrap.append({
-                "type": "initial_state",
-                "sessions": project_sessions,
-                "sequence_id": high_water,
-            })
-        _sse_subscribers.setdefault(project_id, set()).add(queue)
-        _sse_bootstrap_floors[queue] = high_water
+            _sse_subscribers.setdefault(project_id, set()).add(queue)
+            _sse_bootstrap_floors[queue] = high_water
+    except BaseException:
+        # Nothing will iterate the stream, so its slot is given back here.
+        SSE_SLOTS.release(stream_user_id)
+        raise
 
     async def generate() -> AsyncGenerator[str, None]:
         try:
@@ -498,6 +522,7 @@ async def sse_stream(
                 except asyncio.TimeoutError:
                     yield ": heartbeat\n\n"
         finally:
+            SSE_SLOTS.release(stream_user_id)
             _sse_subscribers.get(project_id, set()).discard(queue)
             _sse_bootstrap_floors.pop(queue, None)
             if project_id in _sse_subscribers and not _sse_subscribers[project_id]:

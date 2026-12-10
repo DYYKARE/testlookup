@@ -698,7 +698,7 @@ async def open_draft_pr(
                 put = await client.put(
                     contents_url, headers=headers,
                     json={
-                        "message": f"fix(flaky): stabilise {candidate.test_name or path}",
+                        "message": f"fix(flaky): stabilise {plain_test_label(candidate.test_name or path)}",
                         "content": base64.b64encode(new_text.encode("utf-8")).decode("ascii"),
                         "sha": meta.get("sha"),
                         "branch": branch,
@@ -711,7 +711,7 @@ async def open_draft_pr(
                 candidate, validation, reasoning, ledger_deep_link, runner_type=runner_type,
             )
             title = (
-                f"Attempt to fix flaky test {candidate.test_name or candidate.test_fingerprint} "
+                f"Attempt to fix flaky test {plain_test_label(candidate.test_name or candidate.test_fingerprint)} "
                 f"— validated {validation.get('passed', 0)}/{validation.get('reruns', 0)} reruns"
             )
             pr = await client.post(
@@ -757,6 +757,22 @@ def _what_was_run(runner_type: str, reruns: int, passed: int) -> str:
     )
 
 
+_LABEL_CONTROL = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
+
+
+def plain_test_label(name: object, *, limit: int = 200) -> str:
+    """An uploaded test name made safe to place in a commit message or a pull request.
+
+    The name comes from a CI upload. On one line; a backtick cannot close the
+    code span the body puts it in; and ``@`` and ``#`` are followed by a
+    zero-width space, so the text cannot mention a person or a team or link an
+    issue in the repository the pull request is opened on.
+    """
+    text = _LABEL_CONTROL.sub(" ", str(name or "")).strip()
+    text = text.replace("`", "'").replace("@", "@\u200b").replace("#", "#\u200b")
+    return text[:limit] or "(unnamed test)"
+
+
 def _pr_body(
     candidate: FixCandidate, validation: dict[str, int], reasoning: str, ledger_deep_link: str,
     *, runner_type: str,
@@ -769,7 +785,7 @@ def _pr_body(
         result = "validated ✅" if passed == reruns and reruns else "partial"
     return (
         f"### TestLookup Fixer — flaky-test stabilisation\n\n"
-        f"**Test:** `{candidate.test_name or candidate.test_fingerprint}`\n\n"
+        f"**Test:** `{plain_test_label(candidate.test_name or candidate.test_fingerprint)}`\n\n"
         f"**Reasoning:** {reasoning or 'Test-code-only stabilisation of a flaky test.'}\n\n"
         f"**Validation:**\n\n"
         f"| runner | reruns | passed | result |\n|---|---|---|---|\n"
