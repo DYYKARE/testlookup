@@ -12,7 +12,9 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import urlparse
+from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
 from policy import evaluate
@@ -72,6 +74,7 @@ LIVE_CLIENT_JOURNEYS = {
     "test_admin_delivery_retention": "TL-ADMIN-001",
     "test_managed_case_lifecycle": "TL-TCM-001",
     "test_grounded_draft_flag_pause_preserves_manual_case": "TL-TCM-002",
+    "test_paused_grounded_generation_keeps_admitted_draft": "TL-TCM-003",
     "test_project_memberships": "TL-ROLE-001",
     "test_jenkins_upload_receipt_replay": "TL-CLI-004",
     "test_revoked_jenkins_writer_preserves_accepted_receipt": "TL-CLI-005",
@@ -326,6 +329,27 @@ def deployment_images_match(observations, manifest):
     return True
 
 
+def settle(api, needed=5, seconds=60):
+    """Wait until the disposable API reports ready several times in a row.
+
+    A runner that has just joined the private network can see its name
+    service, and the API's own dependencies, fail for a moment. The cases
+    start once readiness has held; after the limit they start anyway and
+    report what they find.
+    """
+    deadline = time.monotonic() + seconds
+    streak = 0
+    while streak < needed and time.monotonic() < deadline:
+        try:
+            with urlopen(api + "/health/ready", timeout=5) as response:  # noqa: S310 - validated service origin
+                ready = response.status == 200
+        except OSError:
+            ready = False
+        streak = streak + 1 if ready else 0
+        time.sleep(0.5)
+    return streak >= needed
+
+
 def release_inventory(tier, target):
     """Enumerate expected browser, client and operator evidence before running tests."""
     expected = (
@@ -477,6 +501,8 @@ def main():
         ]
         if target != "ephemeral":
             cmd.extend(["--grep-invert", "@ephemeral-only"])
+        if target == "ephemeral":
+            settle(env["TL_API"])
         with (directory / "playwright-private.log").open("w", encoding="utf-8") as log:
             process = subprocess.run(
                 cmd,

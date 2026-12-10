@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import client as api  # type: ignore[import]
 import review_notice  # type: ignore[import]
+import untrusted  # type: ignore[import]
 
 
 #: Returned by ``create_share_link`` when it is called without ``confirm=True``.
@@ -46,10 +47,10 @@ def register(mcp) -> None:  # noqa: ANN001
         if conditions:
             lines.append("\n**Conditions for GO:**")
             for cond in conditions:
-                lines.append(f"- {cond}")
+                lines.append(f"- {untrusted.inline(cond, limit=300)}")
 
         if data.get("reasoning"):
-            lines.append(f"\n**Reasoning:** {data['reasoning'][:300]}")
+            lines.append(f"\n**Reasoning:** {untrusted.inline(data['reasoning'], limit=300)}")
 
         # E8.4: while the review gate is enforced an unreviewed AI decision reads
         # PENDING_REVIEW; the review state says why.

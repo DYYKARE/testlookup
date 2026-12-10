@@ -158,7 +158,7 @@ def test_probe_imports_no_framework_and_returns_in_profile_timeout(tmp_path):
 
 @pytest.mark.parametrize("files", [
     ("docker-compose.yml",), ("docker-compose.release.yml",), ("docker-compose.dev-lite.yml",),
-    ("docker-compose.yml", "docker-compose.gcp-vm.yml"),
+    ("docker-compose.release.yml", "docker-compose.gcp-vm.yml"),
     ("docker-compose.release.yml", "docker-compose.airgap.yml"),
     ("docker-compose.release.yml", "docker-compose.demo.yml"),
 ])

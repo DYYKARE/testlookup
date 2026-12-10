@@ -47,7 +47,14 @@ class _RecordingMongoCollection:
     async def delete_many(self, query):
         # Record the ids the purge believed were in scope. An empty list here
         # is the failure this test exists to catch.
-        ids = next(iter(query.values()), {})
+        ids = next(
+            (
+                value
+                for value in query.values()
+                if isinstance(value, dict) and "$in" in value
+            ),
+            {},
+        )
         self._journal.append(("mongo", self._name, list(ids.get("$in", []))))
         return type("R", (), {"deleted_count": 0})()
 

@@ -125,6 +125,7 @@ celery_app.conf.update(
         # one <= 480 s slice per invocation (never in the API process).
         "app.worker.tasks.rebuild_embedding_generation":    {"queue": AI_ANALYSIS_QUEUE},
         "app.worker.tasks.run_retention_purges":            {"queue": DEFAULT_QUEUE},
+        "app.worker.tasks.purge_reset_run_stores":          {"queue": DEFAULT_QUEUE},
         # W07 FAIL-04: may wait minutes for a defect-candidate build; kept off ai_analysis.
         "app.worker.tasks.rebuild_run_snapshot":            {"queue": DEFAULT_QUEUE},
         # W34 STRAT-13: the every-minute drop-folder sweep (it queues ingest_test_run on "ingestion").

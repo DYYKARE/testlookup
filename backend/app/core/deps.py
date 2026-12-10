@@ -181,6 +181,9 @@ PROJECT_READ_SCOPE = "project:read"
 #:
 #: * ``stream:write``: the streaming ingest dependency
 #:   (``get_streaming_api_key_context``). A key without it is refused there.
+#: * the batch ingest routes (``/api/v1/ingest*`` and the stream-session routes): a scoped key
+#:   needs ``stream:write``, ``project:write`` or ``project:admin`` (``ensure_ingest_scope``), so a
+#:   ``project:read`` key cannot upload.
 #: * ``project:write``: every non-safe request of a scoped key that reaches
 #:   ``get_current_active_user`` (all role and project guards), unless the
 #:   route is marked :func:`takes_scoped_key_writes`.
@@ -1379,6 +1382,53 @@ def ensure_ingest_role(user: User) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Requires at least {INGEST_MIN_ROLE.value} role to submit test results",
         )
+    ensure_ingest_scope(user)
+
+
+#: What a caller whose role in the project is too low is told by an ingest route.
+INGEST_PROJECT_ROLE_DETAIL = (
+    f"Requires at least {INGEST_MIN_ROLE.value} role in this project to submit test results"
+)
+
+
+async def ensure_ingest_role_in_project(db: AsyncSession, user: User, project_id: uuid.UUID | None) -> None:
+    """Submitting results into ``project_id`` needs the ingest role THERE too.
+
+    ``ensure_ingest_role`` reads the instance role only, and the ingest routes carry no ``require_role``
+    dependency for the per-project floor to be derived from, so their project check was membership alone: an
+    instance QA_ENGINEER who is a VIEWER in a project could upload results into it. The rule everywhere else
+    is that the lower of the two roles decides (``holds_role_for_project_write``); it is applied here once the
+    route knows the project. An instance ADMIN passes, as does an ADMIN's project-bound CI key.
+    """
+    ensure_ingest_role(user)
+    if not await holds_role_for_project_write(db, user, project_id, INGEST_MIN_ROLE):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=INGEST_PROJECT_ROLE_DETAIL)
+
+
+#: What a scoped key that holds no write scope is told by an ingest route.
+INGEST_SCOPE_REQUIRED_DETAIL = (
+    f"This API key cannot submit test results: it holds none of the scopes {STREAM_WRITE_SCOPE!r}, "
+    f"{PROJECT_WRITE_SCOPE!r} or {PROJECT_ADMIN_SCOPE!r}. Mint a key with {STREAM_WRITE_SCOPE!r} for a pipeline."
+)
+
+
+def ensure_ingest_scope(user: User) -> None:
+    """Submitting results is a write: a scoped key needs a scope that grants one.
+
+    The ingest routes authenticate with ``get_api_key_context``, which never reads the key's scopes; the write
+    rule lives in ``get_current_active_user``, which they do not resolve (a ``stream:write`` pipeline key must
+    keep working here). So a key minted as ``project:read`` -- "read only: any write is refused" -- uploaded
+    runs all the same. A scoped key is now accepted here only with ``stream:write``, ``project:write`` or
+    ``project:admin``. A session and an unscoped (legacy) key are unaffected.
+    """
+    grant = api_key_grant(user)
+    if grant is None or not grant.is_scoped:
+        return
+    if grant.allows(STREAM_WRITE_SCOPE) or grant.allows_write():
+        return
+    # Not counted in auth_failures_total: its reason vocabulary is fixed, and the other scope refusals
+    # (the streaming dependency, the scoped-key write rule) are not counted there either.
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=INGEST_SCOPE_REQUIRED_DETAIL)
 
 
 def require_development_environment() -> None:
@@ -1539,8 +1589,20 @@ async def get_accessible_project_ids(
     bound_project_id = _api_key_bound_project(user)
     floor = _project_role_floor(user)
     if bound_project_id is not None:
-        if floor is None or _is_instance_admin(user):
+        if _is_instance_admin(user):
             return {bound_project_id}
+        if floor is None:
+            # A read through a key whose owner is not an ADMIN: a bound key
+            # never reaches further than its owner, so the owner must still be
+            # a member of the key's project (the path guards --
+            # ``require_project_access``, ``require_run_access`` -- ask the same
+            # question). Asked of the database each time, like every membership.
+            member = await db.execute(
+                select(ProjectMember.project_id).where(
+                    ProjectMember.user_id == user.id, ProjectMember.project_id == bound_project_id,
+                )
+            )
+            return {bound_project_id} if member.first() is not None else set()
         # A write through a key whose owner is not an ADMIN: the owner must
         # hold the route's role in the key's project too.
         return {bound_project_id} & await _project_ids_for_write(db, user, floor)
@@ -2322,6 +2384,29 @@ async def resolve_release_query_scopes(
 
 
 # ── Interactive sessions only ───────────────────────────────────────────────
+
+
+GOVERNANCE_NEEDS_A_PERSON_DETAIL = (
+    "This deployment requires a signed-in person for governance decisions "
+    "(GOVERNANCE_REQUIRES_INTERACTIVE_SESSION). Sign in and repeat the action; "
+    "an API key cannot make it."
+)
+
+
+async def governance_by_a_person(
+    current_user: User = Depends(get_current_active_user),
+) -> None:
+    """Refuse an API key on a governance decision when the deployment asks for a person.
+
+    A release verdict override, a quarantine approval and a gate-policy change
+    decide what ships. By default they accept the same credentials as any
+    QA-lead or administrator write, a project's CI key included. With
+    ``GOVERNANCE_REQUIRES_INTERACTIVE_SESSION`` on, only a signed-in session
+    passes, so each decision has a person behind it. An unknown credential
+    kind is refused, as in :func:`require_interactive_session`.
+    """
+    if settings.GOVERNANCE_REQUIRES_INTERACTIVE_SESSION and credential_kind(current_user) != CREDENTIAL_KIND_JWT:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=GOVERNANCE_NEEDS_A_PERSON_DETAIL)
 
 
 async def require_interactive_session(

@@ -21,6 +21,7 @@ import re
 import pytest
 
 from app.core.config import settings
+from tests.bounded_http_fakes import StreamsThroughItsMethods
 from app.services.notification.egress import (
     OfflineEgressBlocked,
     assert_delivery_allowed,
@@ -68,7 +69,54 @@ def test_a_public_destination_is_refused_offline(offline, resolves):
 def test_an_internal_destination_is_allowed_offline(offline, resolves):
     """An air-gapped deployment's own alerting must keep working."""
     resolves({"mattermost.internal": True})
-    assert_delivery_allowed("Slack", LAN_WEBHOOK) is None
+    assert assert_delivery_allowed("Slack", LAN_WEBHOOK, deployment_wide=True) is None
+
+
+@pytest.mark.parametrize(
+    "webhook",
+    [
+        "http://127.0.0.1:8799/internal/admin?action=purge",
+        "http://localhost:6379/",
+        "http://10.0.0.5/hook",
+        "http://[::1]:11434/api/pull",
+        LAN_WEBHOOK,
+    ],
+)
+def test_a_personal_webhook_cannot_reach_a_private_host_offline(offline, monkeypatch, webhook):
+    """On-box is not the same as safe to reach.
+
+    A webhook a user typed in used to be admitted offline on residency alone, so
+    any signed-in user could make the server POST to loopback and the private
+    network. It now needs the operator's WEBHOOK_PRIVATE_ALLOWED_HOSTS entry,
+    as the online path always did.
+    """
+    from app.services.notification import egress
+
+    monkeypatch.setattr(egress, "host_is_local", lambda _host: True)
+    monkeypatch.setattr(settings, "WEBHOOK_PRIVATE_ALLOWED_HOSTS", "")
+    with pytest.raises(OfflineEgressBlocked) as exc:
+        assert_delivery_allowed("Slack", webhook)
+    assert "WEBHOOK_PRIVATE_ALLOWED_HOSTS" in str(exc.value)
+    # the deployment's own webhook to the same host is still the operator's choice
+    assert assert_delivery_allowed("Slack", webhook, deployment_wide=True) is None
+
+
+def test_a_personal_webhook_reaches_a_private_host_the_operator_listed(offline, resolves, monkeypatch):
+    resolves({"mattermost.internal": True})
+    monkeypatch.setattr(settings, "WEBHOOK_PRIVATE_ALLOWED_HOSTS", "chat.internal, Mattermost.Internal.")
+    assert assert_delivery_allowed("Slack", LAN_WEBHOOK) is None
+    # exact host only: a listed name does not admit its neighbours
+    monkeypatch.setattr(settings, "WEBHOOK_PRIVATE_ALLOWED_HOSTS", "internal")
+    with pytest.raises(OfflineEgressBlocked):
+        assert_delivery_allowed("Slack", LAN_WEBHOOK)
+
+
+def test_listing_a_private_host_does_not_admit_an_off_box_one(offline, resolves, monkeypatch):
+    """WEBHOOK_PRIVATE_ALLOWED_HOSTS never widens what may leave the box."""
+    resolves({})
+    monkeypatch.setattr(settings, "WEBHOOK_PRIVATE_ALLOWED_HOSTS", "hooks.slack.com")
+    with pytest.raises(OfflineEgressBlocked):
+        assert_delivery_allowed("Slack", PUBLIC_WEBHOOK)
 
 
 def test_an_unset_destination_is_refused_offline(offline, resolves):
@@ -88,8 +136,8 @@ def test_nothing_is_blocked_when_offline_mode_is_off(online, resolves):
 def test_a_bare_smtp_host_is_understood(offline, resolves):
     """SMTP config carries a host, not a URL."""
     resolves({"smtp.internal": True})
-    assert_delivery_allowed("SMTP", "smtp.internal") is None
-    assert_delivery_allowed("SMTP", "smtp.internal:587") is None
+    assert assert_delivery_allowed("SMTP", "smtp.internal", deployment_wide=True) is None
+    assert assert_delivery_allowed("SMTP", "smtp.internal:587", deployment_wide=True) is None
 
     resolves({})
     with pytest.raises(OfflineEgressBlocked):
@@ -226,6 +274,8 @@ def _sends_notification(call: ast.Call, aliases: dict[str, set[str]]) -> bool:
         return True
     if isinstance(call.func, ast.Attribute) and call.func.attr in _HTTP_METHODS:
         return True
+    if any(name.rsplit(".", 1)[-1] == "bounded_request" for name in _dotted(call.func, aliases)):
+        return True  # the size-limited send the webhook senders use
     return any(
         name.startswith("httpx.") and name.rsplit(".", 1)[1] in _HTTP_METHODS | {"get"}
         for name in _dotted(call.func, aliases)
@@ -860,7 +910,7 @@ def test_the_allow_list_covers_only_the_deployments_own_destinations(offline, re
         "the refusal must say why the operator's exception did not apply"
     )
     resolves({"mattermost.internal": True})
-    assert assert_delivery_allowed("Slack", LAN_WEBHOOK) is None, "residency still applies"
+    assert assert_delivery_allowed("Slack", LAN_WEBHOOK, deployment_wide=True) is None, "residency still applies"
 
 
 @pytest.mark.parametrize(
@@ -901,7 +951,7 @@ async def test_the_residency_lookup_runs_off_the_event_loop(offline, monkeypatch
         return True
 
     monkeypatch.setattr(egress, "host_is_local", _record)
-    await egress.assert_delivery_allowed_async("Slack", LAN_WEBHOOK)
+    await egress.assert_delivery_allowed_async("Slack", LAN_WEBHOOK, deployment_wide=True)
     assert on_main_thread == [False], "the residency lookup ran on the event loop's thread"
 
 
@@ -1017,7 +1067,7 @@ class _Response:
         return None
 
 
-class _PostRecorder:
+class _PostRecorder(StreamsThroughItsMethods):
     """The public HTTP client the webhook senders use, recording each post."""
 
     def __init__(self):

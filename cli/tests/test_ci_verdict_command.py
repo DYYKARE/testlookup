@@ -413,7 +413,10 @@ def test_allow_partial_accepts_a_run_with_zero_tests(api):
     assert result.exit_code == 0, result.output
 
 
-@pytest.mark.parametrize("status", ["PASSED", "STOPPED"])
+# STOPPED used to be in this list. The server closes a run as STOPPED when
+# nothing executed or when some result was not interpretable (run_status.py),
+# never for a clean run, so it is refused now (see the tests at the end).
+@pytest.mark.parametrize("status", ["PASSED"])
 def test_a_finished_run_with_tests_and_no_failures_passes(api, status):
     api["run"].update(status=status, total_tests=12)
     api["pages"] = {"FAILED": [[]], "BROKEN": [[]]}
@@ -515,3 +518,66 @@ def test_the_failure_table_fits_an_80_column_ci_log(monkeypatch):
     lines = sink.getvalue().splitlines()
     assert lines and max(len(line) for line in lines) <= 80
     assert "Class Name" not in sink.getvalue()
+
+
+# ── A run the server does not grade green is not "no real failures" ──────────
+#
+# The command asks only for FAILED and BROKEN tests. A result with a status the
+# server could not interpret, a result it rejected at ingest, and a run it
+# closed as STOPPED hold no such test, so each used to exit 0.
+
+
+@pytest.mark.parametrize(
+    "run_fields, phrase",
+    [
+        ({"status": "STOPPED", "total_tests": 40, "unknown_tests": 40}, "could not interpret"),
+        ({"status": "PASSED", "total_tests": 40, "unknown_tests": 1}, "could not interpret"),
+        ({"status": "PASSED", "total_tests": 40, "ingestion_complete": False, "ingestion_rejected_tests": 3}, "rejected 3"),
+        ({"status": "PASSED", "total_tests": 40, "ingestion_complete": False}, "is incomplete"),
+        ({"status": "PASSED", "total_tests": 40, "ingestion_rejected_tests": 2}, "rejected 2"),
+        ({"status": "STOPPED", "total_tests": 40}, "ended as STOPPED"),
+    ],
+)
+def test_a_run_the_server_does_not_grade_green_is_not_judged(api, run_fields, phrase):
+    api["run"].update(run_fields)
+    api["pages"] = {"FAILED": [[]], "BROKEN": [[]]}
+
+    result = _run()
+
+    assert result.exit_code == 2, result.output
+    err = _plain(result.stderr)
+    assert phrase in err and "--allow-partial" in err
+    assert "No failed or broken tests" not in _plain(result.output)
+    assert _test_pages(api, "FAILED") == [], "no verdict may be computed on such a run"
+
+
+def test_fail_open_does_not_green_such_a_run(api):
+    api["run"].update(status="STOPPED", total_tests=40, unknown_tests=40)
+    api["pages"] = {"FAILED": [[]], "BROKEN": [[]]}
+
+    assert _run("--fail-open").exit_code == 2
+
+
+def test_allow_partial_judges_such_a_run_on_what_it_holds(api):
+    api["run"].update(status="STOPPED", total_tests=40, unknown_tests=3)
+    api["pages"] = {"FAILED": [[]], "BROKEN": [[]]}
+
+    assert _run("--allow-partial").exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "run_fields",
+    [
+        {"status": "PASSED", "total_tests": 40, "unknown_tests": 0, "ingestion_complete": True, "ingestion_rejected_tests": 0},
+        {"status": "PASSED", "total_tests": 40, "ingestion_complete": None},
+        {"status": "FAILED", "total_tests": 40},
+        {"status": "COMPLETED"},  # an older server that reports none of the fields
+    ],
+)
+def test_an_ordinary_finished_run_is_still_judged(api, run_fields):
+    api["run"].update(run_fields)
+    api["pages"] = {"FAILED": [[]], "BROKEN": [[]]}
+
+    result = _run()
+
+    assert result.exit_code == 0, result.output

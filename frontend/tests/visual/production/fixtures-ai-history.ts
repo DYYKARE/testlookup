@@ -397,6 +397,10 @@ export const RUN_DETAIL_PATH = /^\/api\/v1\/runs\/[0-9a-f-]{36}$/
 export const RUN_COMPARE_PAGE: ApiHandlers = [
   ...LAYOUT,
   ...RUNS,
+  ['/api/v1/me/permissions', () => ({
+    role: 'VIEWER', additional_roles: [], project_id: PROJECT_ID, project_role: 'VIEWER',
+    project_additional_roles: [], read_permissions: ['project.read'], write_permissions: [], conditional: {},
+  })],
   ['/api/v1/runs/compare', () => RUN_COMPARE],
   // W08 TRND-02: the latest-suite form (`?mode=latest&suite=Auth`, from the Trends ⋯ menu): the latest
   // completed Auth run against the previous one on its branch — the same two runs as the manual pair.

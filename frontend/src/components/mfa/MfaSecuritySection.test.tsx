@@ -44,7 +44,7 @@ vi.mock('@/store/authStore', () => ({
 vi.mock('@/services/mfaService', () => ({
   mfaService: {
     status: () => mockStatus(),
-    enrollStart: (t?: string) => mockEnrollStart(t),
+    enrollStart: (t?: string, password?: string) => mockEnrollStart(t, password),
     enrollConfirm: (c: string, t?: string) => mockEnrollConfirm(c, t),
     disable: (p: unknown) => mockDisable(p),
     regenerateRecoveryCodes: (p: unknown) => mockRegenerate(p),
@@ -155,6 +155,17 @@ describe('MfaSecuritySection', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/requires two-factor/i)
   })
 
+  it('keeps the enable button disabled until the password is entered', async () => {
+    mockStatus.mockResolvedValue({ ...BASE })
+    renderSection()
+
+    const button = await screen.findByRole('button', { name: /enable two-factor/i })
+    expect(button).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'hunter2-EXAMPLE' } })
+    expect(button).toBeEnabled()
+    expect(mockEnrollStart).not.toHaveBeenCalled()
+  })
+
   it('walks voluntary enrollment and requires acknowledging the recovery codes', async () => {
     mockStatus.mockResolvedValue({ ...BASE })
     mockEnrollStart.mockResolvedValue(ENROLL_START)
@@ -166,7 +177,14 @@ describe('MfaSecuritySection', () => {
     })
     renderSection()
 
+    // Voluntary enrolment asks for the account password before a seed is issued.
+    fireEvent.change(await screen.findByLabelText(/^password$/i), {
+      target: { value: 'hunter2-EXAMPLE' },
+    })
     fireEvent.click(await screen.findByRole('button', { name: /enable two-factor/i }))
+    await waitFor(() =>
+      expect(mockEnrollStart).toHaveBeenCalledWith(undefined, 'hunter2-EXAMPLE'),
+    )
 
     // Manual-entry key sits beside the QR, always.
     expect(await screen.findByTestId('mfa-manual-secret')).toHaveTextContent(
@@ -310,6 +328,10 @@ describe('MfaSecuritySection', () => {
     mockEnrollStart.mockRejectedValue(httpError(409, 'MFA is already enabled.'))
     renderSection()
 
+    // Voluntary enrolment asks for the account password before a seed is issued.
+    fireEvent.change(await screen.findByLabelText(/^password$/i), {
+      target: { value: 'hunter2-EXAMPLE' },
+    })
     fireEvent.click(await screen.findByRole('button', { name: /enable two-factor/i }))
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/already enabled/i))

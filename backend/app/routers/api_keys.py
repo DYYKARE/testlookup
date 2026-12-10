@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.agent_principals import is_agent
+from app.core.config import settings
 from app.core.deps import (
     API_KEY_SCOPES,
     _api_key_bound_project,
@@ -179,9 +180,35 @@ async def create_api_key(
                 ),
             )
 
+    # ── opt-in policy for new keys (off by default) ───────────────────────
+    # An empty scope list is full access with the owner's role, and no expiry
+    # is a credential for life. An operator can require a scope list and cap
+    # the lifetime; keys that already exist are not touched.
+    if settings.API_KEY_REQUIRE_SCOPES and not scopes:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "This deployment requires every new API key to name its scopes "
+                "(API_KEY_REQUIRE_SCOPES). Choose from: " + ", ".join(API_KEY_SCOPES)
+            ),
+        )
+    max_days = int(settings.API_KEY_MAX_LIFETIME_DAYS or 0)
+    expires_days = payload.expires_days
+    if max_days:
+        if expires_days is None:
+            expires_days = max_days
+        elif expires_days > max_days:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"This deployment limits a new API key to {max_days} days "
+                    "(API_KEY_MAX_LIFETIME_DAYS). Ask for fewer days."
+                ),
+            )
+
     expires_at = None
-    if payload.expires_days:
-        expires_at = datetime.now(timezone.utc) + timedelta(days=payload.expires_days)
+    if expires_days:
+        expires_at = datetime.now(timezone.utc) + timedelta(days=expires_days)
     if grant is not None and grant.expires_at is not None:
         if expires_at is None:
             expires_at = grant.expires_at
@@ -280,6 +307,18 @@ async def create_api_key(
             context={"key_hint": api_key.key_hint, "scopes": api_key.scopes},
         )
 
+    # The project feed row above is skipped for a personal (unbound) key, so that key's creation left
+    # no durable record at all. Written for every key, like API_KEY_REVOKED; never the key itself.
+    from app.models.postgres import IdentityEvent, IdentityEventType  # noqa: PLC0415
+
+    db.add(IdentityEvent(
+        event_type=IdentityEventType.API_KEY_CREATED, user_id=api_key.user_id, actor_id=current_user.id, success=True,
+        detail={
+            "key_id": str(api_key.id), "key_hint": api_key.key_hint, "scopes": list(api_key.scopes or []),
+            "project_id": str(api_key.project_id) if api_key.project_id else None,
+            "expires_at": api_key.expires_at.isoformat() if api_key.expires_at else None,
+        },
+    ))
     await db.commit()
     await db.refresh(api_key)
 

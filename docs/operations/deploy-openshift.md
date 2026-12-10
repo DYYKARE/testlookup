@@ -77,7 +77,8 @@ Setting either release input selects verified-release mode and requires both. Om
 | `ROUTE_TLS_CERT`, `ROUTE_TLS_KEY`, `ROUTE_TLS_CACERT` | no | PEM files injected into all three Routes. Empty uses the router's default wildcard certificate |
 | `NAMESPACE` | no | Project name, default `testlookup` |
 | `STORAGE_CLASS` | no | StorageClass for the PVCs; empty auto-detects the cluster default. Pick one whose volumes survive pod replacement |
-| `GRANT_ANYUID` | no | `true` grants the `anyuid` SCC to the `testlookup-anyuid` service account, which only the bundled data stores and Ollama use, so the stock images run with their expected UIDs (the application pods get `nonroot-v2`; `GRANT_NONROOT`, default `true`). An install from before this change keeps the old grant on `default` until one run with `REVOKE_DEFAULT_ANYUID=true`. `ENABLE_MONGO_AUTH=true` turns on MongoDB authentication (off by default; the bundled Valkey always gets a generated password); set `false` (or pass `--no-anyuid`) on hardened clusters with UID-agnostic images |
+| `GRANT_ANYUID` | no | `true` grants the `anyuid` SCC to the `testlookup-anyuid` service account, which only the bundled data stores and Ollama use, so the stock images run with their expected UIDs (the application pods get `nonroot-v2`; `GRANT_NONROOT`, default `true`). An install from before this change keeps the old grant on `default` until one run with `REVOKE_DEFAULT_ANYUID=true`. Set `false` (or pass `--no-anyuid`) on hardened clusters with UID-agnostic images |
+| `ENABLE_MONGO_AUTH` | no | Compatibility setting that defaults to and must remain `true`. MongoDB and Valkey authentication are mandatory; `false` aborts before deployment. On an older volume, leave the legacy MongoDB pod running so the script can create its first root user before applying the authenticated manifest |
 | `ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_FULL_NAME` | no | The first admin account |
 | `ADMIN_PASSWORD` | no | Leave empty: the script generates the password at first install and prints it once. Set it only to choose your own |
 | `RELEASE_MANIFEST`, `RELEASE_PROVENANCE_BUNDLE` | yes for a release, including `--skip-mirror` | Paths to the selected release's `release-manifest.json` and `.intoto.jsonl` provenance bundle; the script authenticates the complete schema-v2 image set before registry or cluster release work |
@@ -90,7 +91,7 @@ Setting either release input selects verified-release mode and requires both. Om
 2. Copies every signed application and infrastructure manifest index, including all platforms, into Artifactory with `skopeo --all --preserve-digests`; `--skip-mirror` instead proves every destination `repository@sha256` exists.
 3. Materializes the push and private cluster-pull registry mappings separately, then renders every workload and the migration Job with the cluster's `repository@sha256` reference. No application image is rebuilt in release mode.
 4. Creates the project and the `artifactory-pull` image-pull secret, and grants `anyuid` when enabled.
-5. Creates `testlookup-secrets` with generated values on first install (an existing Secret is kept) and writes the generated database and object-store credentials to `openshiftsetup/.openshift-credentials`, which Git ignores.
+5. Creates `testlookup-secrets` with generated values on first install, including authenticated MongoDB and Valkey URLs, and writes the generated datastore credentials to `openshiftsetup/.openshift-credentials`, which Git ignores. For an existing Secret it fills a missing complete credential set; partial or inconsistent sets abort.
 6. Resolves the StorageClass, substitutes the placeholders and runs the migration Job (before the apply on an upgrade, after it on a fresh install), then applies the overlay.
 7. Injects your Route certificate when configured, waits for the datastores and backend, creates the storage buckets, creates the first admin, and optionally pulls Ollama models.
 
@@ -109,7 +110,7 @@ Setting either release input selects verified-release mode and requires both. Om
 
 `openshiftsetup/mirror-images.sh` (or `make k8s-mirror-images-openshift`) mirrors only the third-party images, for teams that seed Artifactory ahead of time. Pass the selected release's `release-manifest.json` and `.intoto.jsonl` bundle with `--manifest` and `--provenance` (or set `RELEASE_MANIFEST` and `RELEASE_PROVENANCE_BUNDLE`). The script requires `ARTIFACTORY_REGISTRY`, GitHub CLI and `skopeo`, authenticates schema v2, and copies exact multi-platform indexes to digest-addressed destination repositories. `--dry-run` prints that digest-only plan without invoking `skopeo`.
 
-MongoDB (`mongo:7`) is mirrored from its upstream image like the other datastores; it is licensed SSPL-1.0, so check that this fits your organization before mirroring it.
+MongoDB (`mongo:7` in the reviewed catalogue) is mirrored by its authenticated release digest like the other datastores; it is licensed SSPL-1.0, so check that this fits your organization before mirroring it.
 
 ### When the build host cannot reach both sides
 

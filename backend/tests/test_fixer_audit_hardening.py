@@ -2,8 +2,8 @@
 
 Covers the audit's Fixer findings end to end:
 
-* Blocker 1 — a failed clone whose output embeds the PAT never leaks the
-  token into a stored/returned error (runner-level redaction + the
+* Blocker 1 — an acquisition failure whose output embeds the PAT never leaks
+  the token into a stored/returned error (runner-level redaction + the
   workflow's defensive scrub).
 * Blocker 2 — the workflow_dispatch poller only trusts a run it can
   attribute to ITS dispatch (correlation id, head_branch fallback); an
@@ -23,6 +23,7 @@ Covers the audit's Fixer findings end to end:
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 
 import pytest
@@ -49,7 +50,7 @@ TOKEN = "ghp_SuperSecretToken123456"
 
 def _spec(**over) -> ValidationSpec:
     defaults = dict(
-        repo_url="https://github.com/o/r.git",
+        repo_url="/fixtures/repository",
         ref="main",
         patch="--- a/tests/t.py\n+++ b/tests/t.py\n@@ -1 +1 @@\n-x\n+y\n",
         test_identity=TestIdentity("pytest", "pytest {test_selector}", "tests/t.py::k"),
@@ -67,14 +68,16 @@ class _ScriptedRunner(DockerEphemeralRunner):
     def __init__(self, script):
         super().__init__()
         self.calls: list[list[str]] = []
+        self.call_contexts: list[tuple[list[str], str | None, dict[str, str] | None]] = []
         self._script = script
 
     @staticmethod
     async def docker_available() -> bool:  # type: ignore[override]
         return True
 
-    async def _run(self, argv, *, timeout_s, cwd=None):  # type: ignore[override]
+    async def _run(self, argv, *, timeout_s, cwd=None, env=None):  # type: ignore[override]
         self.calls.append(list(argv))
+        self.call_contexts.append((list(argv), cwd, env))
         return self._script(argv)
 
 
@@ -90,7 +93,7 @@ def test_redact_secrets_scrubs_every_occurrence():
 
 def test_clone_failure_error_is_redacted():
     def script(argv):
-        if argv[:2] == ["git", "clone"]:
+        if "clone" in argv:
             return 128, f"fatal: unable to access 'https://{TOKEN}@github.com/o/r.git/': 403"
         return 0, ""
 
@@ -107,7 +110,7 @@ def test_clone_failure_error_is_redacted():
 
 def test_checkout_failure_is_error_not_wrong_ref_validation():
     def script(argv):
-        if argv[:2] == ["git", "clone"]:
+        if "clone" in argv:
             return 0, ""
         if "checkout" in argv:
             return 1, f"error: pathspec 'release-9' did not match (https://{TOKEN}@x)"
@@ -133,6 +136,26 @@ def test_sha_ref_uses_fetch_then_fetch_head():
     assert fetches and sha in fetches[0]
     checkouts = [c for c in runner.calls if "checkout" in c]
     assert checkouts and "FETCH_HEAD" in checkouts[0]
+
+
+def test_patch_apply_uses_private_file_and_isolated_git_config():
+    runner = _ScriptedRunner(lambda argv: (0, ""))
+
+    result = asyncio.run(runner.run_validation(_spec(reruns=1)))
+
+    assert result.status == RESULT_VALIDATED
+    apply_argv, apply_cwd, apply_env = next(
+        context for context in runner.call_contexts if "apply" in context[0]
+    )
+    assert "--no-index" in apply_argv
+    assert apply_cwd is not None
+    patch_path = apply_argv[-1]
+    assert os.path.commonpath((apply_cwd, patch_path)) != apply_cwd
+    assert not os.path.exists(patch_path)
+    assert apply_env is not None
+    assert apply_env["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert apply_env["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert apply_env["GIT_ALLOW_PROTOCOL"] == "file"
 
 
 def test_timeout_removes_named_container():

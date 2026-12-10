@@ -142,7 +142,8 @@ def test_the_bundle_script_only_saves_core_and_llm_rows():
 
 def test_the_air_gap_override_still_repoints_mongo_for_operators_who_mirror_it():
     airgap = _compose(ROOT / "docker-compose.airgap.yml")
-    assert airgap["services"]["mongo"]["image"].endswith("/mongo:7")
+    assert airgap["services"]["mongo"]["image"].startswith("${TESTLOOKUP_MONGO_IMAGE:")
+    assert "repository@sha256" in airgap["services"]["mongo"]["image"]
     assert airgap["services"]["redis"]["image"].endswith("/" + VALKEY)
     assert airgap["services"]["minio"]["image"].endswith("/" + VERSITYGW)
 
@@ -192,8 +193,9 @@ def test_k8s_broker_is_valkey_under_the_redis_names(overlay):
     assert container["image"] == VALKEY
     assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}]
     command = container["command"]
-    if command[:2] == ["sh", "-c"]:  # OpenShift: `sh -c "exec valkey-server ..."`
-        command = command[2].split()[1:]
+    if command[:2] == ["sh", "-c"]:  # OpenShift validates the password before exec.
+        words = command[2].split()
+        command = words[words.index("exec") + 1:]
     assert command[0] in ("valkey-server", "redis-server")
 
 

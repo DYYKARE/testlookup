@@ -5102,6 +5102,23 @@ class IdentityEventType(str, PyEnum):
     # retains failures indefinitely (see the model docstring), so anything an
     # unauthenticated attacker can emit at will accumulates forever. The events
     # here are either operator-initiated or bounded by the lockout threshold.
+    # ── Local sign-in and account lifecycle (security review 2026-12) ────
+    # These left only a process log line, so "who signed in, changed a password
+    # or created an account, and when" could not be answered from the audit
+    # trail. Each is written by an authenticated or successfully authenticating
+    # caller, so none can be emitted at will; a failed password sign-in still
+    # writes nothing here (see above; the lockout events cover a burst).
+    LOGIN_SUCCESS = "LOGIN_SUCCESS"
+    PASSWORD_CHANGED = "PASSWORD_CHANGED"
+    PASSWORD_RESET_REDEEMED = "PASSWORD_RESET_REDEEMED"
+    USER_CREATED = "USER_CREATED"
+    USER_REGISTERED = "USER_REGISTERED"
+    USER_INVITED = "USER_INVITED"
+    INVITATION_REVOKED = "INVITATION_REVOKED"
+    INVITATION_ACCEPTED = "INVITATION_ACCEPTED"
+    LOGOUT = "LOGOUT"
+    LOGOUT_ALL = "LOGOUT_ALL"
+    API_KEY_CREATED = "API_KEY_CREATED"
     MFA_ENROLL_STARTED = "MFA_ENROLL_STARTED"
     MFA_ENABLED = "MFA_ENABLED"
     MFA_DISABLED = "MFA_DISABLED"

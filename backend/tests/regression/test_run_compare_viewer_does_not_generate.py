@@ -1,33 +1,30 @@
-"""A Viewer or Tester opening Run Compare must never generate a paid AI report (D-0003).
+"""Run Compare reads never generate; only its explicit command may do so.
 
-GPT-6 (exploratory test, 2026-11-14) opened "Compare latest" as a VIEWER on a
-suite pair with no cached report. Both compare routes accept any role and
-default ``include_ai_report=True``, so ``_resolve_ai_report`` called
-``generate_and_save_report`` on the cache miss: a model call charged to the
-project and a saved ``run_comparison_reports`` row, triggered by the role the
-app otherwise never lets start AI (``canTriggerLlm`` = QA_ENGINEER and above;
-every other LLM route has ``require_role(UserRole.QA_ENGINEER)``).
+Both GET endpoints deliberately keep ``include_ai_report`` for compatibility,
+but it now means "attach the existing state": ready, queued, or failed. A cache
+miss returns the normal comparison with ``ai_report: null`` for every caller.
 
-The rule now: a cached report is served to every role; on a miss, only
-QA_ENGINEER and above generate one. Below that the response carries
-``ai_report: None`` and nothing is generated, queued or enqueued.
-
-These drive the real handlers with their collaborators replaced by spies, so
-no database, no provider and no Celery broker is touched. The positive control
-runs the real ``generate_and_save_report`` -> ``RunCompareAgent`` -> the real
-``BudgetedLLM`` around a scripted ``FakeListChatModel`` (never a real call), so
-"generated" means a model call went through the budget wrapper.
+``POST /api/v1/runs/compare/report`` is the only interactive generation path.
+It requires effective ``analysis.trigger`` permission in the target project and
+requires ``project:write`` or ``project:admin`` from a scoped API key. JWT
+sessions and legacy empty-scope keys remain governed by project permission.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from langchain_core.language_models import FakeListChatModel
 
+from app.core import deps
 from app.core.config import settings
+from app.core.permissions import Permission
+from app.models.postgres import UserRole
 from app.routers import run_compare as router
 from app.services import llm_circuit_breaker
 from app.services import llm_cost_reservation as cost
@@ -42,6 +39,11 @@ LEFT = uuid.UUID("55555555-5555-4555-8555-555555555555")
 RIGHT = uuid.UUID("33333333-3333-4333-8333-333333333333")
 
 CACHED = {"status": "ready", "executive_summary": "cached summary", "risk_level": "LOW"}
+QUEUED = {
+    "status": "queued",
+    "executive_summary": "",
+    "message": "AI comparison report is still being generated.",
+}
 
 MODEL_ANSWER = json.dumps({
     "executive_summary": "One test newly fails.",
@@ -60,28 +62,92 @@ def _user(role: str) -> SimpleNamespace:
     return SimpleNamespace(id=uuid.uuid4(), is_active=True, role=role)
 
 
+def _key_user(role: str, scopes: tuple[str, ...]) -> SimpleNamespace:
+    return deps._bind_api_key_grant(
+        deps._bind_credential_kind(_user(role), deps.CREDENTIAL_KIND_API_KEY),
+        deps.ApiKeyGrant(key_id=uuid.uuid4(), scopes=scopes, expires_at=None),
+    )
+
+
+def _side(run_id: uuid.UUID) -> dict:
+    return {
+        "id": run_id,
+        "project_id": PROJECT,
+        "build_number": str(run_id.int % 1000),
+        "branch": "main",
+        "status": "FAILED",
+        "total_tests": 2,
+        "passed_tests": 1,
+        "failed_tests": 1,
+    }
+
+
+def _comparison(*, selection=None, suite_name=None) -> dict:
+    return {
+        "left": _side(LEFT),
+        "right": _side(RIGHT),
+        "scope": "suite" if suite_name else "run",
+        "suite_name": suite_name,
+        "selection": selection,
+        "new_failures": 1,
+        "test_deltas": [],
+    }
+
+
 class _Rows:
-    """Answers the two ``select(TestRun.project_id)`` lookups of ``compare_two_runs``."""
+    """Answers the two ``select(TestRun.project_id)`` lookups."""
 
     def scalar_one_or_none(self):
         return PROJECT
 
 
 class _Db:
+    def __init__(self):
+        self.rollbacks = 0
+        self.flushes = 0
+        self.added: list[object] = []
+
     async def execute(self, *_a, **_k):
         return _Rows()
 
     async def rollback(self):
-        return None
+        self.rollbacks += 1
 
     async def flush(self):
-        return None
+        self.flushes += 1
+
+    def add(self, row):
+        self.added.append(row)
+
+
+class _MembershipRows:
+    def __init__(self, role: str):
+        self.role = role
+
+    def one_or_none(self):
+        return self.role, []
+
+
+class _MembershipDb:
+    def __init__(self, role: str):
+        self.role = role
+
+    async def execute(self, *_a, **_k):
+        return _MembershipRows(self.role)
 
 
 @pytest.fixture
 def spies(monkeypatch):
-    calls: dict[str, list] = {"generate": [], "queue": [], "enqueue": []}
-    state = {"cached": None}
+    calls: dict[str, list] = {
+        "cache": [], "generate": [], "queue": [], "enqueue": [], "permission": [], "activity": [],
+    }
+    state = {
+        "cached": None,
+        "has_analysis_permission": True,
+        "timeout": False,
+        "user": _user("VIEWER"),
+        "db": _Db(),
+    }
 
     async def _scope(_db, _user, project_id=None):
         return PROJECT, {PROJECT}
@@ -89,21 +155,30 @@ def spies(monkeypatch):
     async def _pair(_db, *, project_id, suite_name):
         return SimpleNamespace(id=LEFT, branch="main"), SimpleNamespace(id=RIGHT, branch="main")
 
-    async def _compare(_db, left, right, **_k):
-        return {
-            "left": {"branch": "main"}, "right": {"branch": "main"},
-            "selection": {}, "new_failures": 1, "test_deltas": [],
-        }
+    async def _compare(_db, left, right, **kwargs):
+        return _comparison(selection=kwargs.get("selection"), suite_name=kwargs.get("suite_name"))
 
-    async def _cached(_db, **_k):
+    async def _cached(_db, **kwargs):
+        calls["cache"].append(kwargs)
         return state["cached"]
+
+    async def _holds(_db, user, _project_id, _min_role, _permission):
+        calls["permission"].append(user.id)
+        return state["has_analysis_permission"] and user.role in {
+            "QA_ENGINEER", "QA_LEAD", "ADMIN", "RELEASE_MANAGER", "DEVELOPER",
+        }
 
     async def _generate(_db, **kwargs):
         calls["generate"].append(kwargs)
+        if state["timeout"]:
+            raise asyncio.TimeoutError
         return {"status": "ready", "executive_summary": "generated"}
 
     async def _queue(_db, **kwargs):
         calls["queue"].append(kwargs)
+
+    async def _record_activity(_db, **kwargs):
+        calls["activity"].append(kwargs)
 
     class _Task:
         @staticmethod
@@ -116,65 +191,185 @@ def spies(monkeypatch):
     monkeypatch.setattr(run_compare_ai_service, "get_cached_report", _cached)
     monkeypatch.setattr(run_compare_ai_service, "generate_and_save_report", _generate)
     monkeypatch.setattr(run_compare_ai_service, "mark_queued", _queue)
+    monkeypatch.setattr(router, "holds_role_for_project_write", _holds)
+    monkeypatch.setattr(router, "record_activity", _record_activity)
     monkeypatch.setattr("app.worker.tasks.generate_run_compare_report", _Task, raising=False)
     return calls, state
 
 
-async def _latest(user, include_ai_report=True):
-    return await router.compare_latest_suite_runs(
-        suite_name="Auth", project_id=PROJECT, include_ai_report=include_ai_report,
-        db=_Db(), current_user=user,
-    )
-
-
-async def _manual(user, include_ai_report=True):
-    return await router.compare_two_runs(
-        left=LEFT, right=RIGHT, suite_name=None, include_ai_report=include_ai_report,
-        db=_Db(), current_user=user,
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("role", ["VIEWER", "TESTER"])
-@pytest.mark.parametrize("route", [_latest, _manual], ids=["latest", "manual"])
-async def test_a_role_below_qa_engineer_never_generates_on_a_cache_miss(spies, role, route):
-    calls, _ = spies
-    result = await route(_user(role))
-    assert result["new_failures"] == 1, "the diff itself is still served"
-    assert result["ai_report"] is None
-    assert calls == {"generate": [], "queue": [], "enqueue": []}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("role", ["VIEWER", "TESTER"])
-@pytest.mark.parametrize("route", [_latest, _manual], ids=["latest", "manual"])
-async def test_a_cached_report_is_still_served_to_every_role(spies, role, route):
+@pytest.fixture
+def http(spies):
     calls, state = spies
-    state["cached"] = CACHED
-    result = await route(_user(role))
-    assert result["ai_report"] == CACHED
-    assert calls == {"generate": [], "queue": [], "enqueue": []}
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.get_db] = lambda: state["db"]
+    app.dependency_overrides[router.get_current_active_user] = lambda: state["user"]
+    return TestClient(app, raise_server_exceptions=False), calls, state
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("role", ["QA_ENGINEER", "QA_LEAD", "ADMIN"])
-@pytest.mark.parametrize("route", [_latest, _manual], ids=["latest", "manual"])
-async def test_qa_engineer_and_above_generate_on_a_miss(spies, role, route):
-    calls, _ = spies
-    user = _user(role)
-    result = await route(user)
-    assert result["ai_report"] == {"status": "ready", "executive_summary": "generated"}
-    assert len(calls["generate"]) == 1
+GET_CASES = (
+    f"/api/v1/runs/compare?left={LEFT}&right={RIGHT}",
+    f"/api/v1/runs/compare/latest?suite_name=Auth&project_id={PROJECT}",
+)
+POST = f"/api/v1/runs/compare/report?left={LEFT}&right={RIGHT}"
+
+
+@pytest.mark.parametrize("path", GET_CASES, ids=["selected-runs", "latest-suite"])
+@pytest.mark.parametrize("cached", [None, CACHED], ids=["miss", "hit"])
+def test_get_only_reads_report_state_and_always_serves_the_comparison(http, path, cached):
+    client, calls, state = http
+    state["user"] = _key_user("QA_ENGINEER", ("project:read",))
+    state["cached"] = cached
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.json()["new_failures"] == 1
+    assert (response.json()["ai_report"] is None) is (cached is None)
+    assert len(calls["cache"]) == 1
+    assert calls["permission"] == []
+    assert calls["activity"] == []
+    assert calls["generate"] == calls["queue"] == calls["enqueue"] == []
+    assert state["db"].added == [] and state["db"].flushes == state["db"].rollbacks == 0
+
+
+@pytest.mark.parametrize("path", GET_CASES, ids=["selected-runs", "latest-suite"])
+def test_get_returns_existing_queued_state_without_dispatching_again(http, path):
+    client, calls, state = http
+    state["cached"] = QUEUED
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.json()["ai_report"]["status"] == "queued"
+    assert calls["generate"] == calls["queue"] == calls["enqueue"] == []
+
+
+@pytest.mark.parametrize("path", GET_CASES, ids=["selected-runs", "latest-suite"])
+def test_get_opt_out_skips_even_the_cache_read(http, path):
+    client, calls, _state = http
+
+    response = client.get(f"{path}&include_ai_report=false")
+
+    assert response.status_code == 200
+    assert response.json()["ai_report"] is None
+    assert calls["cache"] == []
+    assert calls["generate"] == calls["queue"] == calls["enqueue"] == []
+
+
+@pytest.mark.parametrize("scopes", [
+    ("project:read",),
+    ("stream:write",),
+    ("project:read", "stream:write"),
+])
+def test_post_refuses_a_scoped_key_without_project_write(http, scopes):
+    client, calls, state = http
+    state["user"] = _key_user("QA_ENGINEER", scopes)
+
+    response = client.post(POST)
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == deps.PROJECT_WRITE_SCOPE_DETAIL
+    assert calls["activity"] == []
+    assert calls["cache"] == calls["generate"] == calls["queue"] == calls["enqueue"] == []
+
+
+@pytest.mark.parametrize("scopes", [(), ("project:write",), ("project:admin",)])
+def test_post_allows_legacy_and_write_scoped_keys_with_project_permission(http, scopes):
+    client, calls, state = http
+    user = _key_user("QA_ENGINEER", scopes)
+    state["user"] = user
+
+    response = client.post(POST)
+
+    assert response.status_code == 200
+    assert response.json()["ai_report"]["executive_summary"] == "generated"
     assert calls["generate"][0]["created_by_user_id"] == user.id
+    [activity] = calls["activity"]
+    assert activity["event_type"] == "analysis.triggered"
+    assert activity["project_id"] == PROJECT
+    assert activity["actor"].actor_type == "api_key"
+    assert activity["actor"].actor_id == user.id
+    assert activity["entity_id"] == RIGHT
+    assert activity["target_id"] == str(LEFT)
+    assert activity["context"] == {"kind": "run_comparison"}
+    assert calls["queue"] == calls["enqueue"] == []
+
+
+@pytest.mark.parametrize("role", ["QA_ENGINEER", "RELEASE_MANAGER", "DEVELOPER", "ADMIN"])
+def test_post_allows_a_signed_in_user_with_effective_analysis_permission(http, role):
+    client, calls, state = http
+    state["user"] = _user(role)
+
+    response = client.post(POST)
+
+    assert response.status_code == 200
+    assert response.json()["ai_report"]["status"] == "ready"
+    assert len(calls["generate"]) == 1
+    [activity] = calls["activity"]
+    assert activity["actor"].actor_type == "user"
+    assert activity["actor"].actor_id == state["user"].id
+
+
+def test_post_refuses_missing_effective_project_permission(http):
+    client, calls, state = http
+    state["user"] = _user("QA_ENGINEER")
+    state["has_analysis_permission"] = False
+
+    response = client.post(POST)
+
+    assert response.status_code == 403
+    assert "analysis.trigger" in response.json()["detail"]
+    assert calls["activity"] == []
+    assert calls["cache"] == calls["generate"] == calls["queue"] == calls["enqueue"] == []
+
+
+def test_post_returns_a_pending_report_without_reenqueueing_it(http):
+    client, calls, state = http
+    state["user"] = _user("QA_ENGINEER")
+    state["cached"] = QUEUED
+
+    response = client.post(POST)
+
+    assert response.status_code == 200
+    assert response.json()["ai_report"]["status"] == "queued"
+    assert calls["activity"] == []
+    assert calls["generate"] == calls["queue"] == calls["enqueue"] == []
+
+
+def test_post_timeout_preserves_attribution_and_dispatches_the_existing_worker(http):
+    client, calls, state = http
+    user = _user("QA_ENGINEER")
+    state["user"] = user
+    state["timeout"] = True
+
+    response = client.post(POST)
+
+    assert response.status_code == 200
+    assert response.json()["ai_report"]["status"] == "queued"
+    assert calls["queue"][0]["created_by_user_id"] == user.id
+    assert calls["enqueue"] == [{
+        "project_id": str(PROJECT),
+        "left_run_id": str(LEFT),
+        "right_run_id": str(RIGHT),
+        "suite_name": None,
+    }]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("role", ["VIEWER", "QA_ENGINEER", "ADMIN"])
-async def test_opting_out_makes_no_call_for_any_role(spies, role):
-    calls, _ = spies
-    result = await _latest(_user(role), include_ai_report=False)
-    assert "ai_report" not in result
-    assert calls == {"generate": [], "queue": [], "enqueue": []}
+@pytest.mark.parametrize(("instance_role", "project_role", "allowed"), [
+    ("QA_ENGINEER", "VIEWER", False),
+    ("QA_ENGINEER", "QA_ENGINEER", True),
+    ("DEVELOPER", "DEVELOPER", True),
+])
+async def test_effective_project_permission_intersects_instance_and_membership(instance_role, project_role, allowed):
+    assert await deps.holds_role_for_project_write(
+        _MembershipDb(project_role),
+        _user(instance_role),
+        PROJECT,
+        UserRole.QA_ENGINEER,
+        Permission.ANALYSIS_TRIGGER,
+    ) is allowed
 
 
 # ── Positive control through the real budget wrapper ──────────────────────────
@@ -182,25 +377,25 @@ async def test_opting_out_makes_no_call_for_any_role(spies, role):
 
 @pytest.fixture
 def real_generation(monkeypatch):
-    """Undo the generate spy: the real service, the real agent, the real BudgetedLLM."""
+    """Use the real report service, agent, and budget wrapper with a scripted model."""
     reserved = {"n": 0}
 
     async def _scope(_db, _user, project_id=None):
         return PROJECT, {PROJECT}
 
-    async def _pair(_db, *, project_id, suite_name):
-        return SimpleNamespace(id=LEFT, branch="main"), SimpleNamespace(id=RIGHT, branch="main")
-
-    async def _compare(_db, left, right, **_k):
-        return {
-            "left": {"branch": "main"}, "right": {"branch": "main"}, "selection": {},
-            "scope": "suite", "suite_name": "Auth", "new_failures": 1, "regressed": 0,
-            "fixed": 0, "still_failing": 0, "duration_spikes": 0, "delta_pass_rate": -5.0,
-            "test_deltas": [{"classification": "new_failure", "test_name": "test_login"}],
-        }
+    async def _compare(_db, left, right, **kwargs):
+        payload = _comparison(selection=kwargs.get("selection"), suite_name=kwargs.get("suite_name"))
+        payload.update({
+            "regressed": 0, "fixed": 0, "still_failing": 0,
+            "duration_spikes": 0, "delta_pass_rate": -5.0,
+        })
+        return payload
 
     async def _none(*_a, **_k):
         return None
+
+    async def _holds(_db, user, _project_id, _min_role, _permission):
+        return user.role in {"QA_ENGINEER", "QA_LEAD", "ADMIN"}
 
     async def _reserve(provider, model, *, input_tokens, max_output_tokens):
         reserved["n"] += 1
@@ -217,7 +412,8 @@ def real_generation(monkeypatch):
         return BudgetedLLM(FakeListChatModel(responses=[MODEL_ANSWER]), provider="ollama", model="llama3.1")
 
     monkeypatch.setattr(router, "resolve_project_scope", _scope)
-    monkeypatch.setattr(run_compare_service, "resolve_latest_suite_pair", _pair)
+    monkeypatch.setattr(router, "holds_role_for_project_write", _holds)
+    monkeypatch.setattr(router, "record_activity", _none)
     monkeypatch.setattr(run_compare_service, "compare_runs", _compare)
     monkeypatch.setattr(run_compare_ai_service, "get_cached_report", _none)
     monkeypatch.setattr(run_compare_ai_service, "mark_queued", _none)
@@ -234,14 +430,20 @@ def real_generation(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_through_the_real_wrapper_a_viewer_makes_no_model_call(real_generation):
-    result = await _latest(_user("VIEWER"))
+async def test_get_never_reaches_the_model_even_for_a_qa_engineer(real_generation):
+    result = await router.compare_two_runs(
+        left=LEFT, right=RIGHT, suite_name=None, include_ai_report=True,
+        db=_Db(), current_user=_user("QA_ENGINEER"),
+    )
     assert result["ai_report"] is None
-    assert real_generation["n"] == 0, "no call reached the budget wrapper"
+    assert real_generation["n"] == 0
 
 
 @pytest.mark.asyncio
-async def test_through_the_real_wrapper_a_qa_engineer_makes_one_model_call(real_generation):
-    result = await _latest(_user("QA_ENGINEER"))
+async def test_explicit_post_reaches_the_budgeted_model_once(real_generation):
+    result = await router.generate_run_compare_report(
+        left=LEFT, right=RIGHT, suite_name=None,
+        db=_Db(), current_user=_user("QA_ENGINEER"),
+    )
     assert result["ai_report"]["executive_summary"] == "One test newly fails."
-    assert real_generation["n"] == 1, "the generation went through the budget wrapper"
+    assert real_generation["n"] == 1

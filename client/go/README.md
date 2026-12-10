@@ -9,14 +9,14 @@ Other reporters and the shared concepts (credentials, live identity) are in [cli
 The module is `github.com/test-intelligence/testlookup/client/go` (this directory of [github.com/test-intelligence/testlookup](https://github.com/test-intelligence/testlookup)), and the package is in its `testlookup` subdirectory. It needs Go 1.21 or newer.
 
 ```
-go get github.com/test-intelligence/testlookup/client/go@main
+go get github.com/test-intelligence/testlookup/client/go@v0.1.0
 ```
 
 ```go
 import "github.com/test-intelligence/testlookup/client/go/testlookup"
 ```
 
-No version is tagged yet, so `@main` resolves to a pseudo-version of the current `main`. Releases are tagged `client/go/vX.Y.Z`, Go's convention for a module in a subdirectory; once one exists, pin it with `@vX.Y.Z`. To build against a clone instead, or with the ZIP from your server's SDK Downloads, add a `replace` directive to your own `go.mod`:
+Releases are tagged `client/go/vX.Y.Z`, Go's convention for a module in a subdirectory, and `@v0.1.0` pins the one named above. Pin a tag, not `@main`: a branch name resolves to whatever `main` holds on the day you run the command. To build against a clone instead, or with the ZIP from your server's SDK Downloads, add a `replace` directive to your own `go.mod`:
 
 ```
 replace github.com/test-intelligence/testlookup/client/go => /path/to/testlookup/client/go

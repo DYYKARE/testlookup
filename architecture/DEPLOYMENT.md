@@ -13,7 +13,7 @@
 | Local dev / evaluation | Docker Compose (source build) | `make quickstart` / `make dev` ([guide](../docs/operations/deploy-compose.md)) |
 | Self-host without cloning | Compose (pinned release images) | `install.sh` one-liner → `docker-compose.release.yml` ([guide](../docs/operations/deploy-compose.md#release-images-without-a-clone)) |
 | Minimal-footprint dev | `docker-compose.dev-lite.yml` | `make dev-lite` |
-| A single cloud VM | `docker-compose.yml` + `docker-compose.gcp-vm.yml` | compose on the VM ([guide](../docs/operations/deploy-single-vm.md)) |
+| A single cloud VM | Authenticated `docker-compose.release.yml` + `docker-compose.gcp-vm.yml` + generated digest override | compose on the VM ([guide](../docs/operations/deploy-single-vm.md)) |
 | Kubernetes anywhere | `k8s/base` + an overlay | `scripts/deploy-k8s.sh` or `make k8s-deploy-<env>` ([guide](../docs/operations/deploy-kubernetes.md)) |
 | **No egress at all** (air-gapped site) | **offline install bundle** — one tarball with every image, manifests and an import script | `make offline-bundle` → [user-guide/air-gapped-install.md](../user-guide/air-gapped-install.md) |
 | Metrics stack alongside | `docker-compose.monitoring.yml` + `infra/monitoring` | compose override |

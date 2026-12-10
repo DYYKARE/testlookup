@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Optional
 
 import client as api  # type: ignore[import]
+import untrusted  # type: ignore[import]
 
 
 def register(mcp) -> None:  # noqa: ANN001
@@ -58,7 +59,7 @@ def register(mcp) -> None:  # noqa: ANN001
         if isinstance(effective, dict):
             origin = "workspace default" if not effective.get("project_id") else "project policy"
             lines.append(
-                f"- **In force for this project:** {effective.get('name', 'Unnamed')} "
+                f"- **In force for this project:** {untrusted.short(effective.get('name'), missing='Unnamed')} "
                 f"v{effective.get('version', '?')} ({origin})"
             )
         for p in data or []:
@@ -66,12 +67,12 @@ def register(mcp) -> None:  # noqa: ANN001
             # Three states: a retired version is neither active nor a draft.
             active = "✅ active" if p.get("is_active") else ("draft" if p.get("is_draft") else "retired")
             lines.append(
-                f"- **{p.get('name', 'Unnamed')}** v{p.get('version', '?')} "
+                f"- **{untrusted.short(p.get('name'), missing='Unnamed')}** v{p.get('version', '?')} "
                 f"· {scope} · {active}"
             )
             if p.get("description"):
-                lines.append(f"  - {p['description']}")
-        return "\n".join(lines)
+                lines.append(f"  - {untrusted.inline(p['description'], limit=400)}")
+        return "\n".join(untrusted.with_notice(lines))
 
     # ── Saved views ────────────────────────────────────────────────────────
 
@@ -105,10 +106,10 @@ def register(mcp) -> None:  # noqa: ANN001
             shared = "shared" if v.get("is_shared") else "personal"
             default = " · default" if v.get("is_default") else ""
             lines.append(
-                f"- **{v.get('name', 'Unnamed')}** "
-                f"· page `{v.get('page') or '—'}` · {shared}{default}"
+                f"- **{untrusted.short(v.get('name'), missing='Unnamed')}** "
+                f"· page {untrusted.short(v.get('page'), missing='—')} · {shared}{default}"
             )
-        return "\n".join(lines)
+        return "\n".join(untrusted.with_notice(lines))
 
     # ── Digest subscriptions ───────────────────────────────────────────────
 
@@ -141,12 +142,12 @@ def register(mcp) -> None:  # noqa: ANN001
         for s in data:
             status = "paused" if s.get("is_paused") else ("active" if s.get("is_active") else "inactive")
             lines.append(
-                f"- **{s.get('name', 'Unnamed')}** · schedule `{s.get('schedule', '?')}` "
+                f"- **{untrusted.short(s.get('name'), missing='Unnamed')}** · schedule `{s.get('schedule', '?')}` "
                 f"· channel `{s.get('channel', '?')}` · {status}"
             )
             if s.get("next_delivery_at"):
                 lines.append(f"  - Next: {(s['next_delivery_at'] or '')[:16].replace('T', ' ')}")
-        return "\n".join(lines)
+        return "\n".join(untrusted.with_notice(lines))
 
     # ── Ownership rules ────────────────────────────────────────────────────
 
@@ -173,15 +174,15 @@ def register(mcp) -> None:  # noqa: ANN001
             # so every rule showed "?" for its pattern and its owner.
             lines.append(
                 f"- priority {r.get('priority', '?')} · "
-                f"{r.get('match_type') or 'match'} `{r.get('match_pattern') or '?'}` → "
-                f"team **{r.get('team_name') or '?'}**"
+                f"{r.get('match_type') or 'match'} {untrusted.inline(r.get('match_pattern'), limit=200, missing='?')} → "
+                f"team **{untrusted.short(r.get('team_name'), missing='?')}**"
                 + ("" if r.get("is_active", True) else " (inactive)")
             )
             if r.get("service_name"):
-                lines.append(f"  - Service: {r['service_name']}")
+                lines.append(f"  - Service: {untrusted.short(r['service_name'])}")
             if r.get("team_contact"):
-                lines.append(f"  - Contact: {r['team_contact']}")
-        return "\n".join(lines)
+                lines.append(f"  - Contact: {untrusted.inline(r['team_contact'], limit=200)}")
+        return "\n".join(untrusted.with_notice(lines))
 
     # ── Feature flags ──────────────────────────────────────────────────────
 
@@ -220,8 +221,8 @@ def register(mcp) -> None:  # noqa: ANN001
                 scope_note += f" · roles: {', '.join(f['enabled_roles'])}"
             lines.append(f"- `{f['key']}` {state}{rollout}{scope_note}")
             if f.get("description"):
-                lines.append(f"  - {f['description']}")
-        return "\n".join(lines)
+                lines.append(f"  - {untrusted.inline(f['description'], limit=400)}")
+        return "\n".join(untrusted.with_notice(lines))
 
     @mcp.tool()
     async def check_feature_flag(

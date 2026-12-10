@@ -175,7 +175,7 @@ Export Evidence Bundle
 
 Generate and download a ZIP evidence bundle for the given run.
 
-Source: [backend/app/routers/reports.py:369](../../../backend/app/routers/reports.py#L369).
+Source: [backend/app/routers/reports.py:371](../../../backend/app/routers/reports.py#L371).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_run_access.<locals>._check`.
 
@@ -391,7 +391,7 @@ Create Share Link Endpoint
 
 Create a time-limited, public share link for the run report (QA_LEAD).
 
-Source: [backend/app/routers/reports.py:443](../../../backend/app/routers/reports.py#L443).
+Source: [backend/app/routers/reports.py:445](../../../backend/app/routers/reports.py#L445).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`, `require_run_access.<locals>._check`.
 
@@ -488,7 +488,7 @@ List Share Links Endpoint
 
 List all share links for a run.
 
-Source: [backend/app/routers/reports.py:544](../../../backend/app/routers/reports.py#L544).
+Source: [backend/app/routers/reports.py:546](../../../backend/app/routers/reports.py#L546).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_run_access.<locals>._check`.
 
@@ -573,7 +573,7 @@ Revoke Share Link Endpoint
 
 Revoke a share link. Creator, project members, and admins can revoke.
 
-Source: [backend/app/routers/reports.py:571](../../../backend/app/routers/reports.py#L571).
+Source: [backend/app/routers/reports.py:573](../../../backend/app/routers/reports.py#L573).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_link_access.<locals>._check`.
 

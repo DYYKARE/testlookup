@@ -10,7 +10,7 @@ import logging
 import re
 import time
 import uuid as _uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional, Set
 
@@ -47,7 +47,12 @@ _slog = structlog.get_logger(__name__)
 
 # WS auth handshake timeout — clients must send {"type": "auth", "token": "..."}
 # within this window of opening the socket, or we close the connection.
-WS_AUTH_TIMEOUT_SECONDS = 10.0
+WS_AUTH_TIMEOUT_SECONDS = 5.0
+
+# How often an open socket's token and project access are checked again. The
+# handshake check alone meant a revoked token, a deactivated account or a
+# removed member kept receiving events until the token expired.
+WS_REVALIDATE_SECONDS = 120.0
 
 # Grace period after token expiry before we close the socket — gives a
 # well-behaved client time to send {"type":"refresh","token":"<new>"}.
@@ -63,6 +68,11 @@ class WsSession:
     last_event_id: Optional[str] = None
     # W25e: the frame protocol the client asked for in its auth frame (2 = live_batch frames).
     protocol: int = LIVE_PROTOCOL_LEGACY
+    # The access token the socket signed in with (or last refreshed to), kept
+    # in memory only, and when it was last checked: an open socket is checked
+    # again every WS_REVALIDATE_SECONDS.
+    token: str = field(default="", repr=False)
+    checked_at: float = 0.0
 
 router = APIRouter(prefix="/ws", tags=["Live Reporting"])
 
@@ -102,15 +112,34 @@ class ConnectionManager:
         self._channels: dict[str, Set[WebSocket]] = {}
         # socket -> its pacer and pending flush (keyed by the socket object)
         self._paced: dict[Any, _PacedSocket] = {}
+        # Sockets that were accepted and have not signed in yet.
+        self._pending: set[Any] = set()
 
     async def accept(self, project_id: str, websocket: WebSocket) -> bool:
         """Accept the WS handshake if limits permit; do NOT yet register in the
         broadcast channel — caller must call ``register`` after authenticating.
 
-        Limits are checked against the registered-channel count, so a flood of
-        un-authenticated sockets cannot exceed the per-project cap once they
-        time out within ``WS_AUTH_TIMEOUT_SECONDS``.
+        The project and total limits count registered sockets. A socket that
+        has not signed in yet is counted here instead, against
+        ``WS_MAX_PENDING_CONNECTIONS``: without that, any number of sockets
+        could be opened and held for the sign-in timeout, again and again,
+        whatever the other two limits said. A path that is not a project id is
+        refused before the handshake. The caller calls ``settle`` once the
+        sign-in has succeeded or failed.
         """
+        try:
+            _uuid.UUID(str(project_id))
+        except ValueError:
+            await websocket.close(code=1008, reason="Invalid project_id")
+            return False
+
+        if len(self._pending) >= settings.WS_MAX_PENDING_CONNECTIONS:
+            await websocket.close(code=1013, reason="Too many connections are signing in")
+            logger.warning(
+                f"ws_rejected_pending_limit limit={settings.WS_MAX_PENDING_CONNECTIONS}"
+            )
+            return False
+
         total = self.active_connections
         if total >= settings.WS_MAX_TOTAL_CONNECTIONS:
             await websocket.close(code=1008, reason="Server connection limit reached")
@@ -129,7 +158,16 @@ class ConnectionManager:
             return False
 
         await websocket.accept()
+        self._pending.add(websocket)
         return True
+
+    def settle(self, websocket: WebSocket) -> None:
+        """The socket's sign-in is over, either way: it no longer counts as pending."""
+        self._pending.discard(websocket)
+
+    @property
+    def pending_connections(self) -> int:
+        return len(self._pending)
 
     def _publish_active_total(self) -> None:
         """Republish the live socket count. Never raises.
@@ -471,7 +509,31 @@ async def _authenticate_ws(
         token_exp=exp_epoch,
         last_event_id=last_event_id,
         protocol=protocol,
+        token=msg["token"],
+        checked_at=time.time(),
     )
+
+
+async def _recheck_open_socket(session: WsSession, project_id: str) -> Optional[tuple[int, str]]:
+    """Check an open socket's token and project access again.
+
+    ``None`` when the socket may stay open, else the ``(code, reason)`` to
+    close it with. Runs at most once per ``WS_REVALIDATE_SECONDS``. When the
+    server cannot check (the revocation store is unreachable, code 1013) the
+    socket stays open and the check is tried again at the next interval: an
+    outage must not disconnect every viewer.
+    """
+    if not session.token or time.time() - session.checked_at < WS_REVALIDATE_SECONDS:
+        return None
+    session.checked_at = time.time()
+    try:
+        project_uuid = _uuid.UUID(project_id)
+    except ValueError:
+        return 4400, "Invalid project_id"
+    _user, _exp, refusal = await _validate_token_and_membership(session.token, project_uuid)
+    if refusal is None or refusal[0] == 1013:
+        return None
+    return refusal
 
 
 # ── Session audit (HYG-06 a, D27 a): AT MOST ONE ws_session row per live session, append-only ─────
@@ -658,7 +720,10 @@ async def live_updates(websocket: WebSocket, project_id: str):
     if not accepted:
         return
 
-    session = await _authenticate_ws(websocket, project_id)
+    try:
+        session = await _authenticate_ws(websocket, project_id)
+    finally:
+        manager.settle(websocket)
     if session is None:
         # _authenticate_ws already closed the socket. Nothing registered yet.
         return
@@ -729,6 +794,14 @@ async def live_updates(websocket: WebSocket, project_id: str):
                 await websocket.close(code=4401, reason="Token expired — reconnect")
                 break
 
+            # The token was valid at the handshake; it may have been revoked,
+            # the account deactivated or the member removed since.
+            no_longer_allowed = await _recheck_open_socket(session, project_id)
+            if no_longer_allowed is not None:
+                close_reason_for_audit = f"revalidation_failed:{no_longer_allowed[1]}"
+                await websocket.close(code=no_longer_allowed[0], reason=no_longer_allowed[1])
+                break
+
             try:
                 data = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
                 try:
@@ -758,6 +831,8 @@ async def live_updates(websocket: WebSocket, project_id: str):
                     session.user_id = user.id
                     session.user_name = user.username
                     session.token_exp = exp_epoch
+                    session.token = msg["token"]
+                    session.checked_at = time.time()
                     await websocket.send_json({"type": "refreshed", "exp": exp_epoch})
             except asyncio.TimeoutError:
                 # Server-side heartbeat (and the next loop iteration re-checks expiry).
@@ -1028,20 +1103,65 @@ async def ingest_live_event(
                 detail="This run belongs to a different project",
             )
 
-    safe_event = sanitize_test_result_payload({**event, "run_id": run_id})
+    # Redaction is CPU-bound regular-expression work over uploader-controlled text (up to 1M characters per
+    # event). On a worker thread a slow payload costs its own request, not every request on this event loop.
+    safe_event = await asyncio.to_thread(sanitize_test_result_payload, {**event, "run_id": run_id})
     safe_event.pop("_id", None)
+
+    # The project-key path creates or resolves the server-owned LiveSession
+    # before the audit copy is written.  The caller's run_id is intentionally
+    # only unique inside a project, so it is not a safe retention identity.
+    outcome = None
+    if bound_project_id:
+        from app.services.ws_event_ingest import after_commit, ingest_one
+
+        outcome = await ingest_one(
+            db,
+            project_id=_uuid.UUID(bound_project_id),
+            api_key_name=api_key_name,
+            run_id=run_id,
+            event=safe_event,
+            api_key=x_api_key,
+        )
+        if outcome.staged:
+            # A first event can create the server-owned LiveSession in this
+            # transaction.  Do not leave a Mongo audit orphan when that row's
+            # commit fails: only durable identity may authorize retention.
+            await db.commit()
 
     # Persist a sanitized event for the operational audit trail (non-critical).
     # Raw evidence belongs in the project-scoped artifact store, not this
-    # shared live-events collection.
+    # shared live-events collection.  Server-derived identity fields are
+    # applied after the sanitized body so client values can never override
+    # the tenant/session boundary used by retention.
+    audit_event = {
+        **safe_event,
+        LIVE_SANITIZATION_VERSION_FIELD: LIVE_SANITIZATION_VERSION,
+    }
+    if outcome is not None:
+        audit_event.update(
+            project_id=bound_project_id,
+            session_id=outcome.session_id,
+            retention_scope="project_session",
+        )
+    else:
+        # The opt-in legacy shared secret names no tenant server-side and
+        # creates no LiveSession.  Strip claimable identity and quarantine the
+        # row from tenant retention instead of risking a cross-project match.
+        # Keep the sanitized claims under non-authoritative names so the audit
+        # remains useful without turning caller data into a deletion selector.
+        claimed_project_id = audit_event.pop("project_id", None)
+        claimed_session_id = audit_event.pop("session_id", None)
+        audit_event.pop("claimed_project_id", None)
+        audit_event.pop("claimed_session_id", None)
+        if claimed_project_id is not None:
+            audit_event["claimed_project_id"] = claimed_project_id
+        if claimed_session_id is not None:
+            audit_event["claimed_session_id"] = claimed_session_id
+        audit_event["retention_scope"] = "legacy_unscoped"
     try:
         mongo_db = get_mongo_db()
-        await mongo_db[Collections.LIVE_EXECUTION_EVENTS].insert_one(
-            {
-                **safe_event,
-                LIVE_SANITIZATION_VERSION_FIELD: LIVE_SANITIZATION_VERSION,
-            }
-        )
+        await mongo_db[Collections.LIVE_EXECUTION_EVENTS].insert_one(audit_event)
     except Exception as exc:  # noqa: BLE001 -- the audit copy must not block ingest
         # Non-fatal on purpose: the event is still published below, so the
         # run, the dashboard and the analysis are unaffected. What must not
@@ -1072,20 +1192,13 @@ async def ingest_live_event(
     # The legacy shared secret names no project and is refused by default, so
     # it keeps the old behaviour below: counted and shown live, never persisted.
     if bound_project_id:
-        from app.services.ws_event_ingest import after_commit, ingest_one
-
-        outcome = await ingest_one(
-            db,
-            project_id=_uuid.UUID(bound_project_id),
-            api_key_name=api_key_name,
-            run_id=run_id,
-            event=safe_event,
-            api_key=x_api_key,
-        )
+        # Set by the project-key admission block above; a legacy event cannot
+        # reach this branch.
+        assert outcome is not None
         if outcome.staged:
-            # The stream router's order: commit what was staged, then finalise
-            # Redis. A close that fails to commit must not be finalised there.
-            await db.commit()
+            # The stream router's order: the staged work was committed before
+            # the audit write above; only then finalise Redis. A close that
+            # fails to commit must not be finalised there.
             if outcome.completes:
                 # VIZ-212: run_complete closed the session in the staged
                 # work, so the commit above wrote the run analytics reads.

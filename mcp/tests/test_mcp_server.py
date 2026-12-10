@@ -184,7 +184,7 @@ class TestServerRegistration:
         """server.py must call register() on new tool modules."""
         content = (MCP_DIR / "server.py").read_text(encoding="utf-8")
         for module in ["intelligence", "deep", "search", "reports"]:
-            assert f"{module}.register(mcp)" in content, f"server.py missing {module}.register(mcp)"
+            assert f"{module}.register(marked_tools)" in content, f"server.py missing {module}.register(marked_tools)"
 
     def test_server_instructions_updated(self):
         """Server instructions should mention Run Intelligence and Deep Analysis."""
