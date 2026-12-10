@@ -3,6 +3,7 @@ SDK download endpoints — serves the client SDK files from ./client/ at
 /api/v1/sdk/{lang}.  Registered as a PUBLIC router (no JWT required) so
 developers can download SDKs without logging in first.
 """
+import asyncio
 import glob
 import io
 import os
@@ -22,19 +23,66 @@ router = APIRouter(prefix="/api/v1/sdk", tags=["SDK Downloads"])
 SDK_BASE_PATH = os.environ.get("SDK_PATH", "/app/client_sdks")
 
 
+#: Directories that hold dependencies or build output, never SDK source.
+_SKIPPED_DIRECTORIES = frozenset(
+    {"node_modules", "target", "dist", "build", "out", "coverage", "vendor", "__pycache__"}
+)
+#: Local configuration a developer keeps beside the SDK; it can hold an API key.
+_SKIPPED_FILES = frozenset({"testlookup.yaml", "testlookup.yml", "testlookup.properties", "testlookup.json"})
+#: The most one SDK source archive may hold before compression. The tracked
+#: sources are well under a megabyte.
+_MAX_SDK_ARCHIVE_BYTES = 20 * 1024 * 1024
+
+
+class _SdkTooLarge(Exception):
+    pass
+
+
+def _is_sdk_source(name: str) -> bool:
+    return not name.startswith(".") and name not in _SKIPPED_FILES and not name.endswith(".local")
+
+
 def _zip_directory(dir_path: str, zip_root: str) -> io.BytesIO:
-    """Recursively zip a directory into an in-memory buffer."""
+    """Zip the SDK sources under a directory into an in-memory buffer.
+
+    The route is public, and on a development stack the directory is the
+    working tree. Left out: dotfiles and dot-directories (``.env``, ``.git``),
+    dependency and build directories, a local ``testlookup.yaml`` /
+    ``.properties``, and anything that is not a regular file inside the
+    directory (a symbolic link could point anywhere). The total is capped.
+    """
     buf = io.BytesIO()
+    total = 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for root, _dirs, files in os.walk(dir_path):
-            for fname in files:
+        for root, dirs, files in os.walk(dir_path, followlinks=False):
+            dirs[:] = sorted(
+                d for d in dirs
+                if not d.startswith(".") and d not in _SKIPPED_DIRECTORIES
+                and not os.path.islink(os.path.join(root, d))
+            )
+            for fname in sorted(files):
                 abs_path = os.path.join(root, fname)
+                if not _is_sdk_source(fname) or os.path.islink(abs_path) or not os.path.isfile(abs_path):
+                    continue
+                total += os.path.getsize(abs_path)
+                if total > _MAX_SDK_ARCHIVE_BYTES:
+                    raise _SdkTooLarge()
                 arc_name = os.path.join(
                     zip_root, os.path.relpath(abs_path, dir_path)
                 )
                 zf.write(abs_path, arc_name)
     buf.seek(0)
     return buf
+
+
+async def _source_archive(dir_path: str, zip_root: str) -> bytes:
+    """The archive's bytes, built off the event loop."""
+    try:
+        buf = await asyncio.to_thread(_zip_directory, dir_path, zip_root)
+    except _SdkTooLarge:
+        logger.warning("sdk_source_archive_too_large", lang=zip_root)
+        raise HTTPException(status_code=503, detail="The SDK source archive is not available.") from None
+    return buf.getvalue()
 
 
 def _zip_files(base_path: str, filenames: list[str], zip_root: str) -> io.BytesIO:
@@ -284,8 +332,7 @@ async def download_sdk(lang: str):
             lang=lang,
             hint="Run 'make build-java-sdk' to build the JAR",
         )
-        buf = _zip_directory(full_path, zip_root=lang)
-        data = buf.read()
+        data = await _source_archive(full_path, lang)
         return Response(
             content=data,
             media_type="application/octet-stream",
@@ -297,8 +344,7 @@ async def download_sdk(lang: str):
         )
 
     # Directory → buffer as ZIP then return with Content-Length set
-    buf = _zip_directory(full_path, zip_root=lang)
-    data = buf.read()
+    data = await _source_archive(full_path, lang)
     return Response(
         content=data,
         media_type="application/octet-stream",

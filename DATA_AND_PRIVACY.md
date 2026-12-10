@@ -68,6 +68,17 @@ attachments, are kept unchanged in object storage until retention removes them.
 - **Search embeddings with offline mode off:** the bundled embedder downloads its
   model weights (about 79 MB) on first use. Put them in `CHROMA_ONNX_MODEL_DIR`
   to avoid the download.
+- **Embeddings sent to OpenAI:** only when an administrator selects the OpenAI
+  embedder. Test and suite names, defect titles, knowledge text and search
+  queries are then sent to OpenAI for embedding, after the same redaction as
+  chat prompts. The bundled and Ollama embedders send nothing outside. This is
+  a separate flow from chat: it can be on while chat uses a local model.
+- **Fine-tuning data:** when fine-tuning is turned on, verified analyses
+  (failure text, the model's reasoning, reviewers' corrections) are exported,
+  redacted, as training files to your own object store. With the OpenAI
+  provider and offline mode off, those files are uploaded to OpenAI's
+  fine-tuning API; with Ollama they stay on your systems. Fine-tuning is off
+  by default.
 
 ### Offline mode
 
