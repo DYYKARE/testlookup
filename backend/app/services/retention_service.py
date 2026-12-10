@@ -2174,7 +2174,9 @@ async def delete_project_run_documents(
     * The case-keyed collection (``ai_analysis_payloads``) is deleted by
       STREAMING the project's case ids page by page, so the whole case-id list
       is never held in memory.
-    * The object store and the search index are NOT visited (F-W32-1).
+    * The object store and the search index are not visited here: the reset
+      notes the runs' prefixes and a background task removes them after
+      the commit (``project_reset_stores``).
 
     A Mongo error propagates; documents already deleted stay deleted, and the
     caller's Postgres transaction is expected to roll back (the retry completes

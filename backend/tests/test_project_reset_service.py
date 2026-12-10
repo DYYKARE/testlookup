@@ -82,6 +82,8 @@ def _fake_db(*, project, run_count=0, full_table_counts=None, unresolved_upload=
         _Result(scalar=run_count),
     ]
     if run_count:
+        # The runs' object prefixes, noted before the delete: no rows here.
+        results.append(_Result())
         # The overridden release decisions of the runs, copied to the audit
         # log before the delete: ``.all()`` is ``[]``, none here.
         results.append(_Result())
@@ -129,7 +131,12 @@ async def test_reset_project_runs_mode_deletes_runs_only():
 
     # W32 F-7 (deliberate): the result always carries ``documents``; with no
     # Mongo store given it is ``None`` (not measured), never zeros.
-    assert result == {"mode": "runs", "deleted": {"test_runs": 42}, "documents": None}
+    assert result == {
+        "mode": "runs",
+        "deleted": {"test_runs": 42},
+        "documents": None,
+        "stores_pending": {"run_ids": [], "prefixes": [], "refused": []},
+    }
     db.commit.assert_awaited_once()
     # An audit log row is added on success.
     assert db.add.called
@@ -321,6 +328,7 @@ def _mongo_phase_db(*, project, run_ids, journal):
         _Result(scalars=run_ids),
         _Result(scalars=[]),
         _Result(scalars=[]),
+        _Result(),  # the runs' object prefixes, noted before the delete: none
         _Result(),  # overridden release decisions, read before the delete: none
         MagicMock(),
     ])

@@ -8348,6 +8348,48 @@ def sweep_flaky_detection(self, project_id: str | None = None) -> dict:
 
 
 @celery_app.task(
+    name="app.worker.tasks.purge_reset_run_stores",
+    bind=True,
+    max_retries=0,
+    queue="default",
+)
+def purge_reset_run_stores(self, project_id: str, run_ids: list[str], prefixes: list[str]) -> dict:
+    """After a project reset: delete the runs' uploaded originals and search-index entries.
+
+    Queued by ``POST /projects/{id}/reset`` once the reset has committed, in
+    pieces of a few hundred runs. The reset deleted the run rows, which were
+    the only way to find these objects, so this task is handed the prefixes
+    and run ids the reset noted beforehand. It writes one ``settings_audit_log``
+    row with what it removed.
+    """
+    async def _run() -> dict:
+        import uuid as _uuid_mod
+
+        from app.db.postgres import AsyncSessionLocal
+        from app.models.postgres import SettingsAuditLog
+        from app.services import project_reset_stores
+
+        project = _uuid_mod.UUID(str(project_id))
+        counts = await project_reset_stores.purge(project, list(run_ids or []), list(prefixes or []))
+        try:
+            async with AsyncSessionLocal() as audit_db:
+                audit_db.add(
+                    SettingsAuditLog(
+                        setting_key="project_reset.stores",
+                        action="purge",
+                        actor_name="project-reset",
+                        changed_fields={"project_id": str(project), "runs": len(run_ids or []), **counts},
+                    )
+                )
+                await audit_db.commit()
+        except Exception as exc:  # noqa: BLE001 - the objects are already gone
+            _slog.warning("project_reset_store_audit_failed", error_type=type(exc).__name__)
+        return counts
+
+    return cast(dict, _run_async(_run()))
+
+
+@celery_app.task(
     name="app.worker.tasks.delete_run_everywhere",
     bind=True,
     max_retries=2,
