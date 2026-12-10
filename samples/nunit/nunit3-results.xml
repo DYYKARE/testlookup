@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<test-run id="0" runstate="Runnable" testcasecount="7" result="Failed" label="Error" total="7" passed="4" failed="2" warnings="0" inconclusive="0" skipped="1" asserts="6" engine-version="3.16.3.0" clr-version="8.0.8" start-time="2026-10-14 09:00:00Z" end-time="2026-10-14 09:00:03Z" duration="2.874000">
+  <command-line><![CDATA[nunit3-console Weather.Tests.dll]]></command-line>
+  <test-suite type="Assembly" id="0-1010" name="Weather.Tests.dll" fullname="Weather.Tests.dll" runstate="Runnable" testcasecount="7" result="Failed" site="Child" label="Error" start-time="2026-10-14T09:00:00.0500000Z" end-time="2026-10-14T09:00:02.9000000Z" duration="2.850000" total="7" passed="4" failed="2" warnings="0" inconclusive="0" skipped="1" asserts="6">
+    <test-suite type="TestSuite" id="0-1011" name="Weather" fullname="Weather" runstate="Runnable" testcasecount="7" result="Failed" site="Child" label="Error" start-time="2026-10-14T09:00:00.1000000Z" end-time="2026-10-14T09:00:02.8500000Z" duration="2.750000" total="7" passed="4" failed="2" warnings="0" inconclusive="0" skipped="1" asserts="6">
+      <test-suite type="TestFixture" id="0-1000" name="ForecastTests" fullname="Weather.ForecastTests" classname="Weather.ForecastTests" runstate="Runnable" testcasecount="4" result="Failed" site="Child" start-time="2026-10-14T09:00:00.1500000Z" end-time="2026-10-14T09:00:01.6000000Z" duration="1.450000" total="4" passed="3" failed="1" warnings="0" inconclusive="0" skipped="0" asserts="4">
+        <test-case id="0-1001" name="ReturnsSevenDays" fullname="Weather.ForecastTests.ReturnsSevenDays" methodname="ReturnsSevenDays" classname="Weather.ForecastTests" runstate="Runnable" seed="1104523871" result="Passed" start-time="2026-10-14T09:00:00.2000000Z" end-time="2026-10-14T09:00:00.4100000Z" duration="0.210000" asserts="1" />
+        <test-case id="0-1002" name="ConvertsCelsiusToFahrenheit" fullname="Weather.ForecastTests.ConvertsCelsiusToFahrenheit" methodname="ConvertsCelsiusToFahrenheit" classname="Weather.ForecastTests" runstate="Runnable" seed="883210457" result="Passed" start-time="2026-10-14T09:00:00.4200000Z" end-time="2026-10-14T09:00:00.5000000Z" duration="0.080000" asserts="1" />
+        <test-case id="0-1003" name="RoundsRainChanceToNearestTen" fullname="Weather.ForecastTests.RoundsRainChanceToNearestTen" methodname="RoundsRainChanceToNearestTen" classname="Weather.ForecastTests" runstate="Runnable" seed="1987265001" result="Failed" start-time="2026-10-14T09:00:00.5100000Z" end-time="2026-10-14T09:00:00.9300000Z" duration="0.420000" asserts="1">
+          <failure>
+            <message><![CDATA[  Expected: 40
+  But was:  30
+]]></message>
+            <stack-trace><![CDATA[at Weather.ForecastTests.RoundsRainChanceToNearestTen() in ForecastTests.cs:line 48
+]]></stack-trace>
+          </failure>
+          <assertions>
+            <assertion result="Failed">
+              <message><![CDATA[  Expected: 40
+  But was:  30
+]]></message>
+            </assertion>
+          </assertions>
+        </test-case>
+        <test-case id="0-1004" name="UsesCachedForecastWithinTenMinutes" fullname="Weather.ForecastTests.UsesCachedForecastWithinTenMinutes" methodname="UsesCachedForecastWithinTenMinutes" classname="Weather.ForecastTests" runstate="Runnable" seed="340118266" result="Passed" start-time="2026-10-14T09:00:00.9400000Z" end-time="2026-10-14T09:00:01.5500000Z" duration="0.610000" asserts="1" />
+      </test-suite>
+      <test-suite type="TestFixture" id="0-1005" name="AlertTests" fullname="Weather.AlertTests" classname="Weather.AlertTests" runstate="Runnable" testcasecount="3" result="Failed" site="Child" label="Error" start-time="2026-10-14T09:00:01.6500000Z" end-time="2026-10-14T09:00:02.8000000Z" duration="1.150000" total="3" passed="1" failed="1" warnings="0" inconclusive="0" skipped="1" asserts="2">
+        <test-case id="0-1006" name="SendsStormWarning" fullname="Weather.AlertTests.SendsStormWarning" methodname="SendsStormWarning" classname="Weather.AlertTests" runstate="Runnable" seed="1520774390" result="Passed" start-time="2026-10-14T09:00:01.7000000Z" end-time="2026-10-14T09:00:02.0500000Z" duration="0.350000" asserts="2" />
+        <test-case id="0-1007" name="ReadsStationFeed" fullname="Weather.AlertTests.ReadsStationFeed" methodname="ReadsStationFeed" classname="Weather.AlertTests" runstate="Runnable" seed="771902345" result="Failed" label="Error" start-time="2026-10-14T09:00:02.0600000Z" end-time="2026-10-14T09:00:02.7900000Z" duration="0.730000" asserts="0">
+          <failure>
+            <message><![CDATA[System.TimeoutException : The station feed did not answer within 500 ms.]]></message>
+            <stack-trace><![CDATA[at Weather.StationFeed.Read() in StationFeed.cs:line 22
+at Weather.AlertTests.ReadsStationFeed() in AlertTests.cs:line 35
+]]></stack-trace>
+          </failure>
+        </test-case>
+        <test-case id="0-1008" name="SendsFrostWarningBySms" fullname="Weather.AlertTests.SendsFrostWarningBySms" methodname="SendsFrostWarningBySms" classname="Weather.AlertTests" runstate="Ignored" seed="402913377" result="Skipped" label="Ignored" start-time="2026-10-14T09:00:02.7900000Z" end-time="2026-10-14T09:00:02.7900000Z" duration="0.000010" asserts="0">
+          <properties>
+            <property name="_SKIPREASON" value="SMS gateway not available in this environment" />
+          </properties>
+          <reason>
+            <message><![CDATA[SMS gateway not available in this environment]]></message>
+          </reason>
+        </test-case>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

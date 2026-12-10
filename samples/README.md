@@ -1,6 +1,6 @@
 # Sample Test Results
 
-Example test result files in four of the formats TestLookup ingests. Use them to:
+Example test result files in five of the formats TestLookup ingests. Use them to:
 
 - Verify your TestLookup installation ingests correctly
 - Learn the expected file structure before building your own reporter
@@ -15,8 +15,9 @@ Example test result files in four of the formats TestLookup ingests. Use them to
 | `allure/allure-results.json` | Allure JSON | 4 | 1 + 1 broken | Search feature: keyword, empty query, pagination bug, special chars crash |
 | `cypress/cypress-results.json` | Cypress (Mochawesome) JSON | 5 | 1 + 1 pending | E2E checkout flow: add to cart, discount, purchase, gateway error |
 | `playwright/playwright-results.json` | Playwright JSON | 4 | 1 + 1 flaky | User profile: display name, avatar, password complexity, concurrent edit |
+| `nunit/nunit3-results.xml` | NUnit 3 XML | 7 | 1 + 1 error + 1 skipped | Weather service: forecast days, units, rain rounding bug, cache, storm alert, station timeout, SMS ignored |
 
-TestLookup also ingests TestNG XML, Robot Framework `output.xml`, NUnit 3 XML, Visual Studio TRX, xUnit.net v2 XML, pytest-json-report, Cucumber JSON and a zip archive of result files (for example an Allure results directory). There are no samples for those formats here; the upload API detects every format from the file content. Cypress and Playwright parsing are behind the `cypress_ingest` and `playwright_ingest` feature flags, which are on by default (see [docs/operations/feature-flags.md](../docs/operations/feature-flags.md)).
+TestLookup also ingests TestNG XML, Robot Framework `output.xml`, Visual Studio TRX, xUnit.net v2 XML, pytest-json-report, Cucumber JSON and a zip archive of result files (for example an Allure results directory). There are no samples for those formats here; the upload API detects every format from the file content. Cypress and Playwright parsing are behind the `cypress_ingest` and `playwright_ingest` feature flags, which are on by default (see [docs/operations/feature-flags.md](../docs/operations/feature-flags.md)).
 
 ## Uploading manually
 
