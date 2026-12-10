@@ -573,9 +573,13 @@ Commands that print data take `-o`/`--output`: `table` (default) or `json`, and
 most also accept `yaml`. Exceptions: `reports pdf`, `projects export`,
 `activity export`, `compliance-pack download` and `cases export` use `-o` for the output
 file path, `analytics trends` and `analytics chart` take `table|csv|json`,
-`runs timing`, `analytics execution`, `ai-history` and `compare-ai` take `table|json` (or `--json`), and `intelligence refresh`,
-`deep start` and `keys revoke` print only a confirmation. Errors and warnings
-go to stderr, so `-o json | jq` sees only the JSON document.
+`runs timing`, `analytics execution`, `ai-history` and `compare-ai` take `table|json` (or `--json`),
+`activity show`, `activity types`, `compliance-pack verify`, `compliance-pack list`,
+`compliance-pack generate`, `defects jira preview`, `defects jira create`,
+`investigations start` and `release gate` take a `--json` switch instead of `-o`,
+and `intelligence refresh`, `deep start` and `keys revoke` print only a
+confirmation. Errors and warnings go to stderr, so `-o json | jq` sees only the
+JSON document.
 
 Commands that show AI-generated reports (`intelligence show`) print the
 report's review state and the AI disclaimer to stderr. `unknown` means the
