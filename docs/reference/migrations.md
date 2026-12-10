@@ -277,3 +277,4 @@ Alembic revisions extracted without executing migrations. An inventory is not ev
 | [backend/migrations/versions/0267_agent_principals.py](../../backend/migrations/versions/0267_agent_principals.py) | `'0267'` | `'0266'` | AI agents as principals with a human sponsor (enterprise roles, epic E01-S01/S02). |
 | [backend/migrations/versions/0268_scim_group_authorities.py](../../backend/migrations/versions/0268_scim_group_authorities.py) | `'0268'` | `'0267'` | Give every SCIM group an explicit provisioning authority. |
 | [backend/migrations/versions/0269_drop_folder_watcher_off.py](../../backend/migrations/versions/0269_drop_folder_watcher_off.py) | `'0269'` | `'0268'` | Disable drop-folder polling where nobody explicitly configured its flag. |
+| [backend/migrations/versions/0270_notification_webhook_text.py](../../backend/migrations/versions/0270_notification_webhook_text.py) | `'0270'` | `'0269'` | Make room for sealed personal webhook URLs. |

@@ -2757,6 +2757,7 @@ class NotificationPreferenceCreate(BaseModel):
     )
     failure_rate_threshold: float = Field(default=80.0, ge=0.0, le=100.0)
     email_override: Optional[EmailStr] = None
+    # None keeps the saved webhook, "" removes it, a URL replaces it.
     slack_webhook_url: Optional[str] = Field(None, max_length=2000)
     teams_webhook_url: Optional[str] = Field(None, max_length=2000)
 
@@ -2776,12 +2777,38 @@ class NotificationPreferenceResponse(BaseModel):
     events: List[str]
     failure_rate_threshold: Optional[float]
     email_override: Optional[str]
-    slack_webhook_url: Optional[str]
-    teams_webhook_url: Optional[str]
+    # A webhook URL is a credential for posting into the channel: it is never
+    # returned. The two URL fields stay in the response, always null, for
+    # clients that read them; ``*_set`` and ``*_host`` say what is saved.
+    slack_webhook_url: Optional[str] = None
+    teams_webhook_url: Optional[str] = None
+    slack_webhook_set: bool = False
+    teams_webhook_set: bool = False
+    slack_webhook_host: Optional[str] = None
+    teams_webhook_host: Optional[str] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _hide_webhook_urls(cls, value: Any) -> Any:
+        # No service import here: the route attaches the host hints
+        # (``notification_webhook_secret.with_hints``); this only makes sure
+        # that whatever is stored never leaves through this model.
+        derived = ("slack_webhook_set", "teams_webhook_set")
+        if isinstance(value, dict):
+            data = dict(value)
+        else:
+            data = {
+                name: getattr(value, name, None) for name in cls.model_fields if name not in derived
+            }
+        for channel in ("slack", "teams"):
+            stored = data.get(f"{channel}_webhook_url")
+            data[f"{channel}_webhook_url"] = None
+            data.setdefault(f"{channel}_webhook_set", bool(stored))
+        return data
 
 
 class NotificationLogResponse(BaseModel):

@@ -7947,7 +7947,24 @@ def run_retention_purges(self, project_id: str | None = None) -> dict:
                 except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
                     credentials = {"status": "failed"}
                     _slog.warning("expired_credential_cleanup_failed", error_type=type(exc).__name__)
+            sealed_webhooks = None
+            if project_id is None:
+                from app.services import notification_webhook_secret
+
+                try:
+                    from app.db.postgres import AsyncSessionLocal
+
+                    # Personal webhook URLs saved before they were sealed at
+                    # rest: one batch per run. The service stages; this task commits.
+                    async with AsyncSessionLocal() as webhooks_db:
+                        sealed_webhooks = await notification_webhook_secret.seal_stored_plaintext(webhooks_db)
+                        await webhooks_db.commit()
+                except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
+                    sealed_webhooks = None
+                    _slog.warning("notification_webhook_sealing_failed", error_type=type(exc).__name__)
             out = await _retention_purge_sweep(project_id, owner=owner)
+            if sealed_webhooks:
+                out["notification_webhooks_sealed"] = sealed_webhooks
             if credentials is not None:
                 out["expired_credentials"] = credentials
             if identity is not None:

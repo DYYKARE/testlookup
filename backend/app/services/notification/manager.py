@@ -26,6 +26,7 @@ from app.models.postgres import (
     User,
     UserRole,
 )
+from app.services import notification_webhook_secret as webhook_secret
 from app.services.notification import email_service, slack_service, teams_service
 
 logger = logging.getLogger(__name__)
@@ -421,7 +422,7 @@ async def _dispatch_to_channel(
 
         elif pref.channel == NotificationChannel.SLACK:
             webhook_url, deployment_wide = preference_webhook(
-                "slack", pref.slack_webhook_url, global_webhooks
+                "slack", webhook_secret.unseal(pref.slack_webhook_url), global_webhooks
             )
             if not webhook_url:
                 return "failed", "No Slack webhook URL configured"
@@ -437,7 +438,7 @@ async def _dispatch_to_channel(
 
         elif pref.channel == NotificationChannel.TEAMS:
             webhook_url, deployment_wide = preference_webhook(
-                "teams", pref.teams_webhook_url, global_webhooks
+                "teams", webhook_secret.unseal(pref.teams_webhook_url), global_webhooks
             )
             if not webhook_url:
                 return "failed", "No Teams webhook URL configured"

@@ -22,6 +22,7 @@ from app.models.schemas import (
     NotificationTransitionPolicyUpdate,
     TestNotificationRequest,
 )
+from app.services import notification_webhook_secret as webhook_secret
 from app.services.activity.service import ActorRef, record as record_activity
 from app.services.notification import gate_notifications
 from app.services.notification.manager import send_test_notification
@@ -75,7 +76,7 @@ async def list_preferences(
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await list_notification_preferences(db, current_user)
+    return [webhook_secret.with_hints(p) for p in await list_notification_preferences(db, current_user)]
 
 
 async def _record_pref_event(
@@ -119,7 +120,7 @@ async def upsert_preference(
     await _record_pref_event(db, pref, current_user)
     await db.commit()
     await db.refresh(pref)
-    return pref
+    return webhook_secret.with_hints(pref)
 
 
 @router.put("/preferences/{pref_id}", response_model=NotificationPreferenceResponse)
@@ -133,7 +134,7 @@ async def update_preference(
     await _record_pref_event(db, pref, current_user)
     await db.commit()
     await db.refresh(pref)
-    return pref
+    return webhook_secret.with_hints(pref)
 
 
 @router.delete("/preferences/{pref_id}", status_code=204)

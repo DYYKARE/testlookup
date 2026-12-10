@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.postgres import NotificationLog, NotificationPreference, Project, User
 from app.models.schemas import NotificationPreferenceCreate
+from app.services import notification_webhook_secret as webhook_secret
 
 #: What a project-bound API key is told when it reaches for a preference
 #: outside its project, including an "all projects" (``project_id=None``) one.
@@ -116,8 +117,8 @@ async def upsert_preference(
         pref.events = values["events"]
         pref.failure_rate_threshold = values["failure_rate_threshold"]
         pref.email_override = values["email_override"]
-        pref.slack_webhook_url = values["slack_webhook_url"]
-        pref.teams_webhook_url = values["teams_webhook_url"]
+        for field in webhook_secret.FIELDS:
+            webhook_secret.apply(pref, field, values[field])
     else:
         pref = NotificationPreference(
             user_id=current_user.id,
@@ -127,8 +128,8 @@ async def upsert_preference(
             events=values["events"],
             failure_rate_threshold=values["failure_rate_threshold"],
             email_override=values["email_override"],
-            slack_webhook_url=values["slack_webhook_url"],
-            teams_webhook_url=values["teams_webhook_url"],
+            slack_webhook_url=webhook_secret.seal(values["slack_webhook_url"]),
+            teams_webhook_url=webhook_secret.seal(values["teams_webhook_url"]),
         )
         db.add(pref)
         await db.flush()  # materialize pref.id for the handler response
@@ -151,8 +152,8 @@ async def update_preference(
     pref.events = values["events"]
     pref.failure_rate_threshold = values["failure_rate_threshold"]
     pref.email_override = values["email_override"]
-    pref.slack_webhook_url = values["slack_webhook_url"]
-    pref.teams_webhook_url = values["teams_webhook_url"]
+    for field in webhook_secret.FIELDS:
+        webhook_secret.apply(pref, field, values[field])
     return pref
 
 
@@ -238,4 +239,8 @@ async def resolve_notification_overrides(
         # Same as a missing preference: a bound key does not learn, or use,
         # the owner's overrides for another project.
         return None, None, None
-    return pref.email_override, pref.slack_webhook_url, pref.teams_webhook_url
+    return (
+        pref.email_override,
+        webhook_secret.unseal(pref.slack_webhook_url),
+        webhook_secret.unseal(pref.teams_webhook_url),
+    )
