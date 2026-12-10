@@ -97,6 +97,33 @@ def _is_placeholder_secret(value: str) -> bool:
     )
 
 
+#: The shortest datastore password that draws no startup warning.
+MIN_DATASTORE_PASSWORD_LENGTH = 16
+
+_WELL_KNOWN_DATASTORE_PASSWORDS = frozenset({
+    "changeme", "change-me", "password", "passw0rd", "admin", "root", "secret",
+    "postgres", "redis", "mongo", "mongodb", "minio", "minioadmin", "testlookup",
+})
+
+
+def _is_weak_datastore_password(value: str) -> bool:
+    return len(value) < MIN_DATASTORE_PASSWORD_LENGTH or value.strip().lower() in _WELL_KNOWN_DATASTORE_PASSWORDS
+
+
+def _is_plain_http_beyond_this_machine(origin: str) -> bool:
+    """``http://`` with a host other than this machine (localhost, a loopback address)."""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(origin.strip())
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    if parts.scheme.lower() != "http" or not host:
+        return False
+    return not (host == "localhost" or host.endswith(".localhost") or host.startswith("127.") or host == "::1")
+
+
 def _uri_password(uri: str) -> Optional[str]:
     """The password embedded in a connection URI, or None when there is none.
 
@@ -1208,6 +1235,40 @@ class Settings(BaseSettings):
                 warnings.append("CRITICAL: DEV_AUTO_LOGIN_ENABLED is True in production — disable it")
             if self.SSO_ENABLED and self.SAML_BASE_URL == "http://localhost:8000":
                 warnings.append("WARNING: SAML_BASE_URL is set to localhost — update it for production")
+            # A weak datastore password. The placeholder check above knows the
+            # values of the example env files; it does not know "changeme" or
+            # "minioadmin", and the stores themselves accept any password. A
+            # WARNING: these stores are normally reachable from inside the
+            # deployment only, and an upgrade must not stop an install that
+            # has run with a short password until now.
+            for name, secret in (
+                ("POSTGRES_PASSWORD", self.POSTGRES_PASSWORD),
+                ("MINIO_SECRET_KEY", self.MINIO_SECRET_KEY),
+                ("REDIS_PASSWORD", self.REDIS_PASSWORD),
+                ("the password in DATABASE_URL", _uri_password(self.DATABASE_URL)),
+                ("the password in MONGO_URI", _uri_password(self.MONGO_URI)),
+                ("the password in REDIS_URL", _uri_password(self.REDIS_URL)),
+            ):
+                if secret and _is_weak_datastore_password(secret) and not _is_placeholder_secret(secret):
+                    warnings.append(
+                        f"WARNING: {name} is short or a well-known default — use a generated "
+                        f"value of at least {MIN_DATASTORE_PASSWORD_LENGTH} characters"
+                    )
+            # The site is published over plain HTTP. Sign-in, session tokens
+            # and API keys then cross the network unencrypted. A WARNING: an
+            # install behind a TLS-terminating proxy may name its internal
+            # http origin here, and a lab on a private network may mean it.
+            plain_http = sorted({
+                origin for origin in [self.PUBLIC_BASE_URL.strip(), *self.CORS_ORIGINS]
+                if _is_plain_http_beyond_this_machine(origin)
+            })
+            if plain_http:
+                warnings.append(
+                    "WARNING: the application is published over plain HTTP ("
+                    + ", ".join(plain_http)
+                    + ") — passwords, session tokens and API keys cross the network unencrypted; "
+                    "serve it over HTTPS and set PUBLIC_BASE_URL and CORS_ORIGINS to https://"
+                )
             # S4-audit S11: a wildcard CORS origin lets any site make
             # credentialed cross-origin calls to the API. CORS_ORIGINS never
             # defaults to '*' (it falls back to localhost), so this only fires
