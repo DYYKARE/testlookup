@@ -202,6 +202,7 @@ class TestStartupGuards:
             CELERY_RESULT_BACKEND=f"redis://:{store}@localhost:6379/2",
             PUBLIC_BASE_URL="https://testlookup.example.test",
             CORS_ORIGINS="https://testlookup.example.test",
+            METRICS_TOKEN=store,
         )
         warnings = s.validate_production_secrets()
         assert warnings == []

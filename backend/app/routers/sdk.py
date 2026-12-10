@@ -4,7 +4,9 @@ SDK download endpoints — serves the client SDK files from ./client/ at
 developers can download SDKs without logging in first.
 """
 import asyncio
+import functools
 import glob
+import hashlib
 import io
 import os
 import re
@@ -177,6 +179,21 @@ def _cli_wheel_paths() -> list[tuple[str, str, str]]:
     return sorted(found, key=_key, reverse=True)
 
 
+@functools.lru_cache(maxsize=16)
+def _file_sha256(path: str, size: int, modified_ns: int) -> str:
+    """SHA-256 of a staged file. Cached by path, size and modification time."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _wheel_sha256(path: str) -> str:
+    stat = os.stat(path)
+    return _file_sha256(path, stat.st_size, stat.st_mtime_ns)
+
+
 def _cli_wheels() -> list[tuple[str, str]]:
     """The staged CLI wheels as ``(filename, version)``, newest version first."""
     return [(name, version) for name, version, _ in _cli_wheel_paths()]
@@ -230,12 +247,19 @@ async def cli_info() -> JSONResponse:
     """W17 DEV-02: the newest staged CLI wheel (name, version, download path), or
     ``available: false`` when this deployment was built without one (the guide
     then shows the from-a-clone install)."""
-    wheels = _cli_wheels()
+    wheels = _cli_wheel_paths()
     if not wheels:
-        return JSONResponse(content={"available": False, "version": None, "filename": None, "download_url": None})
-    name, version = wheels[0]
+        return JSONResponse(content={
+            "available": False, "version": None, "filename": None, "download_url": None, "sha256": None,
+        })
+    name, version, path = wheels[0]
+    # The digest of the file this deployment serves, so that an install can
+    # pin it: ``pip install <url> --hash=sha256:<digest>`` (in a requirements
+    # file) refuses a wheel that differs from the one this page described.
+    digest = await asyncio.to_thread(_wheel_sha256, path)
     return JSONResponse(content={
-        "available": True, "version": version, "filename": name, "download_url": f"/api/v1/sdk/cli/{name}",
+        "available": True, "version": version, "filename": name,
+        "download_url": f"/api/v1/sdk/cli/{name}", "sha256": digest,
     })
 
 
@@ -250,7 +274,11 @@ async def download_cli_wheel(filename: str):
     if match is None:
         raise HTTPException(status_code=404, detail="No such CLI wheel on this deployment.")
     name, path = match
-    return FileResponse(path=path, filename=name, media_type=_SDK_CONFIGS["cli"]["media_type"])
+    digest = await asyncio.to_thread(_wheel_sha256, path)
+    return FileResponse(
+        path=path, filename=name, media_type=_SDK_CONFIGS["cli"]["media_type"],
+        headers={"X-Checksum-Sha256": digest},
+    )
 
 
 @router.get("/{lang}", summary="Download a client SDK")

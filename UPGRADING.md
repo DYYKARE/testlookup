@@ -193,6 +193,8 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
 - **New startup warnings:** a production or staging backend may now log `WARNING: ... is short or a well-known default` for a datastore password, and `WARNING: the application is published over plain HTTP`. They do not stop the start. Rotate the password to a generated value of 16 characters or more; serve the site over HTTPS and set `PUBLIC_BASE_URL` and `CORS_ORIGINS` to `https://`.
 - **Live view after revoking access:** a viewer whose token is revoked, whose account is deactivated or who is removed from the project now loses the live stream within about two minutes. No setting changes.
 - **Seeding demo data on a production install by hand** (`python /app/scripts/seed_dev_data.py` in a release container) now stops with exit code 2. Add `-e TL_ALLOW_DEMO_SEED=true` if you mean it. `TL_PROFILE=demo` and `make seed` on a development stack are unaffected.
+- **Expired session and reset records:** the first hourly run after the upgrade deletes refresh-token and password-reset rows that expired more than 30 days ago, 5,000 per table per run until the backlog is gone. No sign-in is affected.
+- **Another startup warning:** `WARNING: /metrics is served without authentication` on a production or staging backend with no metrics token. Set `METRICS_TOKEN` (and give it to your scraper as a bearer token) or keep the API port reachable only by the scraper.
 
 ### API answers that changed
 

@@ -2386,6 +2386,29 @@ async def resolve_release_query_scopes(
 # ── Interactive sessions only ───────────────────────────────────────────────
 
 
+GOVERNANCE_NEEDS_A_PERSON_DETAIL = (
+    "This deployment requires a signed-in person for governance decisions "
+    "(GOVERNANCE_REQUIRES_INTERACTIVE_SESSION). Sign in and repeat the action; "
+    "an API key cannot make it."
+)
+
+
+async def governance_by_a_person(
+    current_user: User = Depends(get_current_active_user),
+) -> None:
+    """Refuse an API key on a governance decision when the deployment asks for a person.
+
+    A release verdict override, a quarantine approval and a gate-policy change
+    decide what ships. By default they accept the same credentials as any
+    QA-lead or administrator write, a project's CI key included. With
+    ``GOVERNANCE_REQUIRES_INTERACTIVE_SESSION`` on, only a signed-in session
+    passes, so each decision has a person behind it. An unknown credential
+    kind is refused, as in :func:`require_interactive_session`.
+    """
+    if settings.GOVERNANCE_REQUIRES_INTERACTIVE_SESSION and credential_kind(current_user) != CREDENTIAL_KIND_JWT:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=GOVERNANCE_NEEDS_A_PERSON_DETAIL)
+
+
 async def require_interactive_session(
     request: Request,
     current_user: User = Depends(get_current_active_user),

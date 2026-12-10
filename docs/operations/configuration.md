@@ -96,6 +96,11 @@ Two more production-only behaviours:
 | `JWT_SECRET_KEY` | str | `change-me-jwt-secret` | HMAC key that signs access and refresh tokens. Generate with `openssl rand -hex 32`. Changing it signs every user out. **Secret. Production check.** |
 | `JWT_ALGORITHM` | str | `HS256` | JWT signing algorithm. Leave as is; the MCP server's token check also assumes HS256. |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | int | `30` | Access-token lifetime. Short on purpose: it is how long a stolen access token keeps working. The SPA, the CLI and the MCP server get a new one with the refresh token or by signing in again; a script that holds a sign-in token for longer should use an API key. |
+| `API_KEY_REQUIRE_SCOPES` | bool | `false` | Refuse a new API key with an empty scope list (an empty list is full access with its owner's role). Existing keys keep working. |
+| `API_KEY_MAX_LIFETIME_DAYS` | int | `0` | The longest a new API key may live, in days. `0` = no limit. With a limit, a key created with no expiry gets the limit and a longer request is refused. Existing keys are not changed. |
+| `KNOWLEDGE_URL_ALLOWLIST_REQUIRED` | bool | `false` | Refuse URL knowledge sources while the domain allow-list is empty. By default an empty list admits every public host. |
+| `GOVERNANCE_REQUIRES_INTERACTIVE_SESSION` | bool | `false` | Overriding a release verdict, approving a quarantine, and publishing, deactivating or deleting a gate policy need a signed-in person; an API key gets 403. Leave off if CI drives these actions. |
+| `QUARANTINE_APPROVER_MUST_DIFFER` | bool | `false` | The person who approves a quarantine must not be the one who proposed it. |
 | `ALLOW_INSECURE_DEV_SECRETS` | bool | `false` | Development only. With `APP_ENV=development` (the default when unset) the API refuses to start while `JWT_SECRET_KEY` is the placeholder from the source; `true` starts anyway. Never set it on a machine others can reach. |
 | `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | int | `7` | Refresh-token lifetime. |
 | `AUTH_REVOCATION_FAIL_OPEN` | bool | `false` | Token revocation is checked in Valkey/Redis. Default: when that store is unreachable, authenticated requests get 503 instead of being accepted unchecked. `true` restores fail-open (a revoked token may keep working during an outage) and logs an ERROR on every use. Environment only; there is no UI toggle. |

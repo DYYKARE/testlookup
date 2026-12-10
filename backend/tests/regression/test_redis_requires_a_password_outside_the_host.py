@@ -130,6 +130,8 @@ def production(monkeypatch):
     # here, so the baseline does not depend on the environment the tests run in.
     monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://testlookup.example.test")
     monkeypatch.setattr(settings, "CORS_ORIGINS_RAW", "https://testlookup.example.test")
+    # ... and so is an open /metrics endpoint.
+    monkeypatch.setattr(settings, "METRICS_TOKEN", GENERATED)
     assert settings.validate_production_secrets() == [], "the baseline must be clean"
     return monkeypatch
 

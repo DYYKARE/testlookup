@@ -7933,7 +7933,23 @@ def run_retention_purges(self, project_id: str | None = None) -> dict:
                 except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
                     memory = {"status": "failed"}
                     _slog.warning("agent_memory_expiry_sweep_failed", error_type=type(exc).__name__)
+            credentials = None
+            if project_id is None:
+                from app.services.expired_credential_cleanup import purge_expired_credentials
+
+                try:
+                    from app.db.postgres import AsyncSessionLocal
+
+                    # The service stages; this task owns the session and the commit.
+                    async with AsyncSessionLocal() as credentials_db:
+                        credentials = await purge_expired_credentials(credentials_db)
+                        await credentials_db.commit()
+                except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
+                    credentials = {"status": "failed"}
+                    _slog.warning("expired_credential_cleanup_failed", error_type=type(exc).__name__)
             out = await _retention_purge_sweep(project_id, owner=owner)
+            if credentials is not None:
+                out["expired_credentials"] = credentials
             if identity is not None:
                 out["identity_security_events"] = identity
             if uploads is not None:
