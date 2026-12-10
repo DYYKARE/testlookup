@@ -147,6 +147,8 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/api/v1/auth/password/reset` | Reset Password | [Authentication](api/authentication.md) |
 | POST | `/api/v1/auth/refresh` | Refresh Tokens | [Authentication](api/authentication.md) |
 | POST | `/api/v1/auth/register` | Register | [Authentication](api/authentication.md) |
+| GET | `/api/v1/auth/sessions` | List My Sessions | [Authentication](api/authentication.md) |
+| DELETE | `/api/v1/auth/sessions/{sign_in_id}` | End My Session | [Authentication](api/authentication.md) |
 | GET | `/api/v1/auth/users` | List Users | [Authentication](api/authentication.md) |
 | GET | `/api/v1/billing/overview` | Billing Overview | [LLM Cost Budget](api/llm-cost-budget.md) |
 | GET | `/api/v1/canonical-test-cases` | List Canonical Cases | [Test Suites](api/test-suites.md) |
@@ -778,4 +780,4 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/webhooks/minio` | Minio Webhook | [Webhooks](api/webhooks.md) |
 | POST | `/ws/events/{run_id}` | Ingest Live Event | [Live Reporting](api/live-reporting.md) |
 
-Total: **769 HTTP operations**, **651 paths**, **94 domain pages**.
+Total: **771 HTTP operations**, **653 paths**, **94 domain pages**.

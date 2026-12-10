@@ -35,6 +35,7 @@ NO_ROLE_MINIMUM: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/v1/auth/change-password"),
     ("POST", "/api/v1/auth/first-time-reset"),
     ("POST", "/api/v1/auth/logout"),
+    ("DELETE", "/api/v1/auth/sessions/{sign_in_id}"),  # the caller ends one of their own sessions
     ("PATCH", "/api/v1/auth/me"),
     ("POST", "/api/v1/auth/me/dismissals"),
     ("POST", "/api/v1/auth/mfa/disable"),

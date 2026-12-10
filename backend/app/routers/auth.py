@@ -4,7 +4,9 @@ import logging
 import uuid as _uuid
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import Union
+from typing import Optional, Union
+
+from pydantic import BaseModel
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -1168,6 +1170,52 @@ async def update_me(
     await db.refresh(current_user)
     logger.info("Profile updated for user: %s", str(current_user.id))
     return current_user
+
+
+class SessionRead(BaseModel):
+    """One signed-in device or browser of the caller."""
+
+    id: _uuid.UUID
+    started_at: Optional[datetime] = None
+    last_used_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    client_address: Optional[str] = None
+    user_agent: Optional[str] = None
+
+
+@router.get("/sessions", response_model=list[SessionRead])
+async def list_my_sessions(
+    current_user: User = Depends(require_interactive_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """The caller's live sessions, most recently used first. Interactive sessions only."""
+    from app.services.refresh_token_service import list_sessions
+
+    return await list_sessions(db, current_user.id)
+
+
+@router.delete("/sessions/{sign_in_id}", status_code=204)
+async def end_my_session(
+    sign_in_id: _uuid.UUID,
+    current_user: User = Depends(require_interactive_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """End one of the caller's sessions: that device cannot refresh again and signs in anew.
+
+    Its current access token runs out its remaining minutes; use
+    ``POST /auth/logout?all=true`` to end everything at once. 404 for an id
+    that is not one of the caller's live sessions.
+    """
+    from app.services.refresh_token_service import revoke_session
+
+    ended = await revoke_session(db, current_user.id, sign_in_id)
+    if not ended:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    _record_identity_event(
+        db, IdentityEventType.LOGOUT, current_user.id, None, detail={"session": str(sign_in_id), "scope": "one"}
+    )
+    await db.commit()
+    return None
 
 
 @router.post("/logout", status_code=204)

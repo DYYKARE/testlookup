@@ -5438,6 +5438,7 @@ class RefreshTokenRecord(Base):
         Index("ix_rtr_jti_hash", "jti_hash", unique=True),
         Index("ix_rtr_user_id", "user_id"),
         Index("ix_rtr_expires_at", "expires_at"),
+        Index("ix_rtr_family_id", "family_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -5448,6 +5449,17 @@ class RefreshTokenRecord(Base):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     rotated_to_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
     replay_detected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # The session this token belongs to (migration 0271): set at sign-in and
+    # copied on every rotation. NULL on tokens issued before the migration,
+    # until their next rotation. The rest is what the owner sees in their
+    # session list; ``client_address`` and ``client_agent`` (the User-Agent
+    # header) are the sign-in's
+    # and are personal data (subject_data_inventory).
+    family_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    session_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    client_address: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    client_agent: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
 
 
 # ── Service Ownership (ENT-04) ────────────────────────────────────────────────
