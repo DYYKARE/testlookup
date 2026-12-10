@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.services import webhook_service as svc
+from tests.bounded_http_fakes import StreamsThroughItsMethods
 
 
 # ── compute_signature ─────────────────────────────────────────────────────
@@ -460,7 +461,7 @@ async def test_deliver_respects_zero_retry_budget(
         async def __aexit__(self, *_args):
             return False
 
-    class _Client:
+    class _Client(StreamsThroughItsMethods):
         def __init__(self, **_kwargs):
             pass
 
@@ -555,7 +556,7 @@ async def test_deliver_sends_the_fresh_review_projection(monkeypatch):
 
     posted: dict = {}
 
-    class _Client:
+    class _Client(StreamsThroughItsMethods):
         async def post(self, _url, **kwargs):
             posted.update(kwargs)
             return SimpleNamespace(status_code=200, text="accepted")
@@ -648,7 +649,7 @@ async def test_stale_worker_cannot_record_success_or_increment_subscription(monk
         async def __aexit__(self, *_args):
             return False
 
-    class _Client:
+    class _Client(StreamsThroughItsMethods):
         def __init__(self, **_kwargs):
             pass
 
@@ -822,7 +823,7 @@ async def test_deliver_does_not_send_unsigned_when_configured_secret_is_missing(
         return_value=SimpleNamespace(status_code=200, text="unexpected success")
     )
 
-    class _Client:
+    class _Client(StreamsThroughItsMethods):
         def __init__(self, **_kwargs):
             pass
 

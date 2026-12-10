@@ -134,14 +134,17 @@ def load_manifest(path: Path) -> list[Row]:
 
 
 def compose_image_refs(path: Path) -> list[tuple[int, str]]:
-    """Literal ``image:`` refs in a compose file (interpolated ones dropped)."""
+    """Collect ``image:`` refs, skipping directives that clear inherited images."""
     out = []
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         match = IMAGE_LINE.match(raw)
         if not match:
             continue
-        ref = match.group("ref").split(" #", 1)[0].strip().strip('"').strip("'")
-        out.append((lineno, ref))
+        ref = match.group("ref").split(" #", 1)[0].strip()
+        # This Compose directive removes the image field during a merge.
+        if re.fullmatch(r"!reset[ \t]+null", ref):
+            continue
+        out.append((lineno, ref.strip('"').strip("'")))
     return out
 
 
@@ -164,6 +167,8 @@ def check(repo_root: Path) -> list[str]:
 
     infra_compose = {r.ref for r in rows if r.role == "infra" and "compose" in r.surfaces}
     infra_k8s = {r.ref for r in rows if r.role == "infra" and "k8s" in r.surfaces}
+    mongo_compose_ref = next((r.ref for r in rows if r.name == "mongo" and "compose" in r.surfaces), None)
+    mongo_k8s_ref = next((r.ref for r in rows if r.name == "mongo" and "k8s" in r.surfaces), None)
     app_names = {r.name for r in rows if r.role == "app"}
     all_infra_names = {r.name for r in rows if r.role == "infra"}
 
@@ -232,6 +237,14 @@ def check(repo_root: Path) -> list[str]:
         release_infra = {ref for _, ref in compose_image_refs(release) if "${" not in ref}
         airgap_infra = set()
         for lineno, ref in compose_image_refs(airgap):
+            if ref.startswith("${TESTLOOKUP_MONGO_IMAGE:"):
+                if mongo_compose_ref is None:
+                    errors.append(
+                        f"{AIRGAP_COMPOSE_FILE}:{lineno}: TESTLOOKUP_MONGO_IMAGE has no manifest MongoDB row"
+                    )
+                else:
+                    airgap_infra.add(mongo_compose_ref)
+                continue
             bare = strip_registry_prefix(ref)
             if "${" in bare:  # app image: <reg>/testlookup/x:${TESTLOOKUP_VERSION}
                 name = bare.split(":")[0]
@@ -263,6 +276,12 @@ def check(repo_root: Path) -> list[str]:
     for path in yaml_files(k8s_root):
         rel = path.relative_to(repo_root).as_posix()
         for lineno, ref in compose_image_refs(path):
+            if ref == "MONGO_SOURCE_IMAGE_PLACEHOLDER":
+                if mongo_k8s_ref is None:
+                    errors.append(f"{rel}:{lineno}: MongoDB placeholder has no manifest MongoDB row")
+                else:
+                    seen_k8s.add(mongo_k8s_ref)
+                continue
             name = ref.rsplit(":", 1)[0]
             if app_image_name(name, app_names):
                 continue  # app tags are set per-overlay (BUILD_TAG_PLACEHOLDER etc.)
@@ -281,6 +300,18 @@ def check(repo_root: Path) -> list[str]:
             f"deploy/images.manifest.txt: {ref!r} is marked surface 'k8s' but no manifest "
             "under k8s/ references it"
         )
+
+    # This air-gap source deliberately cannot render MongoDB on its own. The
+    # authenticated import/deploy boundary supplies its digest; restoring the
+    # catalogue tag here would silently reopen mutable selection.
+    airgap_mongo = repo_root / "k8s/overlays/openshift-artifactory/infra-mongo.yaml"
+    if airgap_mongo.exists():
+        mongo_images = [ref for _, ref in compose_image_refs(airgap_mongo)]
+        if "MONGO_SOURCE_IMAGE_PLACEHOLDER" not in mongo_images:
+            errors.append(
+                "k8s/overlays/openshift-artifactory/infra-mongo.yaml must keep "
+                "MONGO_SOURCE_IMAGE_PLACEHOLDER for authenticated digest rendering"
+            )
 
     # ── 4. openshift-artifactory kustomization images: block ────────────────
     # This overlay is the air-gap-ready one: it MUST re-point every image, or

@@ -7,12 +7,13 @@ import fakes_config
 from fakes import probe
 
 
-def test_compose_mounts_standalone_probe(tmp_path, monkeypatch):
+def test_compose_configures_private_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(fakes_config.subprocess, "run", lambda *args, **kwargs: None)
+    application_services = ("backend", "worker", "worker-children")
     config = {
         "services": {
-            name: {"environment": []}
-            for name in ("backend", "worker", "worker-children")
+            name: {"environment": ["INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_JIRA="]}
+            for name in application_services
         }
     }
     fakes_config.configure(config, tmp_path, "podman", "test-image")
@@ -22,6 +23,11 @@ def test_compose_mounts_standalone_probe(tmp_path, monkeypatch):
     assert (tmp_path / "release-fixture/probe.py").read_bytes() == (
         fakes_config.ROOT / "e2e-runner/fakes/probe.py"
     ).read_bytes()
+    for name in application_services:
+        assert [
+            entry for entry in config["services"][name]["environment"]
+            if entry.startswith("INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_")
+        ] == ["INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_JIRA=https://release-fixture:8443"]
 
 
 @pytest.mark.parametrize(

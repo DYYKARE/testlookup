@@ -79,8 +79,9 @@ def assert_delivery_allowed(
 
     ``deployment_wide=True`` marks the deployment's own destination (a global
     webhook, the SMTP relay), the only kind ``OFFLINE_NOTIFICATION_ALLOWED_HOSTS``
-    can admit. The default is the stricter rule, so a sender that does not say
-    is judged by residency alone.
+    can admit, and the only kind admitted on residency alone. Any other
+    destination (a webhook set per user or per team) must stay on-box AND be a
+    host the operator named in ``WEBHOOK_PRIVATE_ALLOWED_HOSTS``.
     """
     if not settings.AI_OFFLINE_MODE:
         return
@@ -98,7 +99,23 @@ def assert_delivery_allowed(
         return
 
     if host_is_local(host):
-        return
+        if deployment_wide or private_webhook_host_listed(host):
+            return
+        # On-box is not the same as safe to reach. A webhook a user or a team
+        # typed in is theirs to aim: admitted on residency alone, it let any
+        # signed-in user make this server POST to loopback and the private
+        # network (the fence that refuses those addresses exists only online).
+        # Offline, such a webhook may reach a private host only when the
+        # operator named it, the rule the online path already applies.
+        logger.warning(
+            "offline_private_webhook_blocked channel=%s host=%s", channel, host
+        )
+        raise OfflineEgressBlocked(
+            f"AI_OFFLINE_MODE=true and the {channel} destination '{host}' is a "
+            "loopback or private address that is not in "
+            "WEBHOOK_PRIVATE_ALLOWED_HOSTS — a webhook set per user or per team "
+            "may reach a private host only when an administrator has listed it"
+        )
 
     logger.warning(
         "offline_egress_blocked channel=%s host=%s deployment_wide=%s",

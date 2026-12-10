@@ -20,7 +20,7 @@ from release_manifest import SCHEMA_VERSION, require_schema_version, validate_ma
 
 REQUIRED_JOURNEYS = (
     "TL-AI-002", "TL-CLI-004", "TL-CLI-005", "TL-DEPLOY-001",
-    "TL-GATE-003", "TL-TCM-001", "TL-TCM-002",
+    "TL-GATE-003", "TL-TCM-001", "TL-TCM-002", "TL-TCM-003",
 )
 OFFLINE_OUTCOMES = (
     "allowed_storage_succeeded",
@@ -33,6 +33,7 @@ RECOVERY_OUTCOMES = (
     "pending_work_reconciled",
     "manual_and_legacy_readback_preserved",
 )
+PENDING_AT_REVOCATION = "receipt_pending_at_revocation"
 MODEL_GUARDRAILS = ("unsupported_conclusion", "inappropriate_promotion", "false_assurance")
 # The measured evaluator reports limits for these metrics on every selected arm.
 MODEL_THRESHOLDS = {
@@ -235,6 +236,13 @@ def check_operator_observations(evidence, candidate, kind, expected_outcomes):
         and all(outcomes.get(key) is True for key in expected_outcomes),
         f"The operator's {kind} outcomes are missing, mismatched or unresolved.",
     )
+    if kind == "disable_recovery":
+        # A receipt that had already settled is weaker evidence of recovery.
+        # Either answer is accepted, but the operator must have recorded one.
+        require(
+            type(evidence.get(PENDING_AT_REVOCATION)) is bool,
+            "The disable_recovery record does not say whether the receipt was pending at revocation.",
+        )
 
 
 def threshold_passes(metric, threshold, *, minimum, case_count):
@@ -369,7 +377,7 @@ def check_receipts(path, candidate, results_hash, profile, model_mode):
     checks = receipts["checks"]
     require(required <= checks.keys(), "A required pilot observation is missing.")
     directory = path.resolve().parent
-    hashes = {}
+    hashes, observed = {}, {}
     for kind in sorted(required):
         receipt = checks[kind]
         require(
@@ -406,8 +414,10 @@ def check_receipts(path, candidate, results_hash, profile, model_mode):
             else:
                 outcomes = RECOVERY_OUTCOMES if kind == "disable_recovery" else OFFLINE_OUTCOMES
                 check_operator_observations(document, candidate, kind, outcomes)
+                if kind == "disable_recovery":
+                    observed[PENDING_AT_REVOCATION] = document[PENDING_AT_REVOCATION]
         hashes[kind] = expected
-    return hashes
+    return hashes, observed
 
 
 def assess(manifest_file, results_file, profile_file, receipts_file):
@@ -423,7 +433,7 @@ def assess(manifest_file, results_file, profile_file, receipts_file):
         "manifest_sha256": manifest_hash,
         "profile_sha256": profile_hash,
     }
-    evidence = check_receipts(receipts_file, candidate, results_hash, profile, model_mode)
+    evidence, observed = check_receipts(receipts_file, candidate, results_hash, profile, model_mode)
     return {
         "status": "READY_FOR_OWNER_REVIEW",
         "candidate": candidate,
@@ -436,6 +446,7 @@ def assess(manifest_file, results_file, profile_file, receipts_file):
             "case_counts": dict(Counter(case["status"] for case in results["cases"])),
         },
         "evidence_sha256": evidence,
+        "disable_recovery": observed,
     }
 
 

@@ -7,7 +7,7 @@ import logging
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -57,6 +57,9 @@ def _warn_buffer_cap_disabled() -> None:
 
 
 SESSION_TTL = 86_400
+#: ``{token}`` is the SHA-256 of the session token, never the token: whoever can
+#: list Valkey's keys (a cache credential, a dump, MONITOR) must not be able
+#: to read working tokens out of the key names. Use :func:`session_token_key`.
 SESSION_TOKEN_KEY = "live:session:{token}"
 
 #: A session accepts events for at most this long after it was created, however
@@ -408,6 +411,28 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def session_token_key(session_token: str) -> str:
+    """The Valkey key of a session token: named by the token's digest."""
+    return SESSION_TOKEN_KEY.format(token=hash_token(session_token))
+
+
+async def _find_session_token(redis, session_token: str) -> tuple[str, Any]:
+    """``(key, stored session id)`` for a presented token; the value is ``None`` when unknown.
+
+    A session opened before key names held digests is stored under the raw
+    token. It is still found, so an upgrade does not cut off runs in flight;
+    such keys are gone within the 24-hour session age limit.
+    """
+    key = session_token_key(session_token)
+    stored = await redis.get(key)
+    if stored is None:
+        legacy = SESSION_TOKEN_KEY.format(token=session_token)
+        stored = await redis.get(legacy)
+        if stored is not None:
+            key = legacy
+    return key, stored
+
+
 async def _register_session_token(
     redis, session_token: str, session_id: str, *, project_id, opened_by=None,
 ) -> None:
@@ -426,10 +451,13 @@ async def _register_session_token(
         grant = api_key_grant(opened_by)
         if grant is not None:
             index_keys.append(_TOKENS_BY_API_KEY.format(api_key_id=grant.key_id))
+    # The index lists digests too: revocation rebuilds the key name from a
+    # member, and a member written before this (a raw token) still names its key.
+    digest = hash_token(session_token)
     for index_key in index_keys:
-        await redis.sadd(index_key, session_token)
+        await redis.sadd(index_key, digest)
         await redis.expire(index_key, _TOKEN_INDEX_TTL)
-    await redis.setex(SESSION_TOKEN_KEY.format(token=session_token), SESSION_TTL, session_id)
+    await redis.setex(session_token_key(session_token), SESSION_TTL, session_id)
 
 
 async def _revoke_indexed_session_tokens(index_key: str, reason: str) -> int:
@@ -562,6 +590,7 @@ async def assert_session_project_access(
     user=None,
     bound_project_id: Optional[uuid.UUID] = None,
     not_found_detail: Optional[str] = None,
+    ingest: bool = False,
 ) -> None:
     """Refuse a live-session call outside the caller's projects.
 
@@ -573,6 +602,10 @@ async def assert_session_project_access(
 
     ``not_found_detail`` answers 404 instead of 403, for callers that must not
     confirm that the thing exists (a session id, a project name).
+
+    ``ingest`` marks a call that writes results (opening or closing a session):
+    the caller must then also hold the ingest role in the project, the lower of
+    the instance and project roles deciding, as on the upload routes.
     """
     if bound_project_id is not None:
         if project_id != bound_project_id:
@@ -580,17 +613,18 @@ async def assert_session_project_access(
                 status_code=403,
                 detail="This API key is restricted to a different project",
             )
-        return
-    if user is None:
-        return
-    from app.core.deps import get_accessible_project_ids  # noqa: PLC0415
+    elif user is not None:
+        from app.core.deps import get_accessible_project_ids  # noqa: PLC0415
 
-    accessible = await get_accessible_project_ids(db, user)
-    if accessible is None or project_id in accessible:
-        return
-    if not_found_detail:
-        raise HTTPException(status_code=404, detail=not_found_detail)
-    raise HTTPException(status_code=403, detail="You do not have access to this project")
+        accessible = await get_accessible_project_ids(db, user)
+        if accessible is not None and project_id not in accessible:
+            if not_found_detail:
+                raise HTTPException(status_code=404, detail=not_found_detail)
+            raise HTTPException(status_code=403, detail="You do not have access to this project")
+    if ingest and user is not None:
+        from app.core.deps import ensure_ingest_role_in_project  # noqa: PLC0415
+
+        await ensure_ingest_role_in_project(db, user, project_id)
 
 
 def _is_uuid(value: object) -> bool:
@@ -684,6 +718,7 @@ async def create_session(
         user=user,
         bound_project_id=bound_project_id,
         not_found_detail=None if _is_uuid(payload.project_id) else "Project not found",
+        ingest=True,
     )
 
     session_id = str(uuid.uuid4())
@@ -937,6 +972,7 @@ async def close_session(
         user=user,
         bound_project_id=bound_project_id,
         not_found_detail="Session not found",
+        ingest=True,
     )
 
     # Idempotency guard: a previous close_session for this session has already
@@ -1443,7 +1479,7 @@ async def resolve_project_id_for_session(
     """
     redis = get_redis()
     try:
-        stored = await redis.get(SESSION_TOKEN_KEY.format(token=x_session_token))
+        _, stored = await _find_session_token(redis, x_session_token)
     except Exception:
         return None
     if not stored or not secrets.compare_digest(stored, session_id):
@@ -1470,7 +1506,7 @@ async def ingest_event_batch(batch, x_session_token: str) -> LiveEventBatchRespo
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     redis = get_redis()
-    stored_session_id = await redis.get(SESSION_TOKEN_KEY.format(token=x_session_token))
+    token_key, stored_session_id = await _find_session_token(redis, x_session_token)
     stored_session_id = (
         stored_session_id.decode()
         if isinstance(stored_session_id, bytes)
@@ -1497,7 +1533,6 @@ async def ingest_event_batch(batch, x_session_token: str) -> LiveEventBatchRespo
 
     # Hard age limit, measured from the session's creation and not from the
     # last batch. A session with no readable start time is treated as too old.
-    token_key = SESSION_TOKEN_KEY.format(token=x_session_token)
     started_at = getattr(session, "started_at", None)
     if isinstance(started_at, datetime):
         if started_at.tzinfo is None:
@@ -1686,7 +1721,7 @@ async def ingest_via_api_key(
             # Redis token / run-state and auto-creates the release — the
             # race winner already did all of this for its own create.
             redis = get_redis()
-            await redis.setex(SESSION_TOKEN_KEY.format(token=session_token), SESSION_TTL, str(session_uuid))
+            await redis.setex(session_token_key(session_token), SESSION_TTL, str(session_uuid))
 
             from app.streams.live_run_state import RedisLiveRunState
 

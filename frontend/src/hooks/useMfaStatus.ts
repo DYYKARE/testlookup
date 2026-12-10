@@ -34,11 +34,12 @@ export function useMfaStatus(enabled = true) {
 // never import the service directly and the whole surface is mockable in one
 // place during tests.
 
-/** Voluntary path when signed in; forced path when `enrollmentToken` is given. */
+/** Forced path when `enrollmentToken` is given; voluntary path (signed in) needs the account `password`. */
 export function startMfaEnrollment(
   enrollmentToken?: string,
+  password?: string,
 ): Promise<MfaEnrollStartResponse> {
-  return mfaService.enrollStart(enrollmentToken)
+  return mfaService.enrollStart(enrollmentToken, password)
 }
 
 /**

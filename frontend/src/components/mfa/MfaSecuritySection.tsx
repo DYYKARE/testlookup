@@ -80,7 +80,8 @@ export default function MfaSecuritySection() {
     setBusy(true)
     setFormError(null)
     try {
-      const started = await startMfaEnrollment()
+      const started = await startMfaEnrollment(undefined, password)
+      setPassword('')
       setEnrollment(started)
       setPanel('enroll')
     } catch (err) {
@@ -270,10 +271,31 @@ export default function MfaSecuritySection() {
               </p>
             )}
 
+            <div>
+              <label
+                htmlFor="mfa-enroll-password"
+                className="mb-1 block text-sm font-medium text-[var(--color-text-secondary)]"
+              >
+                Password
+              </label>
+              <input
+                id="mfa-enroll-password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="input w-full"
+                placeholder="Your account password"
+              />
+              <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                Confirm it is you before an authenticator is added to this account.
+              </p>
+            </div>
+
             <button
               type="button"
               onClick={handleBeginEnroll}
-              disabled={busy}
+              disabled={busy || !password}
               className="btn-primary flex items-center gap-2 disabled:opacity-50"
             >
               {busy ? (

@@ -123,6 +123,43 @@ async def test_an_admin_lists_everyone_active(session, world) -> None:
     assert world["gone"].id not in listed
 
 
+def _api_key_user(user, project_id):
+    from app.core.deps import CREDENTIAL_KIND_API_KEY, _bind_api_key_project, _bind_credential_kind
+
+    return _bind_credential_kind(
+        _bind_api_key_project(user, project_id), CREDENTIAL_KIND_API_KEY
+    )
+
+
+async def test_a_project_bound_admin_key_lists_only_its_projects_members(session, world) -> None:
+    caller = _api_key_user(world["admin"], world["a"].id)
+
+    assert await _listed(session, caller) == {world["lead"].id, world["eng"].id}
+
+
+async def test_a_project_bound_key_ignores_its_owners_other_memberships(session, world) -> None:
+    from app.models.postgres import ProjectMember, UserRole
+
+    session.add(
+        ProjectMember(
+            id=uuid.uuid4(), project_id=world["b"].id, user_id=world["eng"].id,
+            role=UserRole.QA_ENGINEER.value,
+        )
+    )
+    await session.flush()
+    caller = _api_key_user(world["eng"], world["a"].id)
+
+    assert await _listed(session, caller) == {world["lead"].id, world["eng"].id}
+
+
+async def test_an_unbound_admin_key_stays_unrestricted(session, world) -> None:
+    listed = await _listed(session, _api_key_user(world["admin"], None))
+
+    for name in ("lead", "eng", "outsider", "admin"):
+        assert world[name].id in listed, name
+    assert world["gone"].id not in listed
+
+
 async def _create(session, world, assignee):
     from app.models.schemas import ManagedTestCaseCreate
     from app.services.test_management_service import create_managed_test_case

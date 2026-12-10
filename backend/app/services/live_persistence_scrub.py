@@ -87,7 +87,7 @@ async def scrub_postgres_test_case_batch(
             "error_message": test_case.error_message,
             "stack_trace": test_case.stack_trace,
             "tags": test_case.tags,
-        })
+        }, keep_server_tags=True)
         test_case.error_message = safe["error_message"]
         test_case.stack_trace = safe["stack_trace"]
         test_case.tags = safe["tags"]

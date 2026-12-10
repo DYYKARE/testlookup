@@ -133,7 +133,9 @@ def test_an_update_cannot_change_the_key():
 
 
 def _storage(content: bytes = b"project text") -> SimpleNamespace:
-    return SimpleNamespace(get_object_content=AsyncMock(return_value=content))
+    return SimpleNamespace(
+        get_object_content=AsyncMock(return_value=content), head_object=AsyncMock(return_value=None)
+    )
 
 
 @pytest.mark.asyncio

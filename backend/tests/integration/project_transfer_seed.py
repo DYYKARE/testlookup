@@ -481,7 +481,7 @@ def _row(seed: SeededProject, row: Any, key: Optional[str]) -> Any:
 
 
 async def _seed_history_runs(db: AsyncSession, seed: SeededProject, s: Sentinels, now: datetime) -> dict[str, Any]:
-    """The runs (a FAILED one keyed by a live-session slug, a 45-day-old PASSED one under a REFUSED prefix, an
+    """The runs (a FAILED one associated with a live-session slug, a 45-day-old PASSED one under a REFUSED prefix, an
     IN_PROGRESS one), their pipelines (terminal, a child, a NON-terminal one with a lease) and test cases."""
     pid, tag = seed.project_id, seed.tag
     seed.live_slug = f"xfer-live-{tag}"
@@ -719,6 +719,8 @@ async def _seed_history_scoped(db: AsyncSession, seed: SeededProject, s: Sentine
         db.add(row)
         await db.flush()
         seed.history_excluded.setdefault(table, []).append(row.id)
+        if table == "live_sessions":
+            seed.ids["live_session"] = row.id
     for table in ("defects", "retention_holds", "systemic_cluster_epics"):
         seed.history_excluded.setdefault(table, []).extend(seed.excluded.get(table, []))
     await db.flush()
@@ -726,7 +728,7 @@ async def _seed_history_scoped(db: AsyncSession, seed: SeededProject, s: Sentine
 
 def _history_documents(seed: SeededProject, r: dict[str, Any], s: Sentinels, now: datetime) -> dict[str, list[dict]]:
     """≥ 1 document per MongoSpec collection in its writer's shape (+ one of the IN_PROGRESS run, which must
-    not travel, and slug-keyed live events of the FAILED run)."""
+    not travel, and session-UUID-keyed live events of the FAILED run)."""
     pid = str(seed.project_id)
     run, live_run = str(r["failed"].id), str(r["live"].id)
     case, done = str(r["case_failed"].id), str(r["done"].id)
@@ -747,9 +749,12 @@ def _history_documents(seed: SeededProject, r: dict[str, Any], s: Sentinels, now
             "response": {"status": 502, "body": "upstream timeout"},
         }],
         "live_execution_events": [
-            {"run_id": seed.live_slug, "session_id": seed.live_slug, "event_type": "run_start", "seq": 1,
-             "project_id": pid},
-            {"run_id": run, "session_id": seed.live_slug, "event_type": "test_result", "seq": 2},
+            {"run_id": seed.live_slug, "session_id": str(seed.ids["live_session"]),
+             "event_type": "run_start", "seq": 1,
+             "project_id": pid, "retention_scope": "project_session"},
+            {"run_id": seed.live_slug, "session_id": str(seed.ids["live_session"]),
+             "event_type": "test_result", "seq": 2,
+             "project_id": pid, "retention_scope": "project_session"},
         ],
         "run_summaries": [{"test_run_id": run, "project_id": pid, "build_number": r["failed"].build_number,
                            "summary": "One gateway failure", "generated_at": now}],
@@ -785,6 +790,8 @@ def _history_documents(seed: SeededProject, r: dict[str, Any], s: Sentinels, now
 
 def _run_key_of(seed: SeededProject, value: str) -> Optional[str]:
     """The run key of a document's key value (a run / case / pipeline id, or the live slug)."""
+    if value == str(seed.ids.get("live_session")):
+        return RUN_FAILED
     for table in ("test_runs", "test_cases", "agent_pipeline_runs"):
         for row_id, key in seed.history_rows.get(table, []):
             if str(row_id) == value or (table == "test_runs" and str(row_id) == str(canonical_run_uuid(value))):

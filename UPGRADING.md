@@ -140,6 +140,62 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
   its API key is revoked or its owner is deactivated or removed from the
   project. A run longer than 24 hours opens a new session.
 
+### Deactivated accounts and read-only API keys
+
+- **Deactivating an account revokes its sessions and API keys.** Before this
+  release a deactivated account kept them, and reactivating it brought them
+  back. Now they are revoked with the account (in Users, through the API and
+  through SCIM), and reactivating the account does not restore them. If a CI
+  pipeline uploads with a key that belongs to a person you deactivate, create
+  a new key for it; a key of an account that is deactivated *before* the
+  upgrade is not touched and works again if that account is reactivated, so
+  revoke such keys by hand if you do not want that.
+- **A `project:read` key can no longer upload results.** A scoped key needs
+  `stream:write`, `project:write` or `project:admin` on the ingest routes;
+  one with only `project:read` gets 403. Before upgrading, list the keys your
+  pipelines use (**Settings → API keys**) and replace any that hold only
+  `project:read` with a `stream:write` key. Keys without scopes are unchanged.
+- **A project-bound key stops working when its owner leaves the project**,
+  unless the owner is an administrator. Removing a member switches off the
+  keys they bound to that project, and a bound key of someone who is already
+  no longer a member stops reading it. Before upgrading, check who owns the
+  keys your pipelines use (**Settings → API keys**).
+- **Uploading needs the QA engineer role in the project.** An account that is
+  a QA engineer on the instance but a tester or viewer in a project can no
+  longer upload results into that project, or open a live session for it.
+  New members get QA engineer by default; check the project role of any
+  uploader account whose role was lowered by hand (**Users → Members &
+  access**).
+- **Trained models published before the upgrade are not pulled by other
+  pods.** A model now comes down from object storage only with a signature
+  made with `APP_SECRET_KEY`. Pods that already hold a model keep using it; a
+  new or restarted pod runs without the ML classifier until the next training
+  run publishes a signed model. Either run **Train now** after the upgrade or
+  set `ML_MODEL_ALLOW_UNSIGNED=true` until the next nightly run, then remove
+  it. Changing `APP_SECRET_KEY` has the same effect unless the old value is
+  in `APP_SECRET_KEY_PREVIOUS`.
+
+### Very large releases, project managers and defect links
+
+- **A release with more than 2,000 runs or 500,000 results** is graded NOT_EVALUATED where it could show GO: the gate reads up to those limits and no longer calls the part it read the whole release. A failure in the part that was read still gives NO_GO. Split such a release into phases, or compare by phase, to get a verdict.
+- **`PUT /api/v1/projects/{id}` with a new `manager_user_id`** answers 400 unless that user is an administrator or a QA lead of the project. A value that is sent back unchanged is accepted.
+- **`POST /api/v1/analytics/defects` with a `jira_ticket_url` that is not an http or https address** answers 422. Stored values are not changed; the Quarantine page shows the issue key without a link for one that is not a web address.
+- **A custom outbound webhook receiver or OIDC provider** is asked for an uncompressed answer and is read up to 64 KiB (512 KB for OIDC documents) within 30 seconds. A receiver's acknowledgement longer than that is cut in the delivery log's preview; an OIDC document longer than that is refused, as before.
+- **Audit CSV export:** three columns are added after `created_at` (`actor_id`, `success`, `detail`), and an export over 50,000 events ends with a row whose first cell is `truncated`. A script that reads the file by column position for the first five columns is not affected; one that counts rows should read `X-Audit-Export-Total`.
+- **Agent memory:** on the first hourly run after the upgrade, entries already past their expiry date lose their search vector, and those more than 30 days past it lose their text, in every project. Each entry's date was fixed when it was written, so changing `AGENT_MEMORY_RETENTION_DAYS` now does not move it. Before, this happened only in projects with a retention policy turned on, and the text was never cleared.
+- **K3s and air-gapped OpenShift:** the frontend nginx ConfigMap changed (`Referrer-Policy`). Re-run the deploy script, or apply the overlay, so the frontend pods pick it up.
+- **Reassigning failures:** an account whose instance role is below QA lead can no longer reassign a failure, or triage one assigned to someone else, even as a project QA lead. Raise the person's instance role to QA lead if they should keep doing it. An API key with a scope list needs `project:admin` for both.
+- **Removing a project member** now also returns their open failures to unassigned and clears their suite ownership in that project. Assignments left by members removed before this release are not cleaned up; they can no longer be triaged by that person, and a QA lead can reassign them.
+- **Fixer command templates** need no change. A test whose name begins with `-` is refused instead of being run.
+- **Live view behind many viewers:** a new limit, `WS_MAX_PENDING_CONNECTIONS` (500), applies to sockets that are still signing in, and a socket has 5 seconds to do so. After a backend restart with more viewers than that reconnecting in the same few seconds, some are closed with code 1013 and reconnect. Raise the setting if you see that. The live SSE stream allows 10 open streams per person.
+- **SMTP with `HTTP_VERIFY_TLS=false` or `HTTP_CA_BUNDLE` set:** SMTP now follows them. With `HTTP_VERIFY_TLS=false` the relay's certificate is no longer checked either; with a bundle, a relay signed by that CA is now accepted.
+- **Backup and restore on a host without registry access:** `scripts/ops/backup.sh` and `restore.sh` now run `busybox:1.36` by digest. An image loaded from the offline bundle has no registry digest, so set `TL_VOLUME_HELPER_IMAGE=busybox:1.36` (or the name you loaded it under) for those two scripts. With registry access nothing changes except that the image is pulled by digest.
+- **New startup warnings:** a production or staging backend may now log `WARNING: ... is short or a well-known default` for a datastore password, and `WARNING: the application is published over plain HTTP`. They do not stop the start. Rotate the password to a generated value of 16 characters or more; serve the site over HTTPS and set `PUBLIC_BASE_URL` and `CORS_ORIGINS` to `https://`.
+- **Live view after revoking access:** a viewer whose token is revoked, whose account is deactivated or who is removed from the project now loses the live stream within about two minutes. No setting changes.
+- **Seeding demo data on a production install by hand** (`python /app/scripts/seed_dev_data.py` in a release container) now stops with exit code 2. Add `-e TL_ALLOW_DEMO_SEED=true` if you mean it. `TL_PROFILE=demo` and `make seed` on a development stack are unaffected.
+- **Expired session and reset records:** the first hourly run after the upgrade deletes refresh-token and password-reset rows that expired more than 30 days ago, 5,000 per table per run until the backlog is gone. No sign-in is affected.
+- **Another startup warning:** `WARNING: /metrics is served without authentication` on a production or staging backend with no metrics token. Set `METRICS_TOKEN` (and give it to your scraper as a bearer token) or keep the API port reachable only by the scraper.
+
 ### API answers that changed
 
 | Call | Now | Before |
@@ -486,6 +542,11 @@ as `actor_name_recorded`.
 - **Frontend container port.** nginx listens on 8080 inside the container. If you publish or route to the container port yourself (your own `ports:` line, a numeric `targetPort`, a pod NetworkPolicy), change the container side from 80 to 8080, and keep the Compose file and the frontend image on the same version. A file of your own in `/etc/nginx/conf.d` must `listen 8080`.
 - **Read-only containers.** A custom patch that replaces a whole `volumes` or `volumeMounts` list on the TestLookup Deployments removes the new `emptyDir`s; append with `/-`. A pod of your own in the namespace that uses `hostPath`, a host namespace, a host port or privileged mode is refused by the `baseline` rule when next created.
 - **Backups.** With MongoDB authentication on, `MONGO_URI` in the Secret must carry the credentials (the deploy scripts write it that way).
+- **Project reset** removes the runs' uploaded files and search-index entries on the worker after the reset returns, so the bucket empties a little later than the page reports success. A worker must be consuming the `default` queue. Uploads left behind by resets made before this release are not found by it: their run records are gone, so remove what remains under `uploads/<project id>/` in the bucket by hand if a project was reset and its uploads must go.
+- **Session length:** nothing changes unless you set `SESSION_ABSOLUTE_LIFETIME_HOURS`. If you do, sessions already open are counted from their first refresh after the upgrade, and people are returned to the sign-in page once the limit passes. Scripts should use API keys, which the limit does not touch.
+- **Kubernetes RBAC:** the base no longer renders `Role/testlookup-pod-reader` and `RoleBinding/testlookup-pod-reader-binding`. `kubectl apply -k` does not delete objects it no longer renders, so remove them once: `kubectl -n <namespace> delete rolebinding testlookup-pod-reader-binding; kubectl -n <namespace> delete role testlookup-pod-reader`. If you had saved a token of `testlookup-sa` itself as the integration's Service Account Token to read pods in TestLookup's own namespace, create a dedicated reader account first (`docs/operations/integrations.md`).
+- **Security baseline:** nothing changes unless you set `SECURITY_BASELINE=strict`. Before you do, read the report at `GET /api/v1/settings/security-posture` as an administrator: every `fail`, and every `warn` whose `strict` field is true, would stop the next start.
+- **Live runs during the upgrade** keep sending: a session opened by the earlier release is still accepted and can still be revoked. After a rollback to the earlier release, sessions opened by this one are refused and the runner opens a new session.
 
 ### Development starts need real secrets
 

@@ -11,7 +11,9 @@ Four kinds of signal feed the decision:
 1. **Risk dimensions** — seven weighted dimension scores combine into a composite risk score, compared with the policy's GO and NO_GO thresholds. A pass rate below the policy's minimum times its hard-floor factor is NO_GO whatever the composite says.
 2. **Policy rules** — each rule evaluates to an action: `BLOCK`, `WARN` or `INFO`. Any `BLOCK` forces **NO_GO**; a `WARN` downgrades GO to **CONDITIONAL_GO**. Rules only ever push the verdict *down*.
 3. **Pass-rate bands** — the pass rate is classified into your bands. At or above the yellow lower bound the band leaves the verdict alone; from the orange lower bound up to the yellow one it allows at most **CONDITIONAL_GO**; below the orange lower bound it forces **NO_GO**. More open Critical defects than the **Max P0 defects** hard cap also forces **NO_GO**. A band never lifts a verdict.
-4. **Flaky intelligence** — tests in active **quarantine** are excluded from the failure signal (when quarantine is on; see [Quarantine policy and CI gating](flaky-tests.md)).
+4. **Flaky intelligence** — tests in active **quarantine** are excluded from the failure signal (when quarantine is on; see [Quarantine policy and CI gating](flaky-tests.md)). Only an approved quarantine counts: a `quarantined` tag on an uploaded result is removed at ingest.
+
+A release looks at the **latest result of each test** across its runs. A failed or broken test keeps blocking until that test runs again: a later result that is skipped, or whose status the server does not recognise, does not replace the failure.
 
 When signals disagree, the gate takes the *worse* answer.
 

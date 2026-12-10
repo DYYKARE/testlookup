@@ -35,7 +35,9 @@ from app.core.deps import (
     get_current_active_user,
 )
 from app.db.postgres import get_db
-from app.models.postgres import Base, Project, ProjectDataJob, ProjectMember, Release, User, UserRole
+from app.models.postgres import (
+    Base, Project, ProjectDataJob, ProjectMember, Release, SettingsAuditLog, User, UserRole,
+)
 from app.routers import project_data as routes
 from app.services import project_export_vocab as vocab
 from app.worker import tasks
@@ -60,7 +62,8 @@ class _AwareDateTime(SQLITE_DATETIME):
 
 
 _TABLES = [Project.__table__, User.__table__, ProjectMember.__table__, ProjectDataJob.__table__,
-           Release.__table__]   # W37: the release-scoped export checks a release's project
+           Release.__table__,   # W37: the release-scoped export checks a release's project
+           SettingsAuditLog.__table__]   # a download adds its audit row
 _PARTIAL = (
     "CREATE UNIQUE INDEX uq_pdj_one_live_export ON project_data_jobs (project_id) "
     "WHERE kind = 'export' AND status IN ('queued', 'running')",
@@ -349,7 +352,11 @@ async def test_the_job_get_and_download_share_one_404_and_write_nothing(
     async with _client(factory, getattr(world, who)) as client:
         read = await client.get(f"/api/v1/project-data-jobs/{job_id}")
         download = await client.get(f"/api/v1/project-data-jobs/{job_id}/download")
-    assert _writes(factory.statements[before:]) == [], "a GET wrote"
+    # The only write is the audit row of a download that was served; no job is changed.
+    writes = _writes(factory.statements[before:])
+    audit = [w for w in writes if "settings_audit_log" in w and w.lstrip().upper().startswith("INSERT")]
+    assert [w for w in writes if w not in audit] == [], "a GET changed something"
+    assert len(audit) == (1 if download.status_code == 200 else 0)
     assert read.status_code == expected, read.text
     if expected == 404:
         assert read.json() == NOT_FOUND and download.status_code == 404 and download.json() == NOT_FOUND

@@ -457,16 +457,23 @@ def test_7_pinned_counts():
     # OBS-E08 adds scoped upload identity digests and transient recovery metadata.
     # Enterprise roles E01 (deliberate, 2026-11-28): + users.sponsor_user_id, agent_permission_grants.agent_user_id
     # and .granted_by_user_id, three references, exported as pointers (183 -> 186, FKs 127 -> 130)
-    assert counts == (186, 130, 28, 8, 10, 8, 1, 1), (
+    # Security review 2026-12 (deliberate): + redis search:recent:{id} (the raw text of recent searches, exported
+    # as recent_searches.json) and testlookup:ws_audit:{id}:* — two user-keyed Redis keys the registry had missed;
+    # both deleted in the redis phase (186 -> 188, redis 8 -> 10, delete 21 -> 23)
+    # Security review 2026-12, second pass (deliberate): + redis live:session-tokens:*:{id} (deleted: the
+    # erasure now ends the person's live sessions) and testlookup:bulk-job:client:{id}:* (kept, 10 minutes),
+    # found by the key-format scan in tests/regression/test_user_keyed_redis_keys_are_registered.py
+    # (188 -> 190, redis 10 -> 12, delete 23 -> 24, keep_record 11 -> 12)
+    assert counts == (190, 130, 28, 8, 10, 12, 1, 1), (
         f"(locations, postgres_fk, postgres_other, objects, mongo, redis, chroma, logs) = {counts}: a location was "
         "added or moved — classify it in subject_data_inventory.py and update this pin deliberately"
     )
     erase = collections.Counter(location.erase for location in locations)
     assert (erase["delete"], erase["pseudonymise"] + erase["reference"], erase["keep_audit"], erase["keep_record"],
-            erase["no_personal_data"], erase["out_of_scope"]) == (21, 111, 24, 11, 13, 6), erase
+            erase["no_personal_data"], erase["out_of_scope"]) == (24, 111, 24, 12, 13, 6), erase
     assert (erase["pseudonymise"], erase["reference"]) == (11, 100), erase  # E01: + 3 agent references (97 -> 100)
     exported = sum(1 for location in locations if location.export_as != "none")
-    assert (exported, len(locations) - exported) == (127, 59)
+    assert (exported, len(locations) - exported) == (127, 63)   # + the two Redis keys (neither a table member)
 
 
 # ── (8) fail-open, and the module stays pure data ────────────────────────────

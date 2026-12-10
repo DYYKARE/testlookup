@@ -9,8 +9,8 @@ Compose network could write to.
 
 The rule:
 
-* the release stack (``docker-compose.release.yml``) and the single-VM stack
-  (``docker-compose.yml`` + ``docker-compose.gcp-vm.yml``) refuse to start
+* the release stack (``docker-compose.release.yml``), including the single-VM
+  GCP override layered on it, refuses to start
   without ``REDIS_PASSWORD``, and every Redis URL they build carries it;
 * in production or staging the backend logs a WARNING at startup when a Redis
   URL names a host other than this machine and carries no password. It is not
@@ -50,7 +50,7 @@ def _environment(service: dict) -> dict[str, str]:
 # ── Compose: the stack refuses to start without the password ────────────────
 
 
-@pytest.mark.parametrize("stack", ["docker-compose.release.yml", "docker-compose.gcp-vm.yml"])
+@pytest.mark.parametrize("stack", ["docker-compose.release.yml"])
 def test_the_redis_service_refuses_an_empty_password(stack):
     redis = load_compose_file(ROOT / stack)["services"]["redis"]
     value = _environment(redis).get("REDIS_PASSWORD", "")
@@ -66,7 +66,7 @@ def test_no_line_falls_back_to_an_empty_redis_password(stack):
     assert "${REDIS_PASSWORD:-}" not in text, f"{stack}: a line still defaults REDIS_PASSWORD to empty"
 
 
-@pytest.mark.parametrize("stack", ["docker-compose.release.yml", "docker-compose.gcp-vm.yml"])
+@pytest.mark.parametrize("stack", ["docker-compose.release.yml"])
 def test_every_redis_url_carries_the_password(stack):
     services = load_compose_file(ROOT / stack)["services"]
     urls = {
@@ -78,6 +78,13 @@ def test_every_redis_url_carries_the_password(stack):
     assert urls, f"{stack}: no service sets a Redis URL, so this check proves nothing"
     anonymous = {key: url for key, url in urls.items() if "${REDIS_PASSWORD" not in url.split("@")[0]}
     assert not anonymous, f"{stack}: these connect to Redis without the password: {anonymous}"
+
+
+def test_the_single_vm_override_inherits_release_redis_security():
+    services = load_compose_file(ROOT / "docker-compose.gcp-vm.yml")["services"]
+    assert services["redis"] == {"image": None}, (
+        "GCP may require the authenticated image override, but must not replace Redis security settings"
+    )
 
 
 def test_the_release_redis_always_starts_with_requirepass():
@@ -119,6 +126,12 @@ def production(monkeypatch):
     monkeypatch.setattr(settings, "DATABASE_URL", "postgresql+asyncpg://postgres:5432/db")
     for name in REDIS_FIELDS:
         monkeypatch.setattr(settings, name, _redis_url("redis", GENERATED))
+    # The public address is judged as well (plain http is a warning): named
+    # here, so the baseline does not depend on the environment the tests run in.
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://testlookup.example.test")
+    monkeypatch.setattr(settings, "CORS_ORIGINS_RAW", "https://testlookup.example.test")
+    # ... and so is an open /metrics endpoint.
+    monkeypatch.setattr(settings, "METRICS_TOKEN", GENERATED)
     assert settings.validate_production_secrets() == [], "the baseline must be clean"
     return monkeypatch
 

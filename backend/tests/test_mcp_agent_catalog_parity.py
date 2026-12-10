@@ -76,7 +76,7 @@ def test_every_catalog_agent_is_reachable_through_the_mcp_catalog_tools():
 
 def test_every_mcp_agent_tool_is_registered_with_the_server():
     server = (MCP_DIR / "server.py").read_text(encoding="utf-8")
-    assert "from tools import agents" in server and "agents.register(mcp)" in server
+    assert "from tools import agents" in server and "agents.register(marked_tools)" in server
     tools = {
         node.name for node in ast.walk(_module())
         if isinstance(node, ast.AsyncFunctionDef)

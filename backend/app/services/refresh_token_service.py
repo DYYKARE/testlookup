@@ -76,6 +76,7 @@ async def rotate_refresh_token(
     presented_jti: str,
     *,
     authentication_assurance: AuthenticationAssurance,
+    session_started_at: Optional[datetime] = None,
 ) -> str:
     """Validate the presented jti, rotate it, and issue a replacement.
 
@@ -113,14 +114,17 @@ async def rotate_refresh_token(
     if record.revoked_at is not None:
         # A token that was revoked without being rotated (logout, password
         # change) and is presented again, e.g. by a browser tab left open.
-        # Refuse it and revoke the family defensively, but it is not a theft
-        # signal: the caller does not end the user's access tokens for it.
-        await _revoke_family(db, user_id)
+        # Refuse it and change nothing. It is not a theft signal, and revoking
+        # the user's other sessions for it would hand whoever still holds a
+        # signed-out token a way to sign the user out on every device, again
+        # and again, until the token expires.
         raise RefreshTokenError("Refresh token has been revoked")
 
     # Happy path: issue a new record and link the old one.
     new_encoded, new_jti, new_expires_at = create_refresh_token(
-        str(user_id), authentication_assurance=authentication_assurance
+        str(user_id),
+        authentication_assurance=authentication_assurance,
+        session_started_at=session_started_at,
     )
     new_record = RefreshTokenRecord(
         user_id=user_id,

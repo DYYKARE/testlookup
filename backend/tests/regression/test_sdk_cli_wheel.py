@@ -9,6 +9,7 @@ stages a wheel built from ``cli/`` (CI and ``deploy-k3s.sh``) under
 """
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -37,12 +38,16 @@ async def test_info_names_the_newest_wheel(staged):
     assert info == {
         "available": True, "version": "0.10.0", "filename": "testlookup_cli-0.10.0-py3-none-any.whl",
         "download_url": "/api/v1/sdk/cli/testlookup_cli-0.10.0-py3-none-any.whl",
+        # The digest of the staged file, so an install can pin what this page described.
+        "sha256": hashlib.sha256(b"PK").hexdigest(),
     }
 
 
 @pytest.mark.asyncio
 async def test_without_a_staged_wheel_it_says_so(staged):
-    assert _body(await sdk.cli_info()) == {"available": False, "version": None, "filename": None, "download_url": None}
+    assert _body(await sdk.cli_info()) == {
+        "available": False, "version": None, "filename": None, "download_url": None, "sha256": None,
+    }
     listed = {s["lang"]: s for s in _body(await sdk.list_sdks())["sdks"]}
     assert listed["cli"]["available"] is False and listed["cli"]["download_url"] is None
     with pytest.raises(HTTPException) as exc:
@@ -76,3 +81,22 @@ async def test_anything_but_a_staged_wheel_name_is_404(staged, bad):
     with pytest.raises(HTTPException) as exc:
         await sdk.download_cli_wheel(bad)
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_the_download_carries_the_digest_the_info_page_gave(staged):
+    content = b"PK" + b"wheel bytes" * 100
+    (staged / "testlookup_cli-0.4.0-py3-none-any.whl").write_bytes(content)
+    info = _body(await sdk.cli_info())
+    response = await sdk.download_cli_wheel(info["filename"])
+    assert info["sha256"] == hashlib.sha256(content).hexdigest()
+    assert response.headers["x-checksum-sha256"] == info["sha256"]
+
+
+@pytest.mark.asyncio
+async def test_a_replaced_wheel_gets_a_new_digest(staged):
+    wheel = staged / "testlookup_cli-0.4.0-py3-none-any.whl"
+    wheel.write_bytes(b"PK first")
+    first = _body(await sdk.cli_info())["sha256"]
+    wheel.write_bytes(b"PK second, longer")
+    assert _body(await sdk.cli_info())["sha256"] == hashlib.sha256(b"PK second, longer").hexdigest() != first

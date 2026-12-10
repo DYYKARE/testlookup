@@ -32,6 +32,7 @@ import httpx
 import jwt
 
 from app.core.config import settings
+from app.core.http_client import ResponseTooLargeError, bounded_request
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,13 @@ def _json_body(response: httpx.Response, what: str) -> dict:
 async def _get_json(url: str, what: str) -> dict:
     await _guard_url(url, what)
     try:
-        response = await _http_client().get(url, timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=False)
+        response = await bounded_request(
+            _http_client(), "GET", url,
+            max_bytes=_MAX_DOCUMENT_BYTES, refuse_larger=True,
+            timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=False,
+        )
+    except ResponseTooLargeError as exc:
+        raise OIDCError(f"{what} is too large") from exc
     except httpx.HTTPError as exc:
         from app.services.url_safety import is_unsafe_target_error
 
@@ -236,8 +243,12 @@ async def exchange_code(
     token_endpoint = doc["token_endpoint"]
     await _guard_url(token_endpoint, "OIDC token endpoint")
     try:
-        response = await _http_client().post(
+        response = await bounded_request(
+            _http_client(),
+            "POST",
             token_endpoint,
+            max_bytes=_MAX_DOCUMENT_BYTES,
+            refuse_larger=True,
             data={
                 "grant_type": "authorization_code",
                 "code": code,
@@ -250,6 +261,8 @@ async def exchange_code(
             timeout=_HTTP_TIMEOUT_SECONDS,
             follow_redirects=False,
         )
+    except ResponseTooLargeError as exc:
+        raise OIDCError("token response is too large") from exc
     except httpx.HTTPError as exc:
         raise OIDCError(f"token endpoint unreachable: {str(exc)[:200]}") from exc
     body = _json_body(response, "token response") if response.content else {}

@@ -138,10 +138,7 @@ def test_every_angle_bracket_placeholder_the_repo_ships_is_caught():
 
 
 def test_every_documented_value_for_a_checked_secret_is_caught():
-    """The docs tell operators what to paste. The single-VM guide
-    (docs/operations/deploy-single-vm.md) shows
-    ``APP_SECRET_KEY=<your generated key from step 3>``, which has spaces; the
-    token rule before this accepted it as a real secret (QA of Q7)."""
+    """The startup check must reject bracketed placeholders shipped in the repo."""
     import re
     import subprocess
 
@@ -164,9 +161,8 @@ def test_every_documented_value_for_a_checked_secret_is_caught():
         for line in text.splitlines():
             for _key, token in pattern.findall(line):
                 documented[token] = rel
-    assert "docs/operations/deploy-single-vm.md" in documented.values(), (
-        f"the scan no longer sees the deployment guide's placeholder: {documented}"
-    )
+    k8s_examples = {"<base64-encoded-strong-random-secret>", "<base64-encoded-webhook-secret>"}
+    assert k8s_examples <= documented.keys(), f"the scan missed shipped placeholders: {documented}"
     missed = sorted(
         f"{token} ({rel})" for token, rel in documented.items() if not _is_placeholder_secret(token)
     )

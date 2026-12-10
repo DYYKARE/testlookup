@@ -72,7 +72,8 @@ def world(monkeypatch, mongo):
     async def execute(stmt, *a, **k):
         sql = str(stmt)
         if "project_members" in sql:
-            return _scalar(uuid.uuid4() if state["member"] else None)
+            # Membership lookups need a row; the upload-role lookup reads the member's project role.
+            return _scalar("QA_ENGINEER" if state["member"] else None)
         if "test_cases" in sql:
             params = stmt.compile().params
             state["selects"].append(params)
