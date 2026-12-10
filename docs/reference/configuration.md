@@ -302,6 +302,8 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `OTEL_LOGS_ROLE` | `Literal['api', 'worker', 'worker-children', 'beat']` | `'api'` |
 | `API_KEY_MAX_LIFETIME_DAYS` | `int` | `Field(default=0, ge=0, le=3650)` |
 | `API_KEY_REQUIRE_SCOPES` | `bool` | `False` |
+| `GOVERNANCE_REQUIRES_INTERACTIVE_SESSION` | `bool` | `False` |
+| `QUARANTINE_APPROVER_MUST_DIFFER` | `bool` | `False` |
 | `KNOWLEDGE_URL_ALLOWLIST_REQUIRED` | `bool` | `False` |
 | `METRICS_ENABLED` | `bool` | `True` |
 | `METRICS_TOKEN` | `str` | `''` |

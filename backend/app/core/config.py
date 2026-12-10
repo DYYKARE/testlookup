@@ -1048,6 +1048,13 @@ class Settings(BaseSettings):
     # Refuse a new API key with an empty scope list (an empty list is full
     # access with the owner's role). Keys that already exist keep working.
     API_KEY_REQUIRE_SCOPES: bool = False
+    # Governance decisions (overriding a release verdict, approving a
+    # quarantine, publishing, deactivating or deleting a gate policy) need a
+    # signed-in person; an API key is refused. Off by default, because some
+    # teams drive these from CI.
+    GOVERNANCE_REQUIRES_INTERACTIVE_SESSION: bool = False
+    # The person who approves a quarantine must not be the one who proposed it.
+    QUARANTINE_APPROVER_MUST_DIFFER: bool = False
     # Refuse URL knowledge sources while the domain allow-list is empty. By
     # default an empty list admits every public host.
     KNOWLEDGE_URL_ALLOWLIST_REQUIRED: bool = False

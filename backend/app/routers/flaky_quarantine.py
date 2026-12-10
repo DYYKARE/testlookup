@@ -24,10 +24,12 @@ import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import (
     get_accessible_project_ids,
     get_current_active_user,
     get_db,
+    governance_by_a_person,
     require_project_access,
     require_role,
     resolve_project_scope,
@@ -268,7 +270,7 @@ async def create_proposal(
     return (await _with_owner_names(db, [row]))[0]
 
 
-@router.post("/{request_id}/approve", response_model=FlakyQuarantineRead)
+@router.post("/{request_id}/approve", response_model=FlakyQuarantineRead, dependencies=[Depends(governance_by_a_person)])
 async def approve_quarantine(
     request_id: uuid.UUID,
     payload: QuarantineDecisionRequest,
@@ -279,6 +281,15 @@ async def approve_quarantine(
     if row is None:
         raise HTTPException(status_code=404, detail="Quarantine request not found")
     await resolve_project_scope(db, current_user, str(row.project_id))
+    if settings.QUARANTINE_APPROVER_MUST_DIFFER and row.proposed_by_user_id == current_user.id:
+        # Opt-in two-person rule: the proposer cannot approve their own proposal.
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "This deployment requires a quarantine to be approved by someone other "
+                "than the person who proposed it (QUARANTINE_APPROVER_MUST_DIFFER)."
+            ),
+        )
     return await svc.approve(
         db,
         request_id,
