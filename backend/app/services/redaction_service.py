@@ -219,6 +219,19 @@ _CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(AKIA[A-Z0-9]{16})"), "[REDACTED_AWS_KEY]"),
     # JWT tokens (three base64 segments separated by dots)
     (re.compile(r"eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}"), "[REDACTED_JWT]"),
+    # Credentials recognised by their own prefix: this product's API keys and SCIM tokens, GitHub
+    # and GitLab tokens, provider keys, a Fernet ciphertext, an authenticator enrolment URI and a
+    # report share link. Each needs its prefix at a word start and a long unbroken tail, so an
+    # ordinary identifier ("scim_group_members_user_id_fkey", "sk-learn") is left alone. The product's own
+    # tokens are 43 characters after the prefix.
+    (re.compile(r"(?<![A-Za-z0-9_])(?:qai_|scim_)[A-Za-z0-9_-]{40,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]_)[A-Za-z0-9]{30,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_])(?:github_pat_)[A-Za-z0-9_]{30,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_])(?:glpat-)[A-Za-z0-9_-]{20,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_-])(?:sk-)[A-Za-z0-9_-]{20,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_-])gAAAAA[A-Za-z0-9_-]{40,}={0,2}"), "[REDACTED]"),
+    (re.compile(r"(otpauth://)[^\s'\"<>]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(/shared/reports/)[A-Za-z0-9_-]{16,}"), r"\1[REDACTED]"),
     # Connection strings with passwords: ``scheme://user:password@host``. The user part may be empty
     # (``redis://:password@host``). Neither part may contain whitespace and both are bounded: the earlier
     # ``[^:]+:[^@]{4,}@`` ran from every ``://`` to the end of the text when no ``@`` followed, which is

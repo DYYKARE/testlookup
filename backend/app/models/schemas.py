@@ -10901,6 +10901,28 @@ class DefectIntakeRequest(BaseModel):
     #: could not execute. NULL means "not triaged", never "harmless".
     affects_releases: Optional[list[str]] = Field(None, max_length=100)
 
+    @field_validator("jira_ticket_url")
+    @classmethod
+    def _jira_ticket_url_is_a_web_address(cls, value: Optional[str]) -> Optional[str]:
+        """The value becomes a link in the app and in outbound webhooks.
+
+        Only an http(s) address with a host is kept; ``javascript:``, ``data:``
+        and a value with whitespace or control characters are refused.
+        """
+        if value is None or value == "":
+            return None
+        if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+            raise ValueError("jira_ticket_url must not contain spaces or control characters")
+        from urllib.parse import urlsplit
+
+        try:
+            parts = urlsplit(value)
+        except ValueError as exc:
+            raise ValueError("jira_ticket_url is not a valid address") from exc
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            raise ValueError("jira_ticket_url must be an http or https address")
+        return value
+
 
 class DefectIntakeResponse(BaseModel):
     id: uuid.UUID

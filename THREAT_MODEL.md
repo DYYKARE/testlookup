@@ -174,7 +174,7 @@ Placeholder is always `[REDACTED]`. Max depth: 10 levels. A value is redacted by
 ## Secret storage
 
 Secrets (PATs, SMTP credentials, LLM API keys) are stored via `secret_service` using Fernet symmetric encryption. The key is derived from `APP_SECRET_KEY` with PBKDF2-HMAC-SHA256, so the raw value is never used as a key, and a key below the minimum length fails closed. During a rotation, `APP_SECRET_KEY_PREVIOUS` keeps existing ciphertext readable (MultiFernet) until it is re-encrypted. Rotating `JWT_SECRET_KEY` signs users out but does not re-key stored secrets. Secrets are:
-- Never logged (structlog filters by key name)
+- Never logged (structlog filters by key name and by the known forms of a credential: this product's API keys and SCIM tokens, GitHub and GitLab tokens, provider keys, encrypted values)
 - Never returned in API responses (only a `has_*` boolean hint)
 - Never included in compliance pack exports
 - Rotatable via the Settings UI (ADMIN only, audited)
