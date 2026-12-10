@@ -52,7 +52,10 @@ const POLICY_HREF = '/settings/notifications#notification-policy'
 const PREFERENCES = [
   preference('00000000-0000-4000-8000-000000000a11', 'email', ['run_failed', 'test.newly_failing']),
   preference('00000000-0000-4000-8000-000000000a12', 'slack', ['run_failed', 'high_failure_rate'], {
-    slack_webhook_url: 'https://hooks.slack.com/services/T000/B000/xyz',
+    // The server never returns the URL: it says a webhook is saved, and for which host.
+    slack_webhook_url: null,
+    slack_webhook_set: true,
+    slack_webhook_host: 'hooks.slack.com',
   }),
 ]
 
