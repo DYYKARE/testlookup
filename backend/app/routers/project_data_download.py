@@ -128,7 +128,7 @@ async def stream_export(
 
 # ── the ticket (protected) ───────────────────────────────────────────────────
 
-# activity: none - issues a 60-second, single-use download credential; the download itself writes nothing
+# activity: none - issues a 60-second, single-use download credential; the download writes its own audit row
 @router.post("/project-data-jobs/{data_job_id}/download-ticket", response_model=ProjectDataDownloadTicket)
 async def issue_project_export_download_ticket(
     data_job_id: uuid.UUID,
@@ -226,6 +226,8 @@ def require_project_data_download_ticket():
             raise _gone(job_id, "access") from None
         if job.status != jobs.SUCCEEDED or download_refusal(job, _now()) is not None:
             raise _gone(job_id, "job")
+        # The account the ticket was issued to, for the download's audit row.
+        request.state.project_export_downloader = user
         return job
 
     return _check
@@ -234,15 +236,22 @@ def require_project_data_download_ticket():
 @public_router.get("/project-data-downloads/{data_job_id}")
 async def download_project_export_by_ticket(
     data_job_id: uuid.UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     job: ProjectDataJob = Depends(require_project_data_download_ticket()),
 ) -> Response:
     """Stream the export the ticket opens, exactly as the Bearer download does, plus ``Referrer-Policy:
     no-referrer``. Every refusal is the 404 ``LINK_GONE`` text; a storage fault before the first byte is a 502
-    text. Writes NO SQL."""
+    text. Writes one audit row (the account the ticket was issued to) before the first byte."""
+    from app.services.download_audit import VIA_TICKET, export_download_row  # noqa: PLC0415
+
     try:
         response = await stream_export(db, job, extra_headers={"Referrer-Policy": "no-referrer"})
     except ArchiveUnreadable:
         return _plain(vocab.ERROR_SENTENCES["archive_unreadable"], status.HTTP_502_BAD_GATEWAY)
+    db.add(export_download_row(
+        job, actor=getattr(request.state, "project_export_downloader", None), via=VIA_TICKET,
+    ))
+    await db.commit()
     _slog.info("project_export_downloaded", job_id=str(job.id), bytes=job.bytes, via="ticket")
     return response

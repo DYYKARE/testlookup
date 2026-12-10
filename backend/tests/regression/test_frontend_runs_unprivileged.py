@@ -207,8 +207,8 @@ def test_the_release_healthcheck_asks_the_port_nginx_listens_on() -> None:
 
 
 def test_the_single_vm_overlay_still_publishes_host_port_80() -> None:
-    frontend = _compose("docker-compose.gcp-vm.yml")["frontend"]
-    assert frontend["ports"] == [f"80:{CONTAINER_PORT}"]
+    text = (ROOT / "docker-compose.gcp-vm.yml").read_text(encoding="utf-8")
+    assert f'"${{FRONTEND_PUBLISH_ADDR:-0.0.0.0}}:80:{CONTAINER_PORT}"' in text
 
 
 def test_the_demo_tunnel_still_finds_the_frontend_on_80() -> None:

@@ -68,8 +68,13 @@ class World:
         return {
             "raw_allure_json": [{"test_run_id": str(self.run), "test_case_id": "allure-result-qwerty",
                                  "stored_at": self.created}],
-            "live_execution_events": [{"run_id": self.slug, "session_id": self.slug, "type": "run_start",
-                                       "project_id": str(self.project)}],
+            "live_execution_events": [{
+                "run_id": self.slug,
+                "session_id": str(self.run),
+                "type": "run_start",
+                "project_id": str(self.project),
+                "retention_scope": "project_session",
+            }],
             "run_summaries": [{"test_run_id": str(self.run), "project_id": str(self.project), "summary": "one failed"}],
             "ai_analysis_payloads": [{"test_case_id": str(self.case), "analysis": {"root_cause": "timeout"}}],
         }
@@ -84,6 +89,7 @@ def build_history_archive(
     history_patch: Optional[dict[str, Any]] = None,
     extra_members: Optional[dict[str, bytes]] = None,
     schema_version: int = vocab.SCHEMA_VERSION,
+    documents_schema_version: Optional[int] = 2,
 ) -> bytes:
     """A project export WITH history (contract §1.3): rows, documents, one object + its index line, manifest —
     schema 3 as W37 writes it, or ``schema_version=2`` as a W30 exporter did."""
@@ -114,6 +120,8 @@ def build_history_archive(
         "objects": {"count": len(lines_index), "bytes": sum(int(i.get("bytes") or 0) for i in lines_index), "parts": 1},
         "skipped": [],
     }
+    if documents_schema_version is not None:
+        history_block["documents_schema_version"] = documents_schema_version
     history_block.update(history_patch or {})
     manifest = {
         "format_version": 1, "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -186,9 +194,15 @@ class FakeCollection:
 
     async def delete_many(self, flt: dict[str, Any]) -> Any:
         self.db.writes.append(("delete_many", self.name, json.dumps(flt, sort_keys=True, default=str)))
-        (field, cond), = flt.items()
-        wanted = set(cond["$in"])
-        kept = [d for d in self.db.docs.get(self.name, []) if d.get(field) not in wanted]
+        def matches(doc: dict[str, Any]) -> bool:
+            return all(
+                doc.get(field) in set(cond["$in"])
+                if isinstance(cond, dict) and "$in" in cond
+                else doc.get(field) == cond
+                for field, cond in flt.items()
+            )
+
+        kept = [d for d in self.db.docs.get(self.name, []) if not matches(d)]
         removed = len(self.db.docs.get(self.name, [])) - len(kept)
         self.db.docs[self.name] = kept
         return SimpleNamespace(deleted_count=removed)
@@ -417,6 +431,7 @@ async def test_the_valid_world_passes_the_preflight():
     assert pre.has_history and pre.source_project_id == world.project
     assert pre.bounded_ids["test_runs"] == {world.run} and pre.run_prefixes == {world.run: world.prefix}
     assert pre.history_pre is not None and pre.history_pre.objects == 1
+    assert pre.history_pre.documents_schema_version == 2
     assert pre.history_pre.documents == {"raw_allure_json": 1, "live_execution_events": 1, "run_summaries": 1,
                                          "ai_analysis_payloads": 1}
 
@@ -452,13 +467,53 @@ async def test_documents_are_written_with_every_id_rewritten():
     assert mongo.docs["raw_allure_json"][0]["test_case_id"] == "allure-result-qwerty"     # an Allure uuid: kept
     assert isinstance(mongo.docs["raw_allure_json"][0]["stored_at"], dt.datetime)         # $date → a datetime
     event = mongo.docs["live_execution_events"][0]
-    assert (event["run_id"], event["session_id"], event["project_id"]) == (run_text, run_text, project_text)
+    assert (event["run_id"], event["session_id"], event["project_id"]) == (
+        world.slug,
+        run_text,
+        project_text,
+    )
+    assert event["retention_scope"] == "project_session"
     assert mongo.docs["run_summaries"][0]["project_id"] == project_text
     assert mongo.docs["ai_analysis_payloads"][0] == {"test_case_id": str(new_case), "test_run_id": run_text,
                                                      "analysis": {"root_cause": "timeout"}}
     assert asked == [[new_case]]
     assert all("_id" not in d for docs in mongo.docs.values() for d in docs)
     assert all(w[3] is True for w in mongo.writes if w[0] == "insert_many")               # ordered=True
+
+
+async def test_a_supported_v1_live_event_is_imported_only_as_unscoped_history():
+    world, mongo = World(), FakeMongo()
+    legacy = world.documents()
+    legacy["live_execution_events"] = [{
+        "run_id": world.slug,
+        "session_id": "caller-chosen-session",
+        "project_id": str(world.project),
+        "retention_scope": "project_session",
+        "type": "run_start",
+    }]
+    blob = build_history_archive(
+        world,
+        documents=legacy,
+        documents_schema_version=None,
+    )
+    pre, zf, remap = _proved(world, blob)
+    assert pre.history_pre.documents_schema_version == 1
+
+    new_project = uuid.uuid4()
+    await hist.import_documents(
+        mongo,
+        zf,
+        pre=pre.history_pre,
+        remaps=remap,
+        new_project_id=new_project,
+    )
+
+    event = mongo.docs["live_execution_events"][0]
+    assert event["run_id"] == str(hist.history_id(remap.job_id, world.run))
+    assert event["project_id"] == str(new_project) and "session_id" not in event
+    assert event["claimed_project_id"] == str(world.project)
+    assert event["claimed_session_id"] == "caller-chosen-session"
+    assert event["retention_scope"] == "legacy_unscoped"
 
 
 async def test_an_unresolved_document_key_is_skipped_and_counted():
@@ -558,7 +613,18 @@ async def test_cleanup_deletes_by_the_ledger_only_and_is_idempotent():
     for spec in MONGO_COLLECTIONS:
         field = "test_run_id" if spec.key_map == "test_cases" else spec.key
         mine = mine_pipeline if spec.key_map == "agent_pipeline_runs" else mine_run
-        mongo.docs[spec.collection] = [{field: mine, "n": 1}, {field: foreign_run, "n": 2}]
+        mine_doc = {field: mine, "n": 1}
+        foreign_doc = {field: foreign_run, "n": 2}
+        if spec.export_project_scope:
+            mine_doc.update(
+                project_id=str(new_project),
+                retention_scope="project_session",
+            )
+            foreign_doc.update(
+                project_id=str(other_project),
+                retention_scope="project_session",
+            )
+        mongo.docs[spec.collection] = [mine_doc, foreign_doc]
     storage.objects = {f"{new_project}/builds/b/r.json": b"1", f"{new_project}/builds/b/s.png": b"2",
                        f"{other_project}/builds/b/r.json": b"3", "project-imports/parts/j/part-0001": b"4"}
     ledger = {"project_id": str(new_project), "run_ids": [mine_run], "pipeline_ids": [mine_pipeline]}

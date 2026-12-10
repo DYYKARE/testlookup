@@ -81,7 +81,8 @@ describe('useEChart registers the chart’s export option (TRND-11)', () => {
   it('a failed option takes the registration with it', async () => {
     view = render(<Probe option={{ series: [] }} exportOption={() => ({})} />)
     await waitFor(() => expect(status()).toBe('ready'))
-    expect(exportOptionOf(container())).not.toBeNull()
+    // The registration effect runs after the status effect (the race the test above documents), so wait for it.
+    await waitFor(() => expect(exportOptionOf(container())).not.toBeNull())
     await act(async () => view.rerender(<Probe option={{ series: [{ label: { formatter: () => 'x' } }] }} exportOption={() => ({})} />))
     await waitFor(() => expect(status()).toBe('error'))
     expect(exportOptionOf(container())).toBeNull()

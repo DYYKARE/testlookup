@@ -480,3 +480,39 @@ def _actionable_status_values() -> tuple[str, ...]:
     helper to avoid drifting from ACTIONABLE_STATUSES.
     """
     return tuple(s.value if isinstance(s, TestStatus) else s for s in ACTIONABLE_STATUSES)
+
+
+async def release_work_of_removed_member(
+    db: AsyncSession, project_id: uuid.UUID, user_id: uuid.UUID
+) -> dict[str, int]:
+    """Take a person's open failures and suite ownership in a project off them.
+
+    Called when a member is removed. An assignment used to outlive the
+    membership: the person kept the failures in their list, could still triage
+    them, and as a suite's explicit owner kept receiving its new failures.
+    Failures still waiting for review go back to unassigned; triaged ones keep
+    their record of who handled them. Stages only; the caller commits.
+    """
+    from app.models.postgres import TriageStatus
+
+    project_runs = select(TestRun.id).where(TestRun.project_id == project_id)
+    unassigned = await db.execute(
+        update(TestCase)
+        .where(
+            TestCase.assigned_to_user_id == user_id,
+            TestCase.triage_status == TriageStatus.PENDING_REVIEW.value,
+            TestCase.test_run_id.in_(project_runs),
+        )
+        .values(assigned_to_user_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    unowned = await db.execute(
+        update(TestSuiteOwner)
+        .where(TestSuiteOwner.project_id == project_id, TestSuiteOwner.owner_user_id == user_id)
+        .values(owner_user_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    return {
+        "failures_unassigned": int(getattr(unassigned, "rowcount", 0) or 0),
+        "suites_unowned": int(getattr(unowned, "rowcount", 0) or 0),
+    }

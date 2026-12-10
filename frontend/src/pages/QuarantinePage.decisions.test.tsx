@@ -372,3 +372,22 @@ describe('D-52: an unmeasured flip figure says so', () => {
     for (const cell of cells) expect(cell.getAttribute('title')).toMatch(/No pass or fail result/)
   })
 })
+
+describe('the linked Jira issue is a link only for a web address', () => {
+  it('links an https address', () => {
+    hooks.requests = [row('a', 'APPROVED', { defect_jira_key: 'PROJ-1', defect_jira_url: 'https://jira.example.test/browse/PROJ-1' })]
+    renderBody('active')
+    const link = screen.getByTitle('Linked Jira issue PROJ-1')
+    expect(link.tagName).toBe('A')
+    expect(link.getAttribute('href')).toBe('https://jira.example.test/browse/PROJ-1')
+  })
+
+  it('shows the key as text for any other stored value', () => {
+    hooks.requests = [row('a', 'APPROVED', { defect_jira_key: 'PROJ-1', defect_jira_url: 'javascript:alert(document.domain)//PROJ-1' })]
+    renderBody('active')
+    const key = screen.getByTitle('Linked Jira issue PROJ-1')
+    expect(key.tagName).toBe('SPAN')
+    expect(key.textContent).toBe('PROJ-1')
+    expect(document.querySelector('a[href^="javascript"]')).toBeNull()
+  })
+})

@@ -383,7 +383,7 @@ beside the session-free ``lifecycle.deletion_blockers`` (which cannot read a
 table): ``retention_hold_service.holds_covering_pack`` names each hold as
 ``Held: <reason>``, listed first, before any storage call.
 
-Source: [backend/app/routers/compliance_packs.py:474](../../../backend/app/routers/compliance_packs.py#L474).
+Source: [backend/app/routers/compliance_packs.py:482](../../../backend/app/routers/compliance_packs.py#L482).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -576,7 +576,7 @@ pack, or its release) — 409 ``{"blockers": ["Held: <reason>", …]}`` BEFORE
 the confirmation check. A held pack is not retired, so releasing the hold
 never hands it to the next purge the same instant.
 
-Source: [backend/app/routers/compliance_packs.py:408](../../../backend/app/routers/compliance_packs.py#L408).
+Source: [backend/app/routers/compliance_packs.py:415](../../../backend/app/routers/compliance_packs.py#L415).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -682,7 +682,7 @@ writes nothing. The request's connection is handed back before the storage
 read; a storage failure answers 200 ``unreadable`` (absence is not health,
 and not a 502 toast either).
 
-Source: [backend/app/routers/compliance_packs.py:350](../../../backend/app/routers/compliance_packs.py#L350).
+Source: [backend/app/routers/compliance_packs.py:357](../../../backend/app/routers/compliance_packs.py#L357).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 

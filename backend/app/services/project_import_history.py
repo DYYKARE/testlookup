@@ -171,6 +171,7 @@ class HistoryPreflight:
     index_parts: list[str] = dataclasses.field(default_factory=list)
     objects: int = 0
     object_bytes: int = 0
+    documents_schema_version: int = 1                                          # absent in supported pre-v2 archives
     source_project_id: Optional[uuid.UUID] = None                                   # the manifest's project_id
     run_prefixes: dict[uuid.UUID, Optional[str]] = dataclasses.field(default_factory=dict)   # source run → minio_prefix
     #: what the EXPORT left out (manifest ``history.skipped``: non-terminal pipelines, unsafe / too-large objects,
@@ -226,7 +227,7 @@ def _unsupported_type(value: Any, depth: int = 0) -> bool:
     return not isinstance(value, (*_PLAIN, dt.datetime, ObjectId))
 
 
-def decode_document(raw: bytes, spec: Any) -> tuple[Any, Optional[str]]:
+def decode_document(raw: bytes, spec: Any, *, legacy: bool = False) -> tuple[Any, Optional[str]]:
     """One archive line → ``(document, None)`` or ``(None, reason)``: relaxed Extended JSON (``$date`` /
     ``$oid`` become values first, so an operator key left over can only be a forged one), then
     ``validate_document`` with the collection's spec (its key present and well formed), then no BSON type
@@ -240,7 +241,12 @@ def decode_document(raw: bytes, spec: Any) -> tuple[Any, Optional[str]]:
         doc = _decode(raw.decode("utf-8"))
     except Exception:  # noqa: BLE001 - not UTF-8 / not JSON / a malformed $date: a reason code, never the text
         return None, "not_an_object"
-    reason = validate_document(doc, spec, encoded_size=len(raw.rstrip(b"\r\n")))
+    reason = validate_document(
+        doc,
+        spec,
+        encoded_size=len(raw.rstrip(b"\r\n")),
+        legacy=legacy,
+    )
     if reason is not None:
         return None, reason
     if _unsupported_type(doc):
@@ -253,6 +259,42 @@ def _manifest_history(manifest: Mapping[str, Any]) -> Mapping[str, Any]:
     if not isinstance(history, Mapping):
         raise _tampered("the history block is missing")
     return history
+
+
+def _documents_schema_version(history: Mapping[str, Any]) -> int:
+    """The signed document identity contract; absent means supported v1."""
+    from app.services.project_export_documents import (
+        DOCUMENTS_SCHEMA_VERSION,
+        LEGACY_DOCUMENTS_SCHEMA_VERSION,
+    )
+
+    value = history.get("documents_schema_version", LEGACY_DOCUMENTS_SCHEMA_VERSION)
+    if isinstance(value, bool) or not isinstance(value, int) or not (
+        LEGACY_DOCUMENTS_SCHEMA_VERSION <= value <= DOCUMENTS_SCHEMA_VERSION
+    ):
+        raise _tampered("the history document schema version is not supported")
+    return value
+
+
+def _trusted_document_scope(
+    doc: Mapping[str, Any], spec: Any, pre: HistoryPreflight
+) -> Optional[str]:
+    """Validate v2 equalities before they can grant destination authority."""
+    if pre.documents_schema_version == 1 or not getattr(
+        spec, "export_project_scope", False
+    ):
+        return None
+    project_field = getattr(spec, "project_field", None)
+    if (
+        not project_field
+        or pre.source_project_id is None
+        or doc.get(project_field) != str(pre.source_project_id)
+    ):
+        return "scope_mismatch"
+    for field, expected in dict(getattr(spec, "export_filter", None) or {}).items():
+        if doc.get(field) != expected:
+            return "scope_mismatch"
+    return None
 
 
 _SKIP_ENTITY = re.compile(r"^[a-z_]{1,63}$")
@@ -317,7 +359,13 @@ def _validate_documents(zf: zipfile.ZipFile, names: list[str], history: Mapping[
             for line, raw in _iter_raw_lines(zf, name, max_line=vocab.MONGO_DOC_MAX_BYTES):
                 if raw is None:
                     raise _invalid_document(collection, line, name, "too_large")
-                doc, reason = decode_document(raw, spec)
+                doc, reason = decode_document(
+                    raw,
+                    spec,
+                    legacy=out.documents_schema_version == 1,
+                )
+                if reason is None and doc is not None:
+                    reason = _trusted_document_scope(doc, spec, out)
                 if reason is not None:
                     raise _invalid_document(collection, line, name, reason)
                 unique = unique_value(spec, doc)
@@ -414,6 +462,7 @@ def validate_history(zf: zipfile.ZipFile, manifest: Mapping[str, Any], pre: Any)
     names = [info.filename for info in zf.infolist()]
     history = _manifest_history(manifest)
     out = HistoryPreflight(
+        documents_schema_version=_documents_schema_version(history),
         source_project_id=getattr(pre, "source_project_id", None),
         run_prefixes=dict(getattr(pre, "run_prefixes", None) or {}),
         export_skips=_export_skips(history),
@@ -467,8 +516,15 @@ Progress = Callable[[str, int, int], Awaitable[None]]
 CaseRuns = Callable[[list[uuid.UUID]], Awaitable[dict[uuid.UUID, uuid.UUID]]]
 
 
-def _rewrite(spec: Any, doc: dict[str, Any], *, remap: HistoryRemap, new_project_id: uuid.UUID,
-             new_run_id: Optional[str]) -> Optional[dict[str, Any]]:
+def _rewrite(
+    spec: Any,
+    doc: dict[str, Any],
+    *,
+    remap: HistoryRemap,
+    new_project_id: uuid.UUID,
+    new_run_id: Optional[str],
+    legacy: bool,
+) -> Optional[dict[str, Any]]:
     """G-A's ``rewrite_document`` with this import's remaps (key + id fields + project field; ``_id`` dropped)."""
     from app.services.project_export_documents import rewrite_document
 
@@ -476,7 +532,14 @@ def _rewrite(spec: Any, doc: dict[str, Any], *, remap: HistoryRemap, new_project
     # unbounded table: uuid5(job_id, src) == the imported row's id; a skipped artifact maps to an id no row has).
     remaps = {table: remap.mapper(table)
               for table in ("test_runs", "test_cases", "agent_pipeline_runs", "evidence_artifacts")}
-    return rewrite_document(spec, doc, remaps=remaps, new_project_id=str(new_project_id), new_run_id=new_run_id)
+    return rewrite_document(
+        spec,
+        doc,
+        remaps=remaps,
+        new_project_id=str(new_project_id),
+        new_run_id=new_run_id,
+        legacy=legacy,
+    )
 
 
 async def _insert(collection: Any, batch: list[dict[str, Any]]) -> None:
@@ -508,14 +571,21 @@ async def import_documents(
 
         async def flush(pending: list[dict[str, Any]], spec: Any = spec, collection: Any = collection) -> None:
             ready = await _resolve_batch(spec, pending, remap=remaps, new_project_id=new_project_id,
-                                         case_runs=case_runs, skipped=skipped)
+                                         case_runs=case_runs, skipped=skipped,
+                                         legacy=pre.documents_schema_version == 1)
             if ready:
                 await _insert(collection, ready)
                 inserted[spec.collection] += len(ready)
 
         for name in parts:
             for line, raw in _iter_raw_lines(zf, name, max_line=vocab.MONGO_DOC_MAX_BYTES):
-                doc, reason = decode_document(raw, spec) if raw is not None else (None, "too_large")
+                doc, reason = (
+                    decode_document(raw, spec, legacy=pre.documents_schema_version == 1)
+                    if raw is not None
+                    else (None, "too_large")
+                )
+                if reason is None and doc is not None:
+                    reason = _trusted_document_scope(doc, spec, pre)
                 if reason is not None or doc is None:
                     raise _invalid_document(spec.collection, line, name, reason or "not_json")
                 pending.append(doc)
@@ -536,7 +606,7 @@ async def import_documents(
 
 async def _resolve_batch(
     spec: Any, docs: list[dict[str, Any]], *, remap: HistoryRemap, new_project_id: uuid.UUID,
-    case_runs: Optional[CaseRuns], skipped: Optional[dict[str, int]],
+    case_runs: Optional[CaseRuns], skipped: Optional[dict[str, int]], legacy: bool,
 ) -> list[dict[str, Any]]:
     """The batch's documents rewritten; an unresolved key → not written, counted ``skipped[collection]``."""
     runs_by_case: dict[uuid.UUID, uuid.UUID] = {}
@@ -550,11 +620,25 @@ async def _resolve_batch(
             case = remap.new_id("test_cases", doc.get(spec.key))
             run = runs_by_case.get(case) if case is not None else None
             out = (
-                _rewrite(spec, doc, remap=remap, new_project_id=new_project_id, new_run_id=str(run))
+                _rewrite(
+                    spec,
+                    doc,
+                    remap=remap,
+                    new_project_id=new_project_id,
+                    new_run_id=str(run),
+                    legacy=legacy,
+                )
                 if run is not None else None
             )
         else:                       # a run key (a slug through canonical_run_uuid) or a pipeline key
-            out = _rewrite(spec, doc, remap=remap, new_project_id=new_project_id, new_run_id=None)
+            out = _rewrite(
+                spec,
+                doc,
+                remap=remap,
+                new_project_id=new_project_id,
+                new_run_id=None,
+                legacy=legacy,
+            )
         if out is None:
             if skipped is not None:
                 skipped[spec.collection] = skipped.get(spec.collection, 0) + 1
@@ -677,8 +761,9 @@ async def cleanup_outside_postgres(mongo: Any, storage: Any, ledger: Mapping[str
     """Remove everything an import wrote outside Postgres, by its LEDGER only — idempotent (a second call
     deletes 0). Documents: per ``MongoSpec`` ``delete_many({field: {"$in": ids}})`` where field / ids are the
     run key and the ledger's NEW run ids (``ai_analysis_payloads`` by its added ``test_run_id``), or the
-    pipeline key and the NEW pipeline ids. Objects: ``delete_prefix("{ledger project_id}/")`` — a root only
-    this import's new project can own. Returns ``{collection: deleted, "objects": deleted}``."""
+    pipeline key and the NEW pipeline ids. A supported v1 live-event archive is also removed by its
+    quarantined legacy key. Objects: ``delete_prefix("{ledger project_id}/")`` — a root only this import's
+    new project can own. Returns ``{collection: deleted, "objects": deleted}``."""
     from app.services.project_export_documents import MONGO_COLLECTIONS
 
     project_id = as_uuid(ledger.get("project_id"))
@@ -692,9 +777,36 @@ async def cleanup_outside_postgres(mongo: Any, storage: Any, ledger: Mapping[str
         else:
             field, ids = spec.key, by_map.get(spec.key_map, [])
         count = 0
-        for start in range(0, len(ids), _DELETE_CHUNK):
-            result = await mongo[spec.collection].delete_many({field: {"$in": ids[start:start + _DELETE_CHUNK]}})
-            count += int(getattr(result, "deleted_count", 0) or 0)
+        selectors: list[tuple[str, dict[str, str]]] = [(field, {})]
+        if spec.export_project_scope:
+            project_field = spec.project_field
+            if project_field is None:
+                raise ValueError(f"{spec.collection}: project-scoped cleanup needs project_field")
+            selectors = [(
+                field,
+                {
+                    project_field: str(project_id),
+                    **spec.export_filter,
+                },
+            )]
+            legacy_key = spec.legacy_key
+            if legacy_key is not None:
+                selectors.append((
+                    legacy_key,
+                    {
+                        project_field: str(project_id),
+                        "retention_scope": "legacy_unscoped",
+                    },
+                ))
+        for cleanup_field, scope in selectors:
+            for start in range(0, len(ids), _DELETE_CHUNK):
+                result = await mongo[spec.collection].delete_many(
+                    {
+                        **scope,
+                        cleanup_field: {"$in": ids[start:start + _DELETE_CHUNK]},
+                    }
+                )
+                count += int(getattr(result, "deleted_count", 0) or 0)
         removed[spec.collection] = count
     removed["objects"] = int(await storage.delete_prefix(f"{project_id}/"))
     _slog.info("project_import_cleanup_outside_postgres", project_id=str(project_id),

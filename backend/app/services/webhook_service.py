@@ -58,7 +58,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.http_client import get_http_client, get_public_http_client
+from app.core.http_client import bounded_request, get_http_client, get_public_http_client
 from app.db.postgres import AsyncSessionLocal
 from app.models.postgres import Project, User, WebhookDelivery, WebhookSubscription
 from app.services import webhook_breaker
@@ -1294,7 +1294,9 @@ async def deliver(
 
         try:
             client = get_http_client() if private_listed else get_public_http_client()
-            resp = await client.post(
+            resp = await bounded_request(
+                client,
+                "POST",
                 subscription.target_url,
                 content=body,
                 headers=headers,

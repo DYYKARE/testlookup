@@ -26,6 +26,7 @@ name, a username, an e-mail, a storage key, a digest or a secret.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -54,6 +55,8 @@ _slog = structlog.get_logger(__name__)
 
 README_MEMBER = "README.txt"
 PROFILE_MEMBER = "profile.json"
+#: The one member that does not come from Postgres: the person's recent searches (Redis).
+RECENT_SEARCHES_MEMBER = "recent_searches.json"
 REDACTED = "[REDACTED]"
 EMAIL_REDACTED = "[REDACTED_EMAIL]"
 #: The key every ``full`` / ``metadata`` row carries: the inventory location it came from.
@@ -148,6 +151,8 @@ README_TEXT = "\n".join((
     "Members:",
     "- profile.json: the account (id, username, e-mail, name, role, status, sign-in facts, two-factor",
     "  status and the number of unused recovery codes).",
+    "- recent_searches.json: the text of their most recent searches (kept for 30 days), newest first;",
+    "  `available` is false when that short-lived store could not be read while the export was built.",
     "- <category>/part-NNNN.jsonl: one JSON object per line (sorted keys, UTF-8). Each row names the",
     "  place it came from in `_location` (table.column); a reference row is {table, column, row_id,",
     "  project_id, label}: a record of a project that points at this person, without its content.",
@@ -479,6 +484,18 @@ async def profile_member(db: Any, subject_id: uuid.UUID, locations: dict[str, in
     return encode_row(profile)
 
 
+async def recent_searches_member(subject_id: uuid.UUID) -> bytes:
+    """``recent_searches.json``: ``{"available", "searches"}`` — what ``search:recent:{id}`` holds, unfiltered.
+    ``available`` false (and an empty list) when Redis could not be read: the archive says so rather than
+    claiming nothing is stored."""
+    from app.services.search_recents import export_recents
+
+    stored = await export_recents(str(subject_id))
+    searches = stored or []
+    body = {"available": stored is not None, "searches": searches}
+    return json.dumps(body, sort_keys=True, ensure_ascii=False, indent=2).encode("utf-8")
+
+
 async def _stream_rows(db: Any, statement: Any) -> AsyncGenerator[dict[str, Any], None]:
     result = await db.stream(statement)
     try:
@@ -529,7 +546,7 @@ async def _child_members(
 
 
 async def iter_members(db: Any, *, subject: Any, stats: dict[str, Any]) -> AsyncGenerator[tuple[str, bytes], None]:
-    """Every member but the manifest: ``README.txt``, ``profile.json``, then each category's parts (a location's
+    """Every member but the manifest: ``README.txt``, ``profile.json``, ``recent_searches.json``, then each category's parts (a location's
     ``child_tables`` right after its category). Fills ``stats["categories"]`` ({category: {rows, parts}}) and
     ``stats["locations"]`` ({location key: rows}) — every exported location gets an entry, 0 included."""
     subject_id = uuid.UUID(str(subject.id))
@@ -539,6 +556,7 @@ async def iter_members(db: Any, *, subject: Any, stats: dict[str, Any]) -> Async
     categories: dict[str, dict[str, int]] = stats.setdefault("categories", {})
     yield README_MEMBER, README_TEXT.encode("utf-8")
     yield PROFILE_MEMBER, await profile_member(db, subject_id, locations)
+    yield RECENT_SEARCHES_MEMBER, await recent_searches_member(subject_id)
     for category, units in export_plan():
         parts = _Parts(category)
         for unit in units:

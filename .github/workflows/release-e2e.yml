@@ -13,6 +13,11 @@ on:
         default: regression
         type: choice
         options: [smoke, regression, full]
+      repeat:
+        description: Number of independent disposable campaigns to run
+        type: choice
+        default: '1'
+        options: ['1', '2', '3']
       verify_signals:
         description: Verify a candidate that includes the disposable monitored profile
         type: boolean
@@ -45,7 +50,7 @@ jobs:
   regression:
     needs: verified
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.tier == 'full' && 300 || 180 }}
+    timeout-minutes: ${{ (inputs.repeat || '1') != '1' && 360 || inputs.tier == 'full' && 300 || 180 }}
     outputs:
       manifest_sha256: ${{ steps.attest.outputs.manifest_sha256 }}
     steps:
@@ -64,6 +69,7 @@ jobs:
       - name: Verify release journeys and previous-build upgrade on Podman
         env:
           TIER: ${{ inputs.tier }}
+          REPEAT: ${{ inputs.repeat || '1' }}
           VERIFY_SIGNALS: ${{ inputs.verify_signals }}
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -93,7 +99,7 @@ jobs:
           # version but accepted any file the index served under it.
           "$RUNNER_TEMP/tl-e2e/bin/pip" install --require-hashes -r e2e-runner/requirements-lock.txt
           "$RUNNER_TEMP/tl-e2e/bin/python" e2e-runner/release_campaign.py --repository "$REPOSITORY" \
-            --manifest verified/release-manifest.json --tier "$TIER" --out release-results
+            --manifest verified/release-manifest.json --tier "$TIER" --repeat "$REPEAT" --out release-results
           if [[ "$VERIFY_SIGNALS" == "true" ]]; then
             # The runtime proof resolves OCI descriptors with Buildx, which
             # reads Docker's registry credentials.
@@ -107,17 +113,24 @@ jobs:
       - name: Bind the passing decision to the tested artifact
         id: attest
         env:
+          REPEAT: ${{ inputs.repeat || '1' }}
           VERIFY_SIGNALS: ${{ inputs.verify_signals }}
         run: |
           python3 - <<'PY'
           import hashlib, json, os
           from pathlib import Path
           digest = hashlib.sha256(Path("verified/release-manifest.json").read_bytes()).hexdigest()
-          result = json.loads(Path("release-results/results.json").read_bytes())
           manifest = json.loads(Path("verified/release-manifest.json").read_bytes())
-          if (result["verdict"] != "GO" or result["manifest_hash"] != digest
-                  or result["observed_build"]["revision"] != manifest["source_sha"]):
-              raise SystemExit("Candidate and functional decision do not match")
+          repeat = int(os.environ["REPEAT"])
+          root = Path("release-results")
+          attempts = [root] if repeat == 1 else [
+              root / "iterations" / f"run-{number:02d}" for number in range(1, repeat + 1)
+          ]
+          for attempt in attempts:
+              result = json.loads((attempt / "results.json").read_bytes())
+              if (result["verdict"] != "GO" or result["manifest_hash"] != digest
+                      or result["observed_build"]["revision"] != manifest["source_sha"]):
+                  raise SystemExit(f"Candidate and functional decision do not match in {attempt}")
           if os.environ["VERIFY_SIGNALS"] == "true":
               signal = json.loads(Path("release-results/signal-gate.json").read_bytes())
               if (signal.get("status") != "passed" or signal.get("cleanup") != "completed"
@@ -138,5 +151,10 @@ jobs:
             release-results/summary.md
             release-results/results.json
             release-results/release-junit.xml
+            release-results/iterations.json
+            release-results/iterations/run-*/index.html
+            release-results/iterations/run-*/summary.md
+            release-results/iterations/run-*/results.json
+            release-results/iterations/run-*/release-junit.xml
             release-results/signal-gate.json
             release-results/signal-gate-evidence/

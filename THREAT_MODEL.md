@@ -32,7 +32,7 @@ Test Runner --> Ingest API (REST) --> Backend
 | **Backend to Valkey** | Cache reads/writes, Celery task dispatch, token denylist | Password-authenticated, private network only |
 | **Backend to object storage** (versitygw, or any S3-compatible store) | Reports, attachments, exports, compliance packs, RAG documents | Authenticated via access key, bucket policy, private network |
 | **Backend to Ollama** | LLM inference prompts | Private network only, no auth (Ollama doesn't support it), PII-redacted input |
-| **Backend to External LLMs** | LLM inference prompts | API key auth, HTTPS, PII-redacted input, gated by `AI_OFFLINE_MODE`; a provider key from the environment is sent only to the provider's own endpoint, and a custom base URL needs a key stored in Settings > AI Configuration |
+| **Backend to External LLMs** | LLM inference prompts, and text to embed when OpenAI embeddings are selected (test and suite names, defect titles, knowledge chunks, search queries) | API key auth, HTTPS, PII-redacted input (embedding requests pass the same redaction), gated by `AI_OFFLINE_MODE`; a provider key from the environment is sent only to the provider's own endpoint, and a custom base URL needs a key stored in Settings > AI Configuration |
 | **Backend to GitHub** | Check run posts | PAT auth, HTTPS, gated by `AI_OFFLINE_MODE` + `github_checks` flag |
 | **Backend to Webhook receivers** | Event payloads | HMAC-SHA256 signed, HTTPS recommended, gated by `AI_OFFLINE_MODE` + `outbound_webhooks` flag |
 | **Backend to Slack / Teams** | Notification title, body and failure metadata | Webhook URL held per deployment, per user or per team, gated by `AI_OFFLINE_MODE` (destination residency; `OFFLINE_NOTIFICATION_ALLOWED_HOSTS` names exceptions for the deployment's own webhooks only) |
@@ -42,9 +42,32 @@ Test Runner --> Ingest API (REST) --> Backend
 | **SAML identity provider to Backend** (SSO) | Sign-in responses and logout requests | Signatures verified against the configured IdP certificate (signxml over lxml with entity resolution and network access off; defusedxml for the other SAML parsing); a response must answer a request TestLookup issued (`InResponseTo`), and replayed or unsolicited messages are refused; the relay state is burned before use |
 | **SCIM client to Backend** (provisioning) | User and group create/update/deactivate | Bearer tokens issued by an ADMIN at `/api/v1/scim-tokens`, stored as hashes, checked on every `/scim` call |
 | **Anyone holding a share link** | One shared run report (HTML), no JWT | 64-character random token, only its hash stored; default expiry 7 days; every view audited with an 8-character token hint. Creating a link needs the QA_LEAD role in the run's project. Treat the link as a bearer credential |
-| **Backend to knowledge sources** (RAG connectors) | Fetches of external documents | Only while the `knowledge_rag` flag is on; URL sources of both kinds (`external_url` and `internal_url`) must pass a scheme check and the deployment-wide domain allow-list an ADMIN maintains, on create, on every sync and for each redirect target, and neither is fetched in offline mode; the allow-list is the server-side request forgery (SSRF) control. Jira and Confluence ids must match the exact id shape before they go into a request path |
+| **Backend to knowledge sources** (RAG connectors) | Fetches of external documents | Only while the `knowledge_rag` flag is on; URL sources of both kinds (`external_url` and `internal_url`) must pass a scheme check and the deployment-wide domain allow-list an ADMIN maintains, on create, on every sync and for each redirect target, and neither is fetched in offline mode. The allow-list is empty on a new install, and an empty list admits every host; what stops a fetch of an internal address then is the public-only transport, which refuses private, loopback and link-local targets at connect time. The allow-list narrows which public hosts may be fetched: set it before turning `knowledge_rag` on. Jira and Confluence ids must match the exact id shape before they go into a request path |
 | **Backend to Jira, GitLab, Splunk, OpenShift** | Issue creation, comments, log searches, pod lookups | Admin-configured credentials over HTTPS; Splunk and OpenShift lookups are no-ops under `AI_OFFLINE_MODE`, and integration-health probes never dial these services while it is on. Jira uses one service account for the whole deployment: a project reaches only the Jira project in its Jira key (set by an administrator); a project without one uses the default Jira project, and only a QA lead or administrator may name another. Jira knowledge sources follow the same rule. Restricting the service account in Jira remains the outer limit |
 | **Test runners and users to the upload endpoints** | Result files and ZIP archives | A request body is counted while it is received and refused with 413, before the credential is checked, once it passes the route's limit: 100 MiB on the result and archive upload routes (`REQUEST_BODY_UPLOAD_MAX_BYTES`) and 10 MiB on every other route (`REQUEST_BODY_MAX_BYTES`). One result file may be at most 50 MB; that check runs in the handler, after the body has been received, and bounds what is held in memory (the file is read in 1 MB chunks). One report may carry at most `INGEST_MAX_RESULTS_PER_UPLOAD` results. Report ZIP archives are capped at 200 MB uncompressed, 5,000 entries, 50 MB per entry and a 100:1 compression ratio (`MAX_ARCHIVE_*` settings); a project-data import archive is a different format with its own, larger caps. XML formats (JUnit, TestNG, NUnit, TRX, xUnit, Robot) are parsed with defusedxml. There are two separate ingest rate limits, each per project per minute: 200 batches, shared by the JSON, file and live-batch ingest routes (`INGEST_RATE_LIMIT_PER_MINUTE`), and 20,000 single events on the live-event route (`INGEST_EVENT_RATE_LIMIT_PER_MINUTE`). A build written straight to the object store (`<project>/runs/<build>/`) is held to the same result cap and to 50 MiB per object (`INGEST_DROP_MAX_OBJECT_BYTES`) |
+
+## Public entry points
+
+Every other route needs a signed-in session or an API key. The routers below are registered without that requirement (`PUBLIC_ROUTERS` in `backend/app/bootstrap.py`); each route on them either checks a credential of its own or is meant to be open. A test fails when a router is added to that list without a row here (`backend/tests/regression/test_threat_model_lists_public_routers.py`). This table was last checked against the code on 2026-12-09.
+
+| Router | What it serves | What it accepts instead of a session |
+|---|---|---|
+| `routers/auth.py` | Sign-in, registration, token refresh, password reset, invitation acceptance | The credential being presented (password, refresh token, one-time reset or invitation token); rate-limited per address. Also `POST /api/v1/auth/demo-login`: a passwordless session for the account named in `DEMO_USERNAME`, answered with 404 unless `DEMO_MODE` is on; it refuses an administrator, a service account and an account with MFA, and the demo-mode middleware keeps the session read-only. Never enable `DEMO_MODE` on a deployment that holds real data |
+| `routers/mfa.py` | Second-factor verification and forced enrolment | The short-lived interstitial MFA token issued after the password step; the remaining routes require a session themselves |
+| `routers/sso.py` | SAML and OIDC metadata, login redirects, assertion and callback handlers | The identity provider's signed response; state, nonce and PKCE for OIDC |
+| `routers/scim.py` | SCIM 2.0 provisioning | A SCIM bearer token issued by an administrator (hash stored) |
+| `routers/stream.py` | Live result sessions from test runners | An API key (`X-API-Key`), then the session token it issues |
+| `routers/live.py` | The live view WebSocket and live events | An access token sent in the first WebSocket message (checked like any session, then against project membership), or a project-scoped API key for events |
+| `routers/webhooks.py` | The object-store upload notification (`POST /webhooks/minio`) | The shared webhook secret (`verify_webhook_secret`) |
+| `routers/feedback.py` (`jira_webhook_router`) | Jira's issue-resolution webhook | An HMAC signature over the body |
+| `routers/shared_reports.py` | One shared run report | The share link's 64-character token (see the share-link row above) |
+| `routers/project_data_download.py` (`public_router`) | `GET /api/v1/project-data-downloads/{data_job_id}`: a browser download of a project export | A single-use ticket, valid for 60 seconds, bound to the job and the user who asked for it; that user's access is checked again before the first byte. Treat the URL as a bearer credential until it is used |
+| `routers/agent_invoke.py` (`stream_router`) | Progress events of one agent invocation (server-sent events) | A short-lived, single-use ticket issued by the protected invocation route |
+| `routers/observability.py` | Browser error and web-vitals reports from the web app | Nothing: open by design; each batch and each field is size-capped, and what it receives goes to the server log as untrusted text |
+| `routers/sdk.py` | Downloads of the client SDKs and the CLI wheel | Nothing: the files hold no secret or customer data |
+| `routers/health.py` | Liveness, readiness and version | Nothing: open by design; `/health/version` shows the version and commit |
+
+The API reference pages (`/api-docs`, `/api-docs/redoc` and their assets under `/api-docs/assets/`) are also served without a session, by `routers/api_docs.py`, which `main.py` mounts only when `API_DOCS_ENABLED` is on. They are static files shipped in the image, checked against a manifest before serving, under a Content Security Policy that admits only this origin; the OpenAPI document they load lists route shapes, not data.
 
 ## Offline mode guarantees
 
@@ -74,7 +97,7 @@ When `AI_OFFLINE_MODE=true`:
 - NTP time sync
 - Ollama model pulls (if the model isn't pre-cached in the volume)
 
-These are infrastructure-level, not application-level. An air-gapped deployment that pre-caches images and models, and names no host in `OFFLINE_NOTIFICATION_ALLOWED_HOSTS` will see zero application-level egress. (An on-box mail relay forwards wherever its own MTA policy sends mail; `OFFLINE_EMAIL_ALLOWED_RECIPIENT_DOMAINS` fences that at the application too.)
+These are infrastructure-level, not application-level. An air-gapped deployment that pre-caches images and models, and names no host in `OFFLINE_NOTIFICATION_ALLOWED_HOSTS` will see zero application-level egress from those integrations. Offline mode governs the integrations the application itself calls (LLM providers, GitHub, GitLab, Jira, Splunk, OpenShift, webhooks, chat, mail, knowledge sources). It does not govern destinations an operator configures as infrastructure: a single sign-on identity provider (SAML or OIDC discovery, keys and token exchange), OpenTelemetry export (`OTEL_EXPORTER_OTLP_ENDPOINT`), a Vault server (`VAULT_ADDR`) and an external S3 endpoint. Fence those with network policy and list them in your processor inventory. (An on-box mail relay forwards wherever its own MTA policy sends mail; `OFFLINE_EMAIL_ALLOWED_RECIPIENT_DOMAINS` fences that at the application too.)
 
 Note on how the notification channels are gated: the check is **where the
 destination resolves**, not what the channel is called. That is deliberate in
@@ -121,8 +144,8 @@ absent from the table above, which is how it went unnoticed.
 The web app keeps the access token, the refresh token and the signed-in user's profile in the browser's `localStorage`, so a reload or a new tab stays signed in. Any script that runs on the app's origin can read `localStorage`. A script-injection flaw in the web app, or a compromised script in its bundle, would therefore expose both tokens, which an `HttpOnly` cookie would not. This is an accepted trade-off. What limits the damage:
 
 - **Short access tokens.** An access token lasts 30 minutes by default (`JWT_ACCESS_TOKEN_EXPIRE_MINUTES`). The cloud example files suggest the same value.
-- **Refresh rotation with replay detection.** A refresh token works once and is replaced on use. Presenting one that was already replaced immediately revokes every refresh token of that user and ends their access tokens, so a copied refresh token cannot create a second renewable session branch. The web app serializes refreshes within and across tabs. Signing out and changing the password revoke tokens as well.
-- **Content Security Policy.** The page loads scripts only from its own origin (`script-src 'self'`, so no inline script and no `eval`), allows no plugins (`object-src 'none'`) and no foreign `<base>` or form target.
+- **Refresh rotation with replay detection.** A refresh token works once and is replaced on use. Presenting one that was already replaced immediately revokes every refresh token of that user and ends their access tokens, so a copied refresh token cannot create a second renewable session branch. The web app serializes refreshes within and across tabs. Signing out and changing the password revoke tokens as well. A token revoked that way is refused if presented again and changes nothing else. An administrator can end every session of an account without deactivating it (`POST /api/v1/users/{user_id}/revoke-sessions`). `SESSION_ABSOLUTE_LIFETIME_HOURS` (off by default) ends a session a set time after the sign-in however often it is refreshed.
+- **Content Security Policy.** The page loads scripts only from its own origin (`script-src 'self'`, so no inline script and no `eval`), allows no plugins (`object-src 'none'`) and no foreign `<base>` or form target. It connects only to its own origin (`connect-src 'self'`, which covers the live view's same-origin WebSocket) and loads images only from itself, so an injected script has no direct channel to another host.
 
 The stronger design, a refresh token in an `HttpOnly; Secure; SameSite=Strict` cookie with the access token held in memory only, is not implemented.
 
@@ -136,11 +159,11 @@ Behind a proxy, the client address used for these limits and written to audit ro
 
 All data passes through `privacy_service` before:
 - **Persistence**: `sanitize_for_persistence()` before any DB write
-- **Logging**: `sanitize_for_logging()` before structlog emission
+- **Logging**: `redact_log_field()` / `redact_log_message()` in the structlog chain (`core/logging_config.py`). A log message gets credentials and e-mail addresses redacted, not the phone, card, SSN and IP patterns, which would eat byte counts, build numbers and host addresses
 - **LLM prompts**: `sanitize_for_llm()` before any LLM call
 - **Reports**: `sanitize_for_report()` before PDF/HTML rendering
 
-Placeholder is always `[REDACTED]`. Max depth: 10 levels. 37 key patterns + 13 regex patterns.
+A value redacted by its key name becomes `[REDACTED]`; text patterns use `[REDACTED_EMAIL]`, `[REDACTED_IP]`, `[REDACTED_PHONE]`, `[REDACTED_SSN]`, `[REDACTED_CC]`, `[REDACTED_JWT]` and `[REDACTED_AWS_KEY]`. Nested values are walked 10 levels deep (16 in stored evidence, 20 in project exports); anything deeper is replaced whole. A value is redacted by its key name when the name, however it is cased or separated (`clientSecret`, `client-secret`, `CLIENT_SECRET`), is a known secret or personal-data name or ends in a secret suffix such as `_token`, `_password`, `_secret` or `_api_key`; counters, flags and cursors that only contain such a word are kept. Text values also pass the pattern rules.
 
 **What is NOT redacted:**
 - Test names (considered non-PII)
@@ -151,7 +174,7 @@ Placeholder is always `[REDACTED]`. Max depth: 10 levels. 37 key patterns + 13 r
 ## Secret storage
 
 Secrets (PATs, SMTP credentials, LLM API keys) are stored via `secret_service` using Fernet symmetric encryption. The key is derived from `APP_SECRET_KEY` with PBKDF2-HMAC-SHA256, so the raw value is never used as a key, and a key below the minimum length fails closed. During a rotation, `APP_SECRET_KEY_PREVIOUS` keeps existing ciphertext readable (MultiFernet) until it is re-encrypted. Rotating `JWT_SECRET_KEY` signs users out but does not re-key stored secrets. Secrets are:
-- Never logged (structlog filters by key name)
+- Never logged (structlog filters by key name and by the known forms of a credential: this product's API keys and SCIM tokens, GitHub and GitLab tokens, provider keys, encrypted values)
 - Never returned in API responses (only a `has_*` boolean hint)
 - Never included in compliance pack exports
 - Rotatable via the Settings UI (ADMIN only, audited)

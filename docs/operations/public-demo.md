@@ -115,7 +115,7 @@ Networks → Tunnels):
 ssh root@<vm-address>
 sudo -iu demo
 gh auth login
-installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/0eabaab2f9d837cfdbfe9e994a178df0e9bbab94)"
+installer="$(gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' repos/test-intelligence/testlookup/git/blobs/d7bc661d3b22a6628cf1d8b008521cacede88261)"
 TL_DEMO=1 TL_DIR=/opt/testlookup TL_NO_UP=1 bash -c "$installer"
 cd /opt/testlookup
 scripts/demo/demo.sh setup                    # pinned images, seed, start

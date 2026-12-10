@@ -58,8 +58,11 @@ async def infra(monkeypatch):
         monkeypatch.setattr(target, lambda: client, raising=False)
     monkeypatch.setattr("app.db.postgres.AsyncSessionLocal", sessions, raising=False)
 
+    archived: list[dict] = []
+
     class _Coll:
-        async def insert_one(self, _doc):
+        async def insert_one(self, doc):
+            archived.append(dict(doc))
             return None
 
     monkeypatch.setattr(
@@ -83,7 +86,13 @@ async def infra(monkeypatch):
         AsyncMock(return_value=str(project_id)),
     )
 
-    yield SimpleNamespace(client=client, engine=engine, sessions=sessions, project=project_id)
+    yield SimpleNamespace(
+        client=client,
+        engine=engine,
+        sessions=sessions,
+        project=project_id,
+        archived=archived,
+    )
 
     async with sessions() as db:
         runs = select(TestRun.id).where(TestRun.project_id == project_id)
@@ -150,6 +159,13 @@ async def test_a_ws_events_run_is_persisted_like_an_sdk_run(infra):
     assert run.project_id == infra.project
     assert run.trigger_source == "live_stream"
     assert len(staged) == 1, "the run's persistence was never staged"
+    assert len(infra.archived) == 5
+    assert all(
+        event["project_id"] == str(infra.project)
+        and event["session_id"] == session_id
+        and event["retention_scope"] == "project_session"
+        for event in infra.archived
+    ), "every event type must carry the same server-derived tenant/session identity"
     assert await infra.client.get(session_cache_key(infra.project, slug)) is None, (
         "the session stayed cached after the run completed"
     )
@@ -230,6 +246,30 @@ async def _sessions_for(infra, slug: str):
             .where(LiveSession.project_id == infra.project, LiveSession.run_id == slug)
             .order_by(LiveSession.started_at)
         )).scalars().all()
+
+
+async def test_a_failed_first_event_commit_leaves_no_audit_or_session(infra):
+    """Only a durable server-owned session may authorize the Mongo audit row."""
+    slug = _slug()
+
+    await _post_whose_commit_fails(
+        infra,
+        slug,
+        {"type": "run_start", "build_number": "failed-first-attempt"},
+    )
+
+    assert infra.archived == [], "Mongo retained an identity whose LiveSession rolled back"
+    assert await _sessions_for(infra, slug) == []
+
+    accepted = await _post(
+        infra,
+        slug,
+        {"type": "run_start", "build_number": "successful-retry"},
+    )
+    assert len(infra.archived) == 1
+    assert infra.archived[0]["session_id"] == accepted["session_id"]
+    assert infra.archived[0]["project_id"] == str(infra.project)
+    assert infra.archived[0]["retention_scope"] == "project_session"
 
 
 async def test_a_run_start_under_a_finished_run_id_begins_a_new_run(infra):

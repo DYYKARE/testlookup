@@ -313,6 +313,7 @@ async def export_run_report_pdf(
     from sqlalchemy import select as _select
 
     from app.services.report_distribution_policy import (
+        ai_provenance_notice,
         decide_run_distribution,
         record_distribution,
         refusal_detail,
@@ -339,6 +340,7 @@ async def export_run_report_pdf(
         await db.commit()  # the refusal's audit row is the point; keep it
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(decision))
     report.draft_watermark = decision.watermark or ""
+    report.ai_notice = ai_provenance_notice(decision)
 
     # ReportLab is synchronous and CPU-bound — run it off the event loop so
     # the request worker stays free to accept other connections.

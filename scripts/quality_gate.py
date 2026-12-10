@@ -3646,7 +3646,6 @@ _ROLE_FREE_WRITE_ROUTES: dict[tuple[str, str], str] = {
     ("feedback.py", "update_feedback"): "feedback_service applies the correction-role rule to what the body plants",
     ("my_failures.py", "reassign_assigned_failure"): "the my-failures service requires QA lead in the failure's project",
     ("my_failures.py", "update_failure_triage_status"): "the my-failures service checks the assignee or a QA lead",
-    ("search.py", "trigger_reindex"): "the handler checks QA lead for a project and admin for the instance",
     ("reports.py", "revoke_share_link_endpoint"): "require_link_access: the link's creator, a project member or an admin",
     # Callbacks and machine endpoints that carry their own credential.
     ("feedback.py", "jira_resolution_webhook"): "Jira webhook, authenticated by its shared secret",
@@ -5041,6 +5040,12 @@ _PLACEHOLDER_WORDS = ("your", "replace", "example", "placeholder", "dummy",
 _PRIVATE_MARKER_EXEMPT = {
     "scripts/quality_gate.py",
     "scripts/test_quality_gate.py",
+    # ReDoc's bundle, vendored unmodified and pinned by SHA-256 in
+    # backend/app/static/api_docs/MANIFEST.json. Its example-value generator
+    # contains the literal ipv4 sample "192.168.0.1"; that is the library's own
+    # text, not a site address, and the file cannot be edited without breaking
+    # the digest the API reference route checks before serving it.
+    "backend/app/static/api_docs/redoc.standalone.js",
 }
 _TEXT_SUFFIX_SKIP = {
     ".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".gz", ".jar",

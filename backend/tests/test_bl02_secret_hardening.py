@@ -182,12 +182,27 @@ class TestStartupGuards:
     def test_no_warnings_with_proper_secrets(self):
         from app.core.config import Settings
 
+        store = "store-" + "k3Zr9wQ1xV7tB2nM"
         s = Settings(
             APP_ENV="production",
             JWT_SECRET_KEY="a-real-strong-secret-key-here-0123456789abcdef",
             APP_SECRET_KEY="another-real-strong-key-0123456789abcdef",
             WEBHOOK_SECRET="webhook-real-secret-0123456789abcdef",
             DEV_AUTO_LOGIN_ENABLED=False,
+            # The datastore passwords and the public address are judged too
+            # (a short one, or plain http, is a warning), so this test names
+            # them instead of taking whatever the environment holds.
+            POSTGRES_PASSWORD=store,
+            MINIO_SECRET_KEY=store,
+            REDIS_PASSWORD=store,
+            DATABASE_URL=f"postgresql+asyncpg://tl:{store}@localhost:5432/tl",
+            MONGO_URI="mongodb://localhost:27017",
+            REDIS_URL=f"redis://:{store}@localhost:6379/0",
+            CELERY_BROKER_URL=f"redis://:{store}@localhost:6379/1",
+            CELERY_RESULT_BACKEND=f"redis://:{store}@localhost:6379/2",
+            PUBLIC_BASE_URL="https://testlookup.example.test",
+            CORS_ORIGINS="https://testlookup.example.test",
+            METRICS_TOKEN=store,
         )
         warnings = s.validate_production_secrets()
         assert warnings == []

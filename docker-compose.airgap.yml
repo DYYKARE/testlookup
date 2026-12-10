@@ -17,18 +17,21 @@
 #
 #   export TESTLOOKUP_REGISTRY=registry.internal/testlookup
 #   export TESTLOOKUP_VERSION=0.1.0
+#   export TESTLOOKUP_MONGO_IMAGE=registry.internal/testlookup/mongo@sha256:<release-approved-digest>
 #   docker compose -f docker-compose.release.yml -f docker-compose.airgap.yml up -d
 #
-# Both variables are REQUIRED (`:?` — compose fails loudly rather than
+# All three variables are REQUIRED (`:?` — compose fails loudly rather than
 # silently falling back to docker.io, which is the failure mode this file
 # exists to prevent).
 #
 # NAMING CONTRACT — identical to the k8s/OpenShift path, so one mirrored
 # registry serves every target:
 #   infra:  ${TESTLOOKUP_REGISTRY}/<image>:<tag>
+#   external release prerequisite: full repository@sha256 in
+#                                  ${TESTLOOKUP_MONGO_IMAGE}
 #   app:    ${TESTLOOKUP_REGISTRY}/testlookup/<name>:${TESTLOOKUP_VERSION}
 #
-# Image tags below are checked against deploy/images.manifest.txt by
+# Image identities below are checked against deploy/images.manifest.txt by
 # scripts/release/check_image_drift.py — edit the manifest, not this file.
 # ============================================================================
 
@@ -41,11 +44,12 @@ services:
   postgres:
     image: ${TESTLOOKUP_REGISTRY:?TESTLOOKUP_REGISTRY must be set}/postgres:16-alpine
 
-  # MongoDB (SSPL-1.0) is NOT in the offline bundle: it is an external
-  # prerequisite. Mirror mongo:7 into the same registry yourself (same naming
-  # contract) before `up` — see user-guide/air-gapped-install.md.
+  # MongoDB (SSPL-1.0) is NOT in the offline bundle. import-bundle.sh derives
+  # this complete destination digest ref from the authenticated release
+  # manifest; requiring the full value prevents a private mutable tag from
+  # selecting different bytes at deployment time.
   mongo:
-    image: ${TESTLOOKUP_REGISTRY:?TESTLOOKUP_REGISTRY must be set}/mongo:7
+    image: ${TESTLOOKUP_MONGO_IMAGE:?TESTLOOKUP_MONGO_IMAGE must be a private repository@sha256 ref (see user-guide/air-gapped-install.md)}
 
   redis:
     image: ${TESTLOOKUP_REGISTRY:?TESTLOOKUP_REGISTRY must be set}/valkey/valkey:8.1-alpine

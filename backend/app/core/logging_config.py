@@ -11,6 +11,7 @@ Configures structlog with:
 Call configure_logging() once at application startup before any logger is used.
 """
 import logging
+import re
 import sys
 from typing import Any
 
@@ -57,6 +58,26 @@ _STRUCTURAL_LOG_FIELDS: frozenset[str] = frozenset({
 _FREE_TEXT_FIELDS: frozenset[str] = frozenset(
     {"event", "exception", "stack", "error", "reason", "detail"}
 )
+
+
+_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
+
+
+def _single_line_event(
+    logger: WrappedLogger, method: str, event_dict: EventDict
+) -> EventDict:
+    """Keep one log call on one line when the text renderer is in use.
+
+    A message built with ``%s`` carries caller data (a test name, a build
+    number). A line break in it would start a second line that reads like a
+    record of its own, so control characters are written in their escaped form.
+    """
+    event = event_dict.get("event")
+    if isinstance(event, str) and _CONTROL_CHARACTER.search(event):
+        event_dict["event"] = _CONTROL_CHARACTER.sub(
+            lambda match: match.group(0).encode("unicode_escape").decode("ascii"), event
+        )
+    return event_dict
 
 
 def _privacy_redaction(
@@ -185,6 +206,12 @@ def configure_logging() -> None:
     # numeric ID. Its independent allowlist does not forward any free text.
     shared_processors.append(_privacy_redaction)
     structured_processors.append(_privacy_redaction)
+
+    if not use_json:
+        # The JSON renderer escapes a line break; the console renderer prints
+        # the message as it is.
+        shared_processors.append(_single_line_event)
+        structured_processors.append(_single_line_event)
 
     renderer: Any = (
         structlog.processors.JSONRenderer()

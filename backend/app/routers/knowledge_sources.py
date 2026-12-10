@@ -252,9 +252,16 @@ async def get_domain_allowlist(
 async def update_domain_allowlist(
     payload: KnowledgeDomainAllowlistUpdate,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_active_user),
 ):
+    from app.services.settings_audit_service import log_settings_change
+
     domains = await svc.set_domain_allowlist(db, payload.domains)
+    # Who changed which hosts the server may fetch knowledge documents from, and when
+    # (it was a log line only; the Confluence space scope below has always been audited).
+    await log_settings_change(
+        db, svc.ALLOWLIST_SETTINGS_KEY, "updated", current_user, changed_fields=["domains"],
+    )
     await db.commit()
     return {"domains": domains}
 

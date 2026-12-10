@@ -148,12 +148,14 @@ def test_kubernetes_backend_has_a_deployment_owned_runtime_command():
     assert "alembic" not in command
 
 
-def test_gcp_vm_migration_uses_the_same_production_build_stage_as_backend():
-    base = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+def test_gcp_vm_migration_uses_the_same_release_image_as_backend():
+    base = yaml.safe_load((ROOT / "docker-compose.release.yml").read_text(encoding="utf-8"))
     overlay = load_compose_file(ROOT / "docker-compose.gcp-vm.yml")
-    assert overlay["services"]["backend"]["build"]["target"] == "production"
-    assert overlay["services"]["db-migrate"]["build"]["target"] == "production"
-    assert base["services"]["backend"]["build"]["context"] == base["services"]["db-migrate"]["build"]["context"]
+    assert overlay["services"]["backend"].get("build") is None
+    assert overlay["services"]["db-migrate"].get("build") is None
+    assert base["services"]["backend"]["image"] == base["services"]["db-migrate"]["image"]
+    assert "build" not in base["services"]["backend"]
+    assert "build" not in base["services"]["db-migrate"]
 
 
 class _NeverLockedConnection:

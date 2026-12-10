@@ -126,6 +126,7 @@ def world(monkeypatch, upload_receipt_store):
     monkeypatch.setattr("app.services.ingestion_backpressure.enforce_redis_memory_backpressure", _open)
     monkeypatch.setattr("app.services.ingestion_rate_limit.enforce_ingest_rate_limit", _open)
     monkeypatch.setattr("app.routers.ingest.resolve_project_scope", AsyncMock())
+    monkeypatch.setattr("app.routers.ingest.ensure_ingest_role_in_project", AsyncMock())
     monkeypatch.setattr("app.routers.ingest.record_activity", AsyncMock())
     monkeypatch.setattr("app.routers.ingest.run_is_tombstoned", AsyncMock(return_value=False))
     run_id = str(uuid.uuid4())

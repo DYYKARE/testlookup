@@ -280,12 +280,54 @@ def get_chroma_embedding_function(
             # "Direct api_key configuration will not be persisted": intended --
             # the key lives in secret_refs, never in ChromaDB's collection config.
             warnings.simplefilter("ignore", DeprecationWarning)
-            ef = OpenAIEmbeddingFunction(api_key=openai_api_key, model_name=spec.model)
+            ef = redacting(OpenAIEmbeddingFunction)(api_key=openai_api_key, model_name=spec.model)
 
     key = _memo_key(spec, offline=offline, base_url=ollama_base_url)
     with _memo_lock:
         _memo[key] = (openai_api_key or "", ef)
     return ef
+
+
+def redact_for_embedding(text: Any) -> Any:
+    """What a hosted embedding provider may be sent in place of ``text``.
+
+    Test and suite names, defect titles, knowledge chunks and search queries
+    reach the embedder without passing the boundary every chat prompt passes
+    (``BudgetedLLM`` applies ``sanitize_for_llm``), so a secret or an e-mail
+    address in them left the deployment in the embedding request. The same
+    pass is applied here. A value that is not text is returned as it is.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    from app.services.privacy_service import sanitize_for_llm
+
+    return sanitize_for_llm(text)
+
+
+_redacting_classes: dict[type, type] = {}
+
+
+def redacting(function_class: type) -> type:
+    """``function_class`` with every document and query redacted before it is embedded.
+
+    A SUBCLASS, not a wrapper: ChromaDB stores a collection's embedding
+    function by its ``name()`` and configuration and refuses a different one,
+    and a subclass keeps both. Only the hosted embedder is built this way; the
+    bundled and Ollama embedders run inside the deployment's own boundary, and
+    changing what they embed would change every stored vector.
+    """
+    cached = _redacting_classes.get(function_class)
+    if cached is not None:
+        return cached
+
+    class Redacting(function_class):
+        def __call__(self, input: Any) -> Any:  # noqa: A002 -- chromadb's parameter name
+            return super().__call__([redact_for_embedding(document) for document in input])
+
+    Redacting.__name__ = function_class.__name__
+    Redacting.__qualname__ = function_class.__qualname__
+    _redacting_classes[function_class] = Redacting
+    return Redacting
 
 
 class LocalMiniLMEmbeddingFunction(_EmbeddingFunctionBase):

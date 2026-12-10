@@ -31,7 +31,7 @@ from app.db.mongo import Collections, get_mongo_db
 from app.db.postgres import AsyncSessionLocal
 from app.models.postgres import AIAnalysis, AIFeedback, Defect, FeedbackRating, TestCase
 from app.services.privacy_service import sanitize_for_persistence
-from app.services.redaction_service import REDACTED, SENSITIVE_KEYS
+from app.services.redaction_service import REDACTED, is_sensitive_key
 
 logger = logging.getLogger("training.exporter")
 
@@ -310,7 +310,7 @@ class TrainingDataExporter:
         """Redact structured values while retaining container and label shape."""
         if (
             isinstance(field_name, str)
-            and field_name.lower().replace("-", "_") in SENSITIVE_KEYS
+            and is_sensitive_key(field_name)
             and value is not None
         ):
             return REDACTED

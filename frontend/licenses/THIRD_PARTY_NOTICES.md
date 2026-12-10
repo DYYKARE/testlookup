@@ -59,7 +59,7 @@ copyright notice and license text of every JavaScript package in the bundle
 
 <details><summary><strong>(MPL-2.0 OR Apache-2.0)</strong> (1)</summary>
 
-`dompurify@3.4.17`
+`dompurify@3.5.1`
 
 </details>
 
@@ -191,6 +191,16 @@ Apache-2.0, MIT or MPL-2.0 and is used under Apache-2.0.
 | `tzdata` | Apache-2.0 | backend |
 | `uvicorn` | BSD-3-Clause | backend, mcp |
 
+## API reference pages (bundled into the backend image)
+
+The `/api-docs` and `/api-docs/redoc` pages are served from files copied unmodified from these
+packages (`backend/app/static/api_docs/`, with each package's license and notice files beside them).
+
+| Package | Version | License |
+|---|---|---|
+| `redoc` | 2.5.4 | MIT |
+| `swagger-ui-dist` | 5.36.0 | Apache-2.0 |
+
 
 ## Container base images
 
@@ -202,9 +212,12 @@ packages (for example bash, coreutils, glibc and BusyBox) that are distributed
 as separate programs alongside TestLookup, unmodified.
 
 **Corresponding source.** The release workflow produces a CycloneDX SBOM for
-each image naming every operating-system package and version it contains, and
-the release process publishes it with the release (see RELEASING.md); the
-offline bundle's `MANIFEST.json` records whether a bundle includes one. The
+each image naming every operating-system package and version it contains. It
+is kept as a workflow artifact for 90 days (see RELEASING.md) and is not
+attached to the release page; the images in the registry also carry a BuildKit
+SBOM attestation (`docker buildx imagetools inspect <image> --format
+'{json .SBOM}'`). The offline bundle's `MANIFEST.json` records whether a
+bundle includes one. The
 source of each package is available from <https://sources.debian.org> (Debian)
 and <https://gitlab.alpinelinux.org/alpine/aports> (Alpine) for the versions
 the SBOM lists. Where no SBOM accompanies what you received, use the offer
