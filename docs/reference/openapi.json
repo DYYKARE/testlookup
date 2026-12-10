@@ -76522,7 +76522,7 @@
     },
     "/api/v1/project-data-downloads/{data_job_id}": {
       "get": {
-        "description": "Stream the export the ticket opens, exactly as the Bearer download does, plus ``Referrer-Policy:\nno-referrer``. Every refusal is the 404 ``LINK_GONE`` text; a storage fault before the first byte is a 502\ntext. Writes NO SQL.",
+        "description": "Stream the export the ticket opens, exactly as the Bearer download does, plus ``Referrer-Policy:\nno-referrer``. Every refusal is the 404 ``LINK_GONE`` text; a storage fault before the first byte is a 502\ntext. Writes one audit row (the account the ticket was issued to) before the first byte.",
         "operationId": "download_project_export_by_ticket_api_v1_project_data_downloads__data_job_id__get",
         "parameters": [
           {
@@ -76640,7 +76640,7 @@
     },
     "/api/v1/project-data-jobs/{data_job_id}/download": {
       "get": {
-        "description": "Stream a succeeded, unexpired export (``Content-Length`` = the stored size). 409 not an export / not\nready / failed, 410 expired, 502 when storage cannot give the first byte. Writes NOTHING.",
+        "description": "Stream a succeeded, unexpired export (``Content-Length`` = the stored size). 409 not an export / not\nready / failed, 410 expired, 502 when storage cannot give the first byte. Writes one audit row (who\ntook the archive) before the first byte; the job itself is not changed.",
         "operationId": "download_project_export_api_v1_project_data_jobs__data_job_id__download_get",
         "parameters": [
           {
