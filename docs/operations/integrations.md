@@ -121,6 +121,28 @@ TestLookup can pull pod events from a cluster to correlate failures with restart
 
 - The OpenShift card at `/settings/integrations` (Enabled, API URL, Default Namespace, Service Account Token) or `OCP_ENABLED=true`, `OCP_API_URL` (for example `https://api.cluster.example.com:6443`), `OCP_SA_TOKEN`, `OCP_DEFAULT_NAMESPACE`. The saved value wins per key, as for Splunk.
 - The token needs read access (`get`, `list`) to `events` and `pods` in the namespaces your tests run in; a namespaced Role and RoleBinding for a dedicated service account is enough.
+  The bundled manifests grant TestLookup's own service account nothing; create the account in the namespace your tests run in and save its token on the card:
+
+  ```yaml
+  apiVersion: v1
+  kind: ServiceAccount
+  metadata: {name: testlookup-events-reader, namespace: qa-testing}
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata: {name: testlookup-events-reader, namespace: qa-testing}
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "events"]
+      verbs: ["get", "list"]
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata: {name: testlookup-events-reader, namespace: qa-testing}
+  subjects:
+    - {kind: ServiceAccount, name: testlookup-events-reader, namespace: qa-testing}
+  roleRef: {kind: Role, apiGroup: rbac.authorization.k8s.io, name: testlookup-events-reader}
+  ```
 - **The namespace** of a run is the run's own, else the project's **OCP Namespace**, else the saved Default Namespace, else `OCP_DEFAULT_NAMESPACE`. A sentinel upload that names a pod but no namespace stores the resolved namespace on the run when it is ingested; the pod's metadata is then fetched by a worker task (`enrich_run_ocp_metadata`, `ingestion` queue) after the ingest has committed, never inside the ingest's transaction. A namespace that is not a DNS label or a pod name that is not a DNS subdomain is refused without a request.
 - The server-side look-up of the pod's events runs before the model is asked, as for Splunk (the Re-analyse path, when the failure names a pod).
 - **Offline mode refuses every OpenShift call**, on-box clusters included. Outbound TLS to the cluster API follows [Corporate CA and TLS interception](#corporate-ca-and-tls-interception).
