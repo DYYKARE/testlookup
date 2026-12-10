@@ -394,9 +394,15 @@ it is not. A `PUT` that tries to disable offline mode while the environment
 pins it is refused with **409**, not silently recorded.
 
 For customer-supplied URLs that *are* fetched when integrations are enabled
-(knowledge sources), fetching is restricted by a **domain allowlist**
-(`_validate_url_domain`). Note its scope honestly: it constrains *which hosts*
-may be fetched; combining it with network-level egress policy is the
+(knowledge sources), fetching can be restricted by a **domain allowlist**
+(`_validate_url_domain`). Note its scope honestly. The list is empty on a new
+install and an empty list admits every host, so it restricts nothing until an
+administrator fills it (`PUT /api/v1/knowledge-sources/governance/domain-allowlist`).
+The control that keeps a fetch away from internal addresses is the public-only
+HTTP transport, which applies whatever the list says. The allowlist covers
+knowledge URL sources only: outbound webhooks, Slack and Teams webhooks, OIDC
+endpoints and per-project GitHub or GitLab bases have no allowlist and rely on
+that transport. Combining both with network-level egress policy is the
 recommended posture for hardened deployments.
 
 ## 6. Audit & data hygiene

@@ -191,6 +191,8 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
 - **SMTP with `HTTP_VERIFY_TLS=false` or `HTTP_CA_BUNDLE` set:** SMTP now follows them. With `HTTP_VERIFY_TLS=false` the relay's certificate is no longer checked either; with a bundle, a relay signed by that CA is now accepted.
 - **Backup and restore on a host without registry access:** `scripts/ops/backup.sh` and `restore.sh` now run `busybox:1.36` by digest. An image loaded from the offline bundle has no registry digest, so set `TL_VOLUME_HELPER_IMAGE=busybox:1.36` (or the name you loaded it under) for those two scripts. With registry access nothing changes except that the image is pulled by digest.
 - **New startup warnings:** a production or staging backend may now log `WARNING: ... is short or a well-known default` for a datastore password, and `WARNING: the application is published over plain HTTP`. They do not stop the start. Rotate the password to a generated value of 16 characters or more; serve the site over HTTPS and set `PUBLIC_BASE_URL` and `CORS_ORIGINS` to `https://`.
+- **Live view after revoking access:** a viewer whose token is revoked, whose account is deactivated or who is removed from the project now loses the live stream within about two minutes. No setting changes.
+- **Seeding demo data on a production install by hand** (`python /app/scripts/seed_dev_data.py` in a release container) now stops with exit code 2. Add `-e TL_ALLOW_DEMO_SEED=true` if you mean it. `TL_PROFILE=demo` and `make seed` on a development stack are unaffected.
 
 ### API answers that changed
 
