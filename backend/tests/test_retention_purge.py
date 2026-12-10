@@ -172,6 +172,10 @@ class _FakeDB:
             return _Dml(self.counts.get("event_archive_update", 0))
 
         s = str(stmt)
+        # The overridden decisions of the runs about to be deleted, copied to
+        # the audit log first (release_override_record). None in these worlds.
+        if "FROM release_decisions JOIN test_runs" in s:
+            return _Rows(getattr(self, "overridden_decisions", []))
         # W22b (deliberate): the resolver's instance read (ACT-06 W-1).
         if "instance_retention_policy" in s:
             return _Rows([self.instance] if self.instance is not None else [])

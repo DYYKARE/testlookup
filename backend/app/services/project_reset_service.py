@@ -244,6 +244,13 @@ async def reset_project(
             )
 
     if counts["test_runs"]:
+        from app.services.release_override_record import (
+            CAUSE_PROJECT_RESET,
+            record_overrides_before_run_delete,
+        )
+
+        # The decisions cascade with the runs; what a person overrode is kept.
+        await record_overrides_before_run_delete(db, cause=CAUSE_PROJECT_RESET, project_id=project_id)
         await db.execute(delete(TestRun).where(TestRun.project_id == project_id))
 
     if mode == "full":

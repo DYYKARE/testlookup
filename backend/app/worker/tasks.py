@@ -7919,11 +7919,22 @@ def run_retention_purges(self, project_id: str | None = None) -> dict:
                 except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
                     uploads = {"status": "failed"}
                     _slog.warning("terminal_upload_sweep_failed", error_type=type(exc).__name__)
+            memory = None
+            if project_id is None:
+                from app.services.agent_memory_service import run_scheduled_expiry
+
+                try:
+                    memory = await run_scheduled_expiry()
+                except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
+                    memory = {"status": "failed"}
+                    _slog.warning("agent_memory_expiry_sweep_failed", error_type=type(exc).__name__)
             out = await _retention_purge_sweep(project_id, owner=owner)
             if identity is not None:
                 out["identity_security_events"] = identity
             if uploads is not None:
                 out["upload_receipts"] = uploads
+            if memory is not None:
+                out["agent_memory"] = memory
             span.set_attribute("result.projects", int(out.get("projects", 0)))
             span.set_attribute("result.errors", int(out.get("errors", 0)))
             span.set_attribute("explicit_project", bool(project_id))

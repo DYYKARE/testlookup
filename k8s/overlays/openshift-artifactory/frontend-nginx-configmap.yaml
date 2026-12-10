@@ -18,6 +18,13 @@ data:
         "~^https?://[a-z0-9.-]+$" "$og_scheme://$host";
         default "";
     }
+    # Referrer-Policy for an answer that has none of its own. A proxied API answer brings one
+    # (the backend sends "no-referrer" on share links and download tickets); add_header would
+    # add a second, and a browser obeys the last. An empty value makes add_header send nothing.
+    map $upstream_http_referrer_policy $tl_referrer_policy {
+        ""      "strict-origin-when-cross-origin";
+        default "";
+    }
 
     server {
         # The container port (nginx runs as uid 101). The Service keeps
@@ -37,7 +44,7 @@ data:
         add_header Content-Security-Policy "frame-ancestors 'none'" always;
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Referrer-Policy $tl_referrer_policy always;
         add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
         # HSTS (re-audit L1): the OpenShift router terminates TLS in front of
         # this pod; one year, no includeSubDomains (hosts below the route
@@ -58,7 +65,7 @@ data:
         add_header Content-Security-Policy "frame-ancestors 'none'" always;
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Referrer-Policy $tl_referrer_policy always;
         add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
         add_header Strict-Transport-Security "max-age=31536000" always;
             add_header Cache-Control "no-cache, no-store, must-revalidate" always;
@@ -136,7 +143,7 @@ data:
         add_header Content-Security-Policy "frame-ancestors 'none'" always;
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Referrer-Policy $tl_referrer_policy always;
         add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
         add_header Strict-Transport-Security "max-age=31536000" always;
             expires 1y;

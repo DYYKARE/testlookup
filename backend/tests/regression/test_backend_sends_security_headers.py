@@ -90,5 +90,10 @@ def _nginx_configs() -> dict[str, str]:
 @pytest.mark.parametrize("header", ["X-Content-Type-Options", "X-Frame-Options", "Content-Security-Policy",
                                     "Referrer-Policy", "Permissions-Policy"])
 def test_the_values_are_the_ones_the_frontend_nginx_sends(name: str, header: str) -> None:
-    values = set(re.findall(rf'add_header {header} "([^"]+)" always;', _nginx_configs()[name]))
+    config = _nginx_configs()[name]
+    values = set(re.findall(rf'add_header {header} "([^"]+)" always;', config))
+    if header == "Referrer-Policy":
+        # nginx adds it through a map, only to an answer that carries none.
+        assert not values and "add_header Referrer-Policy $tl_referrer_policy always;" in config
+        values = set(re.findall(r'map \$upstream_http_referrer_policy \$tl_referrer_policy \{\s*""\s+"([^"]+)";', config))
     assert values == {EXPECTED[header.lower()]}, (name, header, values)

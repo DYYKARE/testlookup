@@ -140,7 +140,14 @@ def _header_values(conf: str, header: str) -> list[str]:
 
 @pytest.mark.parametrize("name", ["image template", "k3s overlay", "openshift overlay"])
 def test_every_nginx_referrer_policy_is_strict(name):
-    values = _header_values(_nginx_configs()[name], "Referrer-Policy")
+    conf = _nginx_configs()[name]
+    # Added through a map, so that a proxied answer which brings its own policy
+    # (``no-referrer`` on a share link) does not get a second, weaker one.
+    assert not _header_values(conf, "Referrer-Policy")
+    assert len(re.findall(r"^\s*add_header\s+Referrer-Policy\s+\$tl_referrer_policy\s+always;", conf, re.MULTILINE)) == 3
+    values = re.findall(
+        r'map \$upstream_http_referrer_policy \$tl_referrer_policy \{\s*""\s+"([^"]*)";\s*default\s+"";', conf
+    )
 
     assert values, f"{name} sends no Referrer-Policy"
     assert set(values) == {REFERRER}, values

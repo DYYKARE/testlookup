@@ -181,6 +181,9 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
 - **`PUT /api/v1/projects/{id}` with a new `manager_user_id`** answers 400 unless that user is an administrator or a QA lead of the project. A value that is sent back unchanged is accepted.
 - **`POST /api/v1/analytics/defects` with a `jira_ticket_url` that is not an http or https address** answers 422. Stored values are not changed; the Quarantine page shows the issue key without a link for one that is not a web address.
 - **A custom outbound webhook receiver or OIDC provider** is asked for an uncompressed answer and is read up to 64 KiB (512 KB for OIDC documents) within 30 seconds. A receiver's acknowledgement longer than that is cut in the delivery log's preview; an OIDC document longer than that is refused, as before.
+- **Audit CSV export:** three columns are added after `created_at` (`actor_id`, `success`, `detail`), and an export over 50,000 events ends with a row whose first cell is `truncated`. A script that reads the file by column position for the first five columns is not affected; one that counts rows should read `X-Audit-Export-Total`.
+- **Agent memory:** on the first hourly run after the upgrade, entries already past their expiry date lose their search vector, and those more than 30 days past it lose their text, in every project. Each entry's date was fixed when it was written, so changing `AGENT_MEMORY_RETENTION_DAYS` now does not move it. Before, this happened only in projects with a retention policy turned on, and the text was never cleared.
+- **K3s and air-gapped OpenShift:** the frontend nginx ConfigMap changed (`Referrer-Policy`). Re-run the deploy script, or apply the overlay, so the frontend pods pick it up.
 
 ### API answers that changed
 
