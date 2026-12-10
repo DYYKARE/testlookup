@@ -50,12 +50,13 @@ describe('ChartResponsive', () => {
     expect(outer.style.height).toBe('900px')
     const inner = outer.firstElementChild as HTMLElement
     // Laid out 11/15 as wide and at the layout height …
-    expect(parseFloat(inner.style.width)).toBeCloseTo((100 * 11) / 15, 6)
+    expect(parseFloat(inner.style.width)).toBeCloseTo((100 * 11) / 15, 3)
     expect(inner.style.height).toBe('660px')
     expect(inner.querySelector('[data-container-height]')?.getAttribute('data-container-height')).toBe('660')
     // … then scaled from its top-left corner: 11 px text reads at 15 px.
-    expect(inner.style.transform).toBe(`scale(${PRESENTATION_SCALE})`)
-    expect(inner.style.transformOrigin).toBe('0 0')
+    // (The factor is read back rounded, so compare the number.)
+    expect(Number(/^scale\((.+)\)$/.exec(inner.style.transform)?.[1])).toBeCloseTo(PRESENTATION_SCALE, 4)
+    expect(inner.style.transformOrigin).toBe('0px 0px')
   })
 })
 

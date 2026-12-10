@@ -1874,11 +1874,11 @@ describe('FailureAnalysisPage — Wave 3', () => {
       const heading = await renderWithCategories()
       const card = grid(heading)
       expect(card).toHaveAttribute('data-category-layout', 'stacked')
-      expect(card.style.gridTemplateColumns).toBe('minmax(0, 1fr)')
+      expect(card.style.gridTemplateColumns).toBe('minmax(0px, 1fr)')
       const rows = within(card).getAllByRole('row')
       expect(rows).toHaveLength(6)
       for (const row of rows) {
-        expect(row.style.gridTemplateColumns).toBe('minmax(0, 1fr) 56px 56px')
+        expect(row.style.gridTemplateColumns).toBe('minmax(0px, 1fr) 56px 56px')
         expect((row.firstElementChild as HTMLElement).style.gridColumn).toBe('1 / -1')
       }
       expect(screen.getByRole('row', { name: 'Assertion / product: 78% (21 of 27)' })).toHaveTextContent('Assertion / product')

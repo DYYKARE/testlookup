@@ -169,7 +169,7 @@ describe('/releases: a release opens beside the list', () => {
     await card(/^Checkout 2\.5 2\.5\.0/)
     // Closed: the cards beside the 340 px rail, exactly the old body grid.
     expect(row()).toHaveAttribute('data-master-detail', 'list')
-    expect(row().style.gridTemplateColumns).toBe('minmax(0, 1fr) 340px')
+    expect(row().style.gridTemplateColumns).toBe('minmax(0px, 1fr) 340px')
     expect(screen.getByRole('heading', { name: 'Due this week' })).toBeInTheDocument()
     expect(svc.get).not.toHaveBeenCalled()
 
@@ -180,7 +180,7 @@ describe('/releases: a release opens beside the list', () => {
     expect(document.querySelector('[aria-modal]')).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(row()).toHaveAttribute('data-master-detail', 'split')
-    expect(row().style.gridTemplateColumns).toBe('minmax(0, 1fr) minmax(440px, 46%)')
+    expect(row().style.gridTemplateColumns).toBe('minmax(0px, 1fr) minmax(440px, 46%)')
     expect(row().contains(opened)).toBe(true)
     expect((document.querySelector('[data-primary]') as HTMLElement).contains(opened)).toBe(false)
     expect(screen.queryByRole('heading', { name: 'Due this week' })).toBeNull()

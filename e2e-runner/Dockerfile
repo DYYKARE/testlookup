@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/playwright:v1.64.1-noble@sha256:ee15712262f017b8157421b212b12099146645f44b1bc5c0514cbbe6a229b1d0 AS ubuntu-packages
+FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5 AS ubuntu-packages
 ARG OS_PATCH_DAY=unset
 ARG UBUNTU_ARCHIVE_HOST=archive.ubuntu.com
 # The hosted build must receive complete signed indexes, including security updates.
@@ -25,7 +25,7 @@ RUN python3 e2e-runner/reporters/prepare.py java
 
 FROM ubuntu-packages
 WORKDIR /release
-RUN test "$(node --version)" = v26.13.0 && test "$(python3 --version)" = "Python 3.12.3" \
+RUN test "$(node --version)" = v26.14.0 && test "$(python3 --version)" = "Python 3.12.3" \
     && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 upgrade -y \
     && apt-get install -o Acquire::Retries=3 --no-install-recommends -y python3-venv openjdk-17-jre-headless xvfb xauth libgtk-3-0 libnotify4 libxtst6 \
     && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/release-venv

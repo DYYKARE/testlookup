@@ -274,7 +274,7 @@ describe('AgentConfigPanel', () => {
     expect(summary.querySelector('[data-invalid-config]')).toBeNull()
     const invalid = triage.querySelector('[data-invalid-config]') as HTMLElement
     expect(invalid).toHaveTextContent('Triage')
-    expect(invalid).toHaveStyle({ color: 'var(--gate-no-go)' })
+    expect(invalid.style.color).toBe('var(--gate-no-go)')
     expect(triage).toHaveTextContent('Triagev2')
   })
 })

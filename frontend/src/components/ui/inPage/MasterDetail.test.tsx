@@ -51,7 +51,7 @@ describe('MasterDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open item' }))
     expect(row()).toHaveAttribute('data-master-detail', 'split')
     expect(row().className).toBe('grid gap-4 items-start')
-    expect(row().style.gridTemplateColumns).toBe('minmax(0, 1fr) minmax(440px, 46%)')
+    expect(row().style.gridTemplateColumns).toBe('minmax(0px, 1fr) minmax(440px, 46%)')
     expect(DETAIL_TRACK).toBe('minmax(440px, 46%)')
     expect(screen.getByRole('complementary', { name: 'Item' })).toBeInTheDocument()
     // The detail follows the list.
@@ -93,20 +93,20 @@ describe('MasterDetail', () => {
 
   it('takes a custom detail track', () => {
     render(<MasterDetail list={<p>rows</p>} detail={<aside aria-label="x" />} detailTrack="minmax(480px, 50%)" />)
-    expect(row().style.gridTemplateColumns).toBe('minmax(0, 1fr) minmax(480px, 50%)')
+    expect(row().style.gridTemplateColumns).toBe('minmax(0px, 1fr) minmax(480px, 50%)')
   })
 
   it('with a rail: closed renders it in its track; open folds it and the detail takes its column', () => {
     render(<Host rail />)
     expect(row().className).toBe('grid gap-[18px]')
-    expect(row().style.gridTemplateColumns).toBe('minmax(0, 1fr) 340px')
+    expect(row().style.gridTemplateColumns).toBe('minmax(0px, 1fr) 340px')
     expect(screen.getByTestId('rail')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open item' }))
     expect(screen.queryByTestId('rail')).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Due this week' })).toBeNull()
     expect(row().className).toBe('grid gap-[18px] items-start')
-    expect(row().style.gridTemplateColumns).toBe('minmax(0, 1fr) minmax(440px, 46%)')
+    expect(row().style.gridTemplateColumns).toBe('minmax(0px, 1fr) minmax(440px, 46%)')
 
     fireEvent.click(screen.getByRole('button', { name: 'Close item' }))
     expect(screen.getByTestId('rail')).toBeInTheDocument()

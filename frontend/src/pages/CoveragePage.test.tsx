@@ -764,8 +764,8 @@ describe('CoveragePage — Wave 3 sections (VIZ-502 / 501)', () => {
 
   // X2-3: below 768 px the breakdown and the gaps get the whole width; from 768 px the desktop's 1.65 : 1.
   it.each([
-    [false, 'minmax(0, 1fr)'],
-    [true, 'minmax(0, 1.65fr) minmax(0, 1fr)'],
+    [false, 'minmax(0px, 1fr)'],
+    [true, 'minmax(0px, 1.65fr) minmax(0px, 1fr)'],
   ])('body grid at min-width 768 = %s: %s', async (wide, columns) => {
     stubViewportWide(wide)
     onTestFinished(() => {
@@ -904,7 +904,7 @@ describe('CoveragePage — suite breakdown fit (W3 C0 BEFORE notes 1 and 2)', ()
     ])
     const rows = [...container.querySelectorAll('[role="row"]')] as HTMLElement[]
     const grid = rows[0].parentElement as HTMLElement
-    expect(grid.style.gridTemplateColumns).toBe('fit-content(240px) minmax(0, 1fr) 64px 76px')
+    expect(grid.style.gridTemplateColumns).toBe('fit-content(240px) minmax(0px, 1fr) 64px 76px')
     for (const row of rows) {
       expect(row.parentElement).toBe(grid)
       expect(row.style.gridTemplateColumns).toBe('subgrid')
@@ -927,7 +927,7 @@ describe('CoveragePage — suite breakdown fit (W3 C0 BEFORE notes 1 and 2)', ()
     const card = container.querySelector('section[aria-label="Suite coverage breakdown"]') as HTMLElement
     const grid = card.querySelector('[data-suite-rows]') as HTMLElement
     // 160 + 16 + bar + 16 + 76: at 360 px the bar is 92 px (it was 0 px in a 322 px card, and a row 348 px wide).
-    expect(grid.style.gridTemplateColumns).toBe('fit-content(160px) minmax(0, 1fr) 76px')
+    expect(grid.style.gridTemplateColumns).toBe('fit-content(160px) minmax(0px, 1fr) 76px')
     const rows = within(card).getAllByRole('row')
     for (const row of rows) {
       expect(within(row).getAllByRole('cell')).toHaveLength(3)
@@ -951,7 +951,7 @@ describe('CoveragePage — suite breakdown fit (W3 C0 BEFORE notes 1 and 2)', ()
       const card = container.querySelector('section[aria-label="Suite coverage breakdown"]') as HTMLElement
       const grid = card.querySelector('[data-suite-rows]') as HTMLElement
       // The bar takes everything the pass rate leaves: no fixed 160 px name column beside it.
-      expect(grid.style.gridTemplateColumns).toBe('minmax(0, 1fr) 76px')
+      expect(grid.style.gridTemplateColumns).toBe('minmax(0px, 1fr) 76px')
       for (const row of within(card).getAllByRole('row')) {
         expect(within(row).getAllByRole('cell')).toHaveLength(3)
         expect(nameCell(row).style.gridColumn).toBe('1 / -1')
@@ -971,7 +971,7 @@ describe('CoveragePage — suite breakdown fit (W3 C0 BEFORE notes 1 and 2)', ()
       barWidth = 200
       const { container } = await renderSuites([{ suite_name: 'Auth', passed: 610, failed: 38, skipped: 12 }])
       const grid = container.querySelector('[data-suite-rows]') as HTMLElement
-      expect(grid.style.gridTemplateColumns).toBe('fit-content(240px) minmax(0, 1fr) 64px 76px')
+      expect(grid.style.gridTemplateColumns).toBe('fit-content(240px) minmax(0px, 1fr) 64px 76px')
       expect(within(grid).getAllByRole('cell')).toHaveLength(4)
       expect(within(grid).getByText('660 runs')).toBeInTheDocument()
       expect(nameCell(within(grid).getByRole('row')).style.minWidth).toBe('160px')
@@ -981,7 +981,7 @@ describe('CoveragePage — suite breakdown fit (W3 C0 BEFORE notes 1 and 2)', ()
     gridWidth = 320
     const { container } = await renderSuites(SUITES_TWO)
     expect((container.querySelector('[data-suite-rows]') as HTMLElement).style.gridTemplateColumns).toBe(
-      'fit-content(160px) minmax(0, 1fr) 76px',
+      'fit-content(160px) minmax(0px, 1fr) 76px',
     )
   })
 
@@ -1399,7 +1399,7 @@ describe('CoveragePage P3: the page template', () => {
     ])
     const table = within(container.querySelector('[data-primary]') as HTMLElement).getByRole('table', { name: 'Suites' })
     // A fifth column, only because a suite has a gap.
-    expect((table as HTMLElement).style.gridTemplateColumns).toBe('fit-content(240px) minmax(0, 1fr) 64px 76px auto')
+    expect((table as HTMLElement).style.gridTemplateColumns).toBe('fit-content(240px) minmax(0px, 1fr) 64px 76px auto')
     const flagOf = (name: RegExp) => {
       const row = within(table).getByRole('row', { name })
       expect(within(row).getAllByRole('cell')).toHaveLength(5)
@@ -1417,7 +1417,7 @@ describe('CoveragePage P3: the page template', () => {
   it('draws no gap column when no suite has a gap', async () => {
     const { container } = await renderAt('/coverage')
     const table = within(container.querySelector('[data-primary]') as HTMLElement).getByRole('table', { name: 'Suites' }) as HTMLElement
-    expect(table.style.gridTemplateColumns).toBe('fit-content(240px) minmax(0, 1fr) 64px 76px')
+    expect(table.style.gridTemplateColumns).toBe('fit-content(240px) minmax(0px, 1fr) 64px 76px')
     expect(table.querySelector('[data-suite-gap]')).toBeNull()
   })
 

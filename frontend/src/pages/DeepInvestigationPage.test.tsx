@@ -152,6 +152,17 @@ vi.mock('@/hooks/useDecisionTrail', () => ({
   })),
 }))
 
+/**
+ * The ink an element is drawn in, as the page declares it: its own inline colour, or the nearest ancestor's
+ * (colour inherits). No stylesheet is loaded here, so the computed colour of a `var()` token resolves to nothing.
+ */
+function declaredInk(el: HTMLElement): string {
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    if (node.style.color) return node.style.color
+  }
+  return ''
+}
+
 describe('DeepInvestigationPage', () => {
   it('renders the verdict, evidence sources, spend and model routing (and no workflow ribbon)', async () => {
     const { useFailureClusters, useDeepFindings, usePipelineStatus } = await import('@/hooks/useDeepInvestigation')
@@ -408,7 +419,7 @@ describe('InvestigationKpiStrip — glyphs from real numbers only', () => {
     expect(likely).not.toHaveTextContent('0.00')
     // "Avg cluster confidence" says "—" in the neutral tone: not measured is not a bad reading.
     const value = within(kpiCell('Avg cluster confidence')).getByText('—')
-    expect(value).toHaveStyle({ color: 'var(--color-text)' })
+    expect(declaredInk(value)).toBe('var(--color-text)')
   })
 
   it('gauges the average confidence on 0-1 against the 0.7 target, toned by the KPI bands', () => {
@@ -705,7 +716,7 @@ describe('DeepInvestigationPage — only what it really does', () => {
     const avg = kpi('Avg cluster confidence')
     expect(avg).toHaveTextContent('no proposed cluster has a score')
     expect(avg).not.toHaveTextContent(/\d\.\d{2}/)
-    expect(within(avg).getByText('—')).toHaveStyle({ color: 'var(--color-text)' })
+    expect(declaredInk(within(avg).getByText('—'))).toBe('var(--color-text)')
     expect(within(avg).queryByRole('meter')).toBeNull()
     expect(kpi('Likely clusters')).toHaveTextContent('last analysis · conf —')
     // W14 AGT-07: the Pre-scan facet is the server's error-signature pre-scan, not the clusters relabelled.

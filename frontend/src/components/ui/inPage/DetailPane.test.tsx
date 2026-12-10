@@ -30,7 +30,8 @@ describe('DetailPane', () => {
     expect(aside).toHaveAttribute('data-case-panel', '')
     expect(aside).toHaveAttribute('data-expanded', 'false')
     expect(aside.className).toBe('sticky top-3 flex flex-col rounded-xl overflow-hidden')
-    expect(aside.style.maxHeight).toBe('calc(100vh - 96px)')
+    // `calc(100vh - 96px)`, as the DOM reads it back.
+    expect(aside.style.maxHeight).toBe('calc(-96px + 100vh)')
     expect(screen.getByRole('heading', { level: 2, name: '2026.11' })).toHaveAttribute('id', 'tm-case-detail-title')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.querySelector('[aria-modal]')).toBeNull()

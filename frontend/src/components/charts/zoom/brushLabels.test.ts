@@ -37,8 +37,12 @@ const NONE = { left: 0, right: 0 }
 
 describe('brushLabelsFit — measured in the row’s own font', () => {
   it('asks for the computed weight, size and family', () => {
-    brushLabelsFit(row(500, { fontWeight: '600', fontSize: '14px', fontFamily: '"DejaVu Sans", sans-serif' }), ['Sep 5', 'All 14 days', 'Sep 18'], NONE)
-    expect(new Set(measure.fonts)).toEqual(new Set(['600 14px "DejaVu Sans", sans-serif']))
+    const el = row(500, { fontWeight: '600', fontSize: '14px', fontFamily: '"DejaVu Sans", sans-serif' })
+    brushLabelsFit(el, ['Sep 5', 'All 14 days', 'Sep 18'], NONE)
+    // The family as the computed style spells it: a quoted name can be read back without its quotes.
+    const family = getComputedStyle(el).fontFamily
+    expect(family).toContain('DejaVu Sans')
+    expect(new Set(measure.fonts)).toEqual(new Set([`600 14px ${family}`]))
     expect(measure.fonts).toHaveLength(3)
   })
 

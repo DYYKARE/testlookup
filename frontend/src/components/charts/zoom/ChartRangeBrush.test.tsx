@@ -280,8 +280,11 @@ describe('ChartRangeBrush — pointer', () => {
     expect(end().className).toContain('translate-x-0')
     expect(`${start().className} ${end().className}`).not.toContain('-translate-x-1/2')
     // The start handle's right edge is the start of day 9; the end handle's left edge is the end of day 9.
-    expect(start().style.left).toBe(`${(9 / 30) * 100}%`)
-    expect(end().style.left).toBe(`${(10 / 30) * 100}%`)
+    // A percentage is read back rounded (33.3333%), so compare the number.
+    expect(start().style.left).toMatch(/%$/)
+    expect(parseFloat(start().style.left)).toBeCloseTo((9 / 30) * 100, 3)
+    expect(end().style.left).toMatch(/%$/)
+    expect(parseFloat(end().style.left)).toBeCloseTo((10 / 30) * 100, 3)
   })
 
   // Review N8: every aria value of a handle comes from the range SHOWN.

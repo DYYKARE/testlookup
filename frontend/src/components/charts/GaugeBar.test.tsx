@@ -70,7 +70,7 @@ describe('GaugeBar — not measured', () => {
     // A shape, not a shade: the unmeasured edge is dashed, the measured one solid.
     expect(noneTrack?.getAttribute('data-gauge-track-edge')).toBe('dashed')
     expect(noneTrack?.className).toContain('border-dashed')
-    expect(noneTrack?.style.background).toBe('transparent')
+    expect(noneTrack?.style.backgroundColor).toBe('transparent')
     expect(zeroTrack?.getAttribute('data-gauge-track-edge')).toBe('inset')
     expect(zeroTrack?.className).not.toContain('border-dashed')
     expect(zeroTrack?.style.background).toBe('var(--color-bg-secondary)')

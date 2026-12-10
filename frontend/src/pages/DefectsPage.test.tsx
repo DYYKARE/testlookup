@@ -1130,7 +1130,7 @@ describe('DefectsPage — the Owner column and the Ownership dimension (DEF-02)'
       expect(tile, label).toHaveTextContent(`${label}${pct}${score}`)
     }
     const grid = within(details).getByText('P0 throughput').closest('.grid') as HTMLElement
-    expect(grid.style.gridTemplateColumns).toBe('repeat(4, minmax(0, 1fr))')
+    expect(grid.style.gridTemplateColumns).toBe('repeat(4, minmax(0px, 1fr))')
     expect(details).toHaveTextContent(
       "Ownership counts open defects with an assignee or a team (their own, or one the project's ownership rules give them).",
     )
