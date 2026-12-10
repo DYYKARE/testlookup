@@ -57,7 +57,10 @@ const SLACK_PREF = {
   events: ['run_failed', 'test.newly_failing'],
   failure_rate_threshold: 80,
   email_override: null,
-  slack_webhook_url: 'https://hooks.slack.com/services/T000/B000/xyz',
+  // The server never returns the URL: it says a webhook is saved, and for which host.
+  slack_webhook_url: null,
+  slack_webhook_set: true,
+  slack_webhook_host: 'hooks.slack.com',
   teams_webhook_url: null,
   created_at: '2026-09-01T00:00:00Z',
   updated_at: null,
@@ -195,9 +198,11 @@ test('/settings/my-notifications holds the personal preferences, two columns, an
   const { api, errors } = await openRollout(page, '/settings/my-notifications', { handlers: handlers(), ready })
   await expect(ready(page)).toHaveText('My notifications')
   await expect(page.locator('[data-settings-item="my-notifications"]')).toHaveAttribute('aria-current', 'page')
-  // The stored Slack preference opens with its webhook; target and threshold share a row.
+  // The stored Slack preference says its webhook is saved and for which host, and never shows the address;
+  // target and threshold share a row.
   const slack = page.locator('[data-channel-card="slack"]')
-  await expect(slack.getByLabel('Webhook URL')).toHaveValue('https://hooks.slack.com/services/T000/B000/xyz')
+  await expect(slack.getByLabel('Webhook URL')).toHaveValue('')
+  await expect(slack.getByTestId('slack-webhook-saved')).toContainText('A webhook is saved for hooks.slack.com')
   await networkQuiet(page, api)
   await logHeight(page, '/settings/my-notifications')
   const target = await slack.getByLabel('Webhook URL').boundingBox()
