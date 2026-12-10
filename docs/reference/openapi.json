@@ -33546,6 +33546,11 @@
             ],
             "title": "Description"
           },
+          "discard_raw_uploads": {
+            "default": false,
+            "title": "Discard Raw Uploads",
+            "type": "boolean"
+          },
           "end_date": {
             "anyOf": [
               {
@@ -33839,6 +33844,17 @@
               }
             ],
             "title": "Description"
+          },
+          "discard_raw_uploads": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discard Raw Uploads"
           },
           "end_date": {
             "anyOf": [

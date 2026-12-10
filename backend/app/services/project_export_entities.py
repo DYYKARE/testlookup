@@ -469,6 +469,7 @@ PROJECT_ROW_COLUMNS: tuple[str, ...] = (
     "component_owner_map", "source_roots", "start_date", "end_date", "tags",
     "allow_unreviewed_distribution", "require_case_review", "automation_target_pct",
     "cluster_epic_suggestions",     # W36 STRAT-03 (0255): a setting; the epics it led to stay behind (EXCLUDED)
+    "discard_raw_uploads",          # 0272: a setting; an imported project keeps the choice
 )
 
 #: Project-scoped tables that do NOT travel → one EXCLUSION_REASONS key each. (W30: the former

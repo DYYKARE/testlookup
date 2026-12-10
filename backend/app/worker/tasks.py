@@ -1640,9 +1640,13 @@ def ingest_uploaded_file(
 
         # Archive the raw upload for audit/replay (MRU-9) — off the request path,
         # before parsing, so even a parse failure leaves the original recoverable.
-        archive_prefix = await _archive_raw_upload(
-            file_content, file_format, file_name, project_id, run_id,
-        )
+        # A project may choose to keep no copy of the original
+        # (projects.discard_raw_uploads): the file is parsed and not stored.
+        archive_prefix = None
+        if not await _project_discards_raw_uploads(project_id):
+            archive_prefix = await _archive_raw_upload(
+                file_content, file_format, file_name, project_id, run_id,
+            )
 
         # Parse — any parser exception or an empty result is a user-fixable
         # problem, surfaced as a failed status rather than a silent empty run.
@@ -1956,6 +1960,33 @@ def _parse_archive(
             "supported report (JUnit/TestNG XML, or Allure/Playwright/Cypress JSON)."
         )
     return results, timings
+
+
+async def _project_discards_raw_uploads(project_id: str) -> bool:
+    """Whether the project chose to keep no copy of uploaded report files.
+
+    When the setting cannot be read the original is NOT stored: a project that
+    opted out must not get an unredacted copy kept because of a database blip,
+    and the ingest itself does not need the archive.
+    """
+    import uuid as _uuid_mod
+
+    from sqlalchemy import select
+
+    from app.db.postgres import AsyncSessionLocal
+    from app.models.postgres import Project
+
+    try:
+        async with AsyncSessionLocal() as db:
+            value = (
+                await db.execute(
+                    select(Project.discard_raw_uploads).where(Project.id == _uuid_mod.UUID(str(project_id)))
+                )
+            ).scalar_one_or_none()
+    except Exception as exc:  # noqa: BLE001 - see the docstring: fail towards not storing
+        logger.warning("upload_raw_archive_setting_unreadable project=%s error=%s", project_id, type(exc).__name__)
+        return True
+    return value is True
 
 
 async def _archive_raw_upload(

@@ -395,6 +395,12 @@ class Project(Base):
     cluster_epic_suggestions: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False, server_default=text("false")
     )
+    # Migration 0272: keep no byte-exact copy of an uploaded report file under
+    # ``uploads/<project>/<run>/`` (the worker parses it and discards it).
+    # Default off: the original is archived for audit and replay, as before.
+    discard_raw_uploads: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
 

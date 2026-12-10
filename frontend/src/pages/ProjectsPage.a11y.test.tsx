@@ -385,3 +385,47 @@ describe('Edit Project cluster epic opt-in (W36)', () => {
     expect(projectsService.update).toHaveBeenCalledWith(OPTED_IN.id, { cluster_epic_suggestions: false })
   })
 })
+
+// ── Edit Project's "Do not keep uploaded report files" (migration 0272; opt-in, default off) ──
+
+describe('Edit Project raw-upload opt-out', () => {
+  const LABEL = 'Do not keep uploaded report files'
+  const OPTED_OUT = { ...OTHER, discard_raw_uploads: true }
+
+  afterEach(() => {
+    storeState.refreshProjects.mockImplementation(async () => [])
+    vi.mocked(projectsService.update).mockClear()
+  })
+
+  async function openEdit(projects: unknown[], name: string) {
+    storeState.refreshProjects.mockImplementation(async () => projects as never[])
+    render(<ProjectsPage />)
+    await screen.findByText(name)
+    const card = screen.getByText(name, { selector: 'p' }).closest('.card') as HTMLElement
+    fireEvent.click(within(card).getByTitle('Edit'))
+    return screen.getByRole('region', { name: 'Edit Project' })
+  }
+
+  it('says what is lost, reads the saved choice, and is left out of an untouched PUT', async () => {
+    const section = await openEdit([LEGACY, OPTED_OUT], OPTED_OUT.name)
+    const box = within(section).getByLabelText(LABEL) as HTMLInputElement
+    expect(box.type).toBe('checkbox')
+    expect(box).toBeChecked()
+    expect(box).toHaveAccessibleDescription(expect.stringContaining('the original file is not'))
+
+    fireEvent.change(within(section).getByLabelText('Description'), { target: { value: 'Payments' } })
+    fireEvent.click(within(section).getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(projectsService.update).toHaveBeenCalledTimes(1))
+    expect(projectsService.update).toHaveBeenCalledWith(OPTED_OUT.id, { description: 'Payments' })
+  })
+
+  it('a project without the field reads unticked; ticking it sends exactly discard_raw_uploads: true', async () => {
+    const section = await openEdit([LEGACY, OTHER], LEGACY.name)
+    const box = within(section).getByLabelText(LABEL)
+    expect(box).not.toBeChecked()
+    fireEvent.click(box)
+    fireEvent.click(within(section).getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(projectsService.update).toHaveBeenCalledTimes(1))
+    expect(projectsService.update).toHaveBeenCalledWith(LEGACY.id, { discard_raw_uploads: true })
+  })
+})

@@ -35999,6 +35999,11 @@ These are the full generated JSON Schema definitions, including required fields,
       ],
       "title": "Description"
     },
+    "discard_raw_uploads": {
+      "default": false,
+      "title": "Discard Raw Uploads",
+      "type": "boolean"
+    },
     "end_date": {
       "anyOf": [
         {
@@ -36307,6 +36312,17 @@ These are the full generated JSON Schema definitions, including required fields,
         }
       ],
       "title": "Description"
+    },
+    "discard_raw_uploads": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Discard Raw Uploads"
     },
     "end_date": {
       "anyOf": [
