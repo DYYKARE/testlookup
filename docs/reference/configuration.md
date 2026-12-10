@@ -310,5 +310,6 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `METRICS_TOKEN` | `str` | `''` |
 | `METRICS_TOKEN_FILE` | `str` | `''` |
 | `API_DOCS_ENABLED` | `bool` | `True` |
+| `SECURITY_BASELINE` | `Literal['off', 'strict']` | `'off'` |
 | `LOG_LEVEL` | `str` | `'INFO'` |
 | `LOG_FORMAT` | `Literal['json', 'text']` | `'json'` |

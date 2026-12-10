@@ -139,6 +139,17 @@ async def get_smtp_config(
     )
 
 
+@router.get("/security-posture")
+async def read_security_posture(
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
+) -> dict:
+    """The graded security-configuration report (ADMIN). Names settings, never their values."""
+    from app.core import security_posture
+    from app.core.config import settings as _settings
+
+    return security_posture.report(_settings)
+
+
 @router.put("/smtp", response_model=SmtpConfigRead)
 async def update_smtp_config(
     payload: SmtpConfigUpdate,

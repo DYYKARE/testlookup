@@ -1077,6 +1077,13 @@ class Settings(BaseSettings):
     # The API reference (/api-docs, /api-docs/redoc, /api-docs/openapi.json).
     # false turns all three routes off.
     API_DOCS_ENABLED: bool = True
+    # "strict" makes the process refuse to start on the configuration faults
+    # listed in app/core/security_posture.py (development mode, open API
+    # documentation in production, fail-open revocation, development sign-in
+    # shortcuts). "off" (the default) only reports them, in the start-up log
+    # and at GET /api/v1/settings/security-posture, so an upgrade never stops
+    # an install that started yesterday.
+    SECURITY_BASELINE: Literal["off", "strict"] = "off"
 
     # ── Logging ───────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"

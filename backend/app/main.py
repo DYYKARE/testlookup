@@ -181,6 +181,19 @@ async def lifespan(app: FastAPI):
     if development_refusal:
         raise RuntimeError(development_refusal)
 
+    # The graded configuration report: its counts in the log on every start,
+    # and a refusal only when the operator asked for the strict baseline.
+    from app.core import security_posture
+
+    posture = security_posture.report(settings)
+    logger.info("security_posture", baseline=posture["baseline"], **posture["summary"])
+    refused = security_posture.strict_refusals(settings)
+    if refused:
+        raise RuntimeError(
+            "Refusing to start: SECURITY_BASELINE=strict and "
+            + "; ".join(f"{c.id}: {c.summary}" for c in refused)
+        )
+
     if settings.APP_ENV == "production":
         capacity = await verify_server_connection_budget()
         logger.info("PostgreSQL fleet connection budget verified", **capacity)

@@ -614,6 +614,7 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | GET | `/api/v1/settings/scim-delete-action` | Get Scim Delete Action | [Settings](api/settings.md) |
 | PUT | `/api/v1/settings/scim-delete-action` | Update Scim Delete Action | [Settings](api/settings.md) |
 | GET | `/api/v1/settings/secret-providers` | Get Secret Providers | [Secret providers](api/secret-providers.md) |
+| GET | `/api/v1/settings/security-posture` | Read Security Posture | [Settings](api/settings.md) |
 | GET | `/api/v1/settings/smtp` | Get Smtp Config | [Settings](api/settings.md) |
 | PUT | `/api/v1/settings/smtp` | Update Smtp Config | [Settings](api/settings.md) |
 | POST | `/api/v1/settings/smtp/test` | Test Smtp Config | [Settings](api/settings.md) |
@@ -776,4 +777,4 @@ This indexes every OpenAPI HTTP operation. Exact parameters, body schemas and de
 | POST | `/webhooks/minio` | Minio Webhook | [Webhooks](api/webhooks.md) |
 | POST | `/ws/events/{run_id}` | Ingest Live Event | [Live Reporting](api/live-reporting.md) |
 
-Total: **767 HTTP operations**, **649 paths**, **94 domain pages**.
+Total: **768 HTTP operations**, **650 paths**, **94 domain pages**.

@@ -108,6 +108,7 @@
  "GET /api/v1/settings/review-gate": ["ADMIN"],
  "GET /api/v1/settings/scim-delete-action": ["ADMIN"],
  "GET /api/v1/settings/secret-providers": ["ADMIN"],
+ "GET /api/v1/settings/security-posture": ["ADMIN"],
  "GET /api/v1/settings/smtp": ["QA_LEAD", "ADMIN"],
  "GET /api/v1/settings/storage": ["QA_LEAD", "ADMIN"],
  "GET /api/v1/sso/configs": ["ADMIN"],
