@@ -1077,6 +1077,13 @@ class Settings(BaseSettings):
     # The API reference (/api-docs, /api-docs/redoc, /api-docs/openapi.json).
     # false turns all three routes off.
     API_DOCS_ENABLED: bool = True
+    # A directory OUTSIDE what backup and restore touch (a host path or a
+    # volume of its own). When set, each completed erasure leaves a small
+    # file there (ids and a time, nothing else); after a database restore the
+    # hourly maintenance task locks out every account the ledger says was
+    # erased but the restored database shows as not. Empty (the default): no
+    # ledger is kept and a restore silently brings erased people back.
+    ERASURE_LEDGER_DIR: str = ""
     # "strict" makes the process refuse to start on the configuration faults
     # listed in app/core/security_posture.py (development mode, open API
     # documentation in production, fail-open revocation, development sign-in

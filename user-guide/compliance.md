@@ -230,6 +230,18 @@ To scrub a person:
 4. **Lines that carry only the user id need no change** once the account is erased. In the product, the id then leads to "Erased user"; the stored name stays only on the audit surfaces, for administrators. If your own records map the id back to the person (an identity provider's logs, a proxy's logs), those records are in scope too.
 5. **Backups and log archives** follow your backup policy, not this step.
 
+#### After restoring a backup
+
+A backup taken before an erasure still holds that person. Restoring it brings them back, with a working account, and the restored database has no record that they were erased.
+
+Set `ERASURE_LEDGER_DIR` to a directory that backup and restore do not touch (a host path, or a volume of its own that is mounted into the worker and backend containers). Each completed erasure then leaves one small file there with the account's id, the job's id and the time, and nothing else. After a restore:
+
+1. Within the hour, the maintenance task locks out every account the ledger lists as erased and the restored database does not: the account is deactivated and its sessions and API keys are revoked. Each lock-out writes a `subject_erasure_replay_lockout` row to the access audit log and an `erasure_ledger_accounts_restored` error to the application log.
+2. Run `python -m app.services.erasure_ledger` in the backend container to list those accounts. It exits with status 1 while any remain.
+3. Erase each of them again from **Settings → Users**.
+
+Without the setting no ledger is kept, and you have to track erasures made since the backup yourself.
+
 Answering the request is your process: the product sends no mail.
 
 ---
