@@ -2222,8 +2222,10 @@ class NotificationPreference(Base):
     failure_rate_threshold: Mapped[Optional[float]] = mapped_column(Float, default=80.0)
     # Channel-specific overrides (if None, falls back to global settings)
     email_override: Mapped[Optional[str]] = mapped_column(String(255))
-    slack_webhook_url: Mapped[Optional[str]] = mapped_column(String(2000))
-    teams_webhook_url: Mapped[Optional[str]] = mapped_column(String(2000))
+    # Sealed at rest (``enc:v1:<Fernet token>``, migration 0270): read and
+    # write them through ``services/notification_webhook_secret.py``.
+    slack_webhook_url: Mapped[Optional[str]] = mapped_column(Text)
+    teams_webhook_url: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
 

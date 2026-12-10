@@ -35,8 +35,14 @@ export interface NotificationPreference {
   events: NotificationEventType[]
   failure_rate_threshold: number
   email_override: string | null
+  /** Always null: a webhook URL is a credential and is never returned. */
   slack_webhook_url: string | null
   teams_webhook_url: string | null
+  /** Whether a personal webhook is saved, and the host it points at. */
+  slack_webhook_set?: boolean
+  teams_webhook_set?: boolean
+  slack_webhook_host?: string | null
+  teams_webhook_host?: string | null
   created_at: string
   updated_at: string | null
 }
@@ -48,6 +54,7 @@ export interface NotificationPreferencePayload {
   events: NotificationEventType[]
   failure_rate_threshold: number
   email_override?: string | null
+  /** null keeps the saved webhook, '' removes it, a URL replaces it. */
   slack_webhook_url?: string | null
   teams_webhook_url?: string | null
 }

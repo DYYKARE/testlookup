@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MyNotificationsPage from './MyNotificationsPage'
 import { invalidateNotifications } from '@/hooks/useNotifications'
+import { notificationService } from '@/services/notificationService'
 import type { NotificationPreference } from '@/types/notifications'
 import { ALL_PROJECTS_ID, useProjectStore } from '@/store/projectStore'
 import { useAuthStore } from '@/store/authStore'
@@ -70,10 +71,19 @@ const SLACK_PREF: NotificationPreference = {
   failure_rate_threshold: 80,
   project_id: null,
   email_override: null,
-  slack_webhook_url: 'https://hooks.slack.com/services/T/B/x',
+  // The server never returns the URL: it says a webhook is saved, and its host.
+  slack_webhook_url: null,
   teams_webhook_url: null,
+  slack_webhook_set: true,
+  slack_webhook_host: 'hooks.slack.com',
   created_at: '2026-10-01T00:00:00Z',
   updated_at: null,
+}
+
+/** The Slack webhook value of the most recent save. */
+function lastSavedWebhook(): string | null | undefined {
+  const calls = vi.mocked(notificationService.updatePreference).mock.calls
+  return calls[calls.length - 1]?.[1].slack_webhook_url
 }
 
 function renderPage() {
@@ -117,7 +127,7 @@ describe('MyNotificationsPage', () => {
     const grid = card.querySelector('[data-form-grid]') as HTMLElement
     expect(grid.className).toContain('xl:grid-cols-2')
     // The webhook and the threshold are the grid's two cells; the event list keeps the full width.
-    expect(within(grid).getByLabelText('Webhook URL')).toHaveValue('https://hooks.slack.com/services/T/B/x')
+    expect(within(grid).getByLabelText('Webhook URL')).toHaveValue('')
     expect(within(grid).getByLabelText(/High failure rate threshold/)).toBeInTheDocument()
     expect(within(grid).queryByText('Notify me when')).toBeNull()
     expect(within(card).getByText('Notify me when')).toBeInTheDocument()
@@ -134,9 +144,39 @@ describe('MyNotificationsPage', () => {
   })
 
   it('says a blank Slack or Teams webhook goes to the shared channel', () => {
-    prefs.data = [SLACK_PREF]
+    prefs.data = [{ ...SLACK_PREF, slack_webhook_set: false, slack_webhook_host: null }]
     renderPage()
     expect(screen.getByLabelText('Webhook URL')).toHaveAttribute('placeholder', expect.stringContaining('shared Slack channel'))
+  })
+
+  it('shows that a webhook is saved and for which host, never its address', () => {
+    prefs.data = [SLACK_PREF]
+    renderPage()
+    expect(screen.getByLabelText('Webhook URL')).toHaveValue('')
+    expect(screen.getByTestId('slack-webhook-saved')).toHaveTextContent('A webhook is saved for hooks.slack.com')
+  })
+
+  it('saving without touching the field keeps the saved webhook', async () => {
+    prefs.data = [SLACK_PREF]
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await waitFor(() => expect(notificationService.updatePreference).toHaveBeenCalled())
+    expect(lastSavedWebhook()).toBeNull()
+  })
+
+  it('"Remove it" sends an empty value, and a typed URL replaces the saved one', async () => {
+    prefs.data = [SLACK_PREF]
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove it' }))
+    expect(screen.getByTestId('slack-webhook-saved')).toHaveTextContent('will be removed when you save')
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await waitFor(() => expect(notificationService.updatePreference).toHaveBeenCalled())
+    expect(lastSavedWebhook()).toBe('')
+
+    fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'https://hooks.slack.com/services/T/B/new' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await waitFor(() => expect(notificationService.updatePreference).toHaveBeenCalledTimes(2))
+    expect(lastSavedWebhook()).toBe('https://hooks.slack.com/services/T/B/new')
   })
 
   it('a failed read says so, instead of three empty channel cards to fill in again', () => {
@@ -155,7 +195,7 @@ describe('MyNotificationsPage', () => {
 const P = '00000000-0000-4000-8000-000000000001'
 
 function pref(channel: NotificationPreference['channel'], events: NotificationPreference['events']): NotificationPreference {
-  return { ...SLACK_PREF, id: `pref-${channel}`, channel, events, slack_webhook_url: channel === 'slack' ? SLACK_PREF.slack_webhook_url : null }
+  return { ...SLACK_PREF, id: `pref-${channel}`, channel, events, slack_webhook_set: channel === 'slack' }
 }
 
 function policy(over: Record<string, unknown> = {}) {

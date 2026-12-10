@@ -199,13 +199,20 @@ function ChannelCard({
     ],
   )
   const [threshold, setThreshold] = useState(preference?.failure_rate_threshold ?? 80)
+  // A saved webhook URL is never sent back by the server: the field starts
+  // empty and the page says a webhook is saved, and for which host.
   const [webhookOrEmail, setWebhookOrEmail] = useState(
-    channel === 'email'
-      ? (preference?.email_override ?? '')
-      : channel === 'slack'
-      ? (preference?.slack_webhook_url ?? '')
-      : (preference?.teams_webhook_url ?? ''),
+    channel === 'email' ? (preference?.email_override ?? '') : '',
   )
+  const webhookSaved =
+    channel === 'slack'
+      ? Boolean(preference?.slack_webhook_set)
+      : channel === 'teams'
+      ? Boolean(preference?.teams_webhook_set)
+      : false
+  const webhookHost =
+    channel === 'slack' ? preference?.slack_webhook_host : channel === 'teams' ? preference?.teams_webhook_host : null
+  const [removeSavedWebhook, setRemoveSavedWebhook] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   // Remove asks under the actions row first (W27b).
@@ -218,9 +225,15 @@ function ChannelCard({
     failure_rate_threshold: threshold,
     project_id: null,
     email_override: channel === 'email' ? webhookOrEmail || null : null,
-    slack_webhook_url: channel === 'slack' ? webhookOrEmail || null : null,
-    teams_webhook_url: channel === 'teams' ? webhookOrEmail || null : null,
+    slack_webhook_url: channel === 'slack' ? webhookValue() : null,
+    teams_webhook_url: channel === 'teams' ? webhookValue() : null,
   })
+
+  // A typed URL replaces the saved one; '' removes it; null keeps it.
+  const webhookValue = (): string | null => {
+    if (webhookOrEmail) return webhookOrEmail
+    return removeSavedWebhook ? '' : null
+  }
 
   const handleSave = async () => {
     setSaving(true)
@@ -335,9 +348,27 @@ function ChannelCard({
                 type={channel === 'email' ? 'email' : 'url'}
                 value={webhookOrEmail}
                 onChange={e => setWebhookOrEmail(e.target.value)}
-                placeholder={meta.placeholder}
+                placeholder={
+                  webhookSaved && !removeSavedWebhook
+                    ? 'Enter a new URL to replace the saved webhook'
+                    : meta.placeholder
+                }
                 className="input w-full text-sm"
               />
+              {webhookSaved && (
+                <p className="text-xs text-[var(--color-text-muted)] mt-1" data-testid={`${channel}-webhook-saved`}>
+                  {removeSavedWebhook
+                    ? 'The saved webhook will be removed when you save. '
+                    : `A webhook is saved${webhookHost ? ` for ${webhookHost}` : ''}. Its address is not shown again. `}
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => setRemoveSavedWebhook(current => !current)}
+                  >
+                    {removeSavedWebhook ? 'Keep it' : 'Remove it'}
+                  </button>
+                </p>
+              )}
               {channel !== 'email' && (
                 <p className="text-xs text-[var(--color-text-muted)] mt-1">
                   {channel === 'slack'

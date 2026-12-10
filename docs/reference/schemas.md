@@ -31002,6 +31002,22 @@ These are the full generated JSON Schema definitions, including required fields,
       ],
       "title": "Project Id"
     },
+    "slack_webhook_host": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Slack Webhook Host"
+    },
+    "slack_webhook_set": {
+      "default": false,
+      "title": "Slack Webhook Set",
+      "type": "boolean"
+    },
     "slack_webhook_url": {
       "anyOf": [
         {
@@ -31012,6 +31028,22 @@ These are the full generated JSON Schema definitions, including required fields,
         }
       ],
       "title": "Slack Webhook Url"
+    },
+    "teams_webhook_host": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Teams Webhook Host"
+    },
+    "teams_webhook_set": {
+      "default": false,
+      "title": "Teams Webhook Set",
+      "type": "boolean"
     },
     "teams_webhook_url": {
       "anyOf": [
@@ -31051,8 +31083,6 @@ These are the full generated JSON Schema definitions, including required fields,
     "events",
     "failure_rate_threshold",
     "email_override",
-    "slack_webhook_url",
-    "teams_webhook_url",
     "created_at"
   ],
   "title": "NotificationPreferenceResponse",
