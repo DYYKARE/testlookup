@@ -43,7 +43,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: minio
-          image: ghcr.io/versity/versitygw:v1.8.0
+          image: ghcr.io/versity/versitygw:v1.12.0
           # The posix backend refuses to start when its root directory is missing.
           command: ["/bin/sh", "-c", 'mkdir -p "$VGW_BACKEND_ARG" && exec /usr/local/bin/docker-entrypoint.sh']
           ports:

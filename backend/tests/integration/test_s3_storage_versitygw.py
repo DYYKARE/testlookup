@@ -7,7 +7,7 @@ bucket setup script, against a live server so an incompatibility shows up here
 and not on a customer's install.
 
 Opt-in: skipped unless ``TESTLOOKUP_S3_TEST_ENDPOINT`` is set. CI's backend-test
-job runs ``ghcr.io/versity/versitygw:v1.8.0`` as a service container and sets:
+job runs ``ghcr.io/versity/versitygw:v1.12.0`` as a service container and sets:
 
     TESTLOOKUP_S3_TEST_ENDPOINT     http://localhost:9000   (URL or host:port)
     TESTLOOKUP_S3_TEST_ACCESS_KEY   the server's root access key

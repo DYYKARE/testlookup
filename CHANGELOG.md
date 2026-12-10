@@ -41,6 +41,7 @@ contain breaking changes; [UPGRADING.md](UPGRADING.md) lists them).
 
 ### Changed
 
+- Bundled images: the S3 store is versitygw v1.12.0 (was v1.8.0), the optional local model server is Ollama 0.40.21, and the monitoring add-ons use Grafana 13.3.2 and Loki 3.7.11; the development stack's Flower is 2.1. An air-gapped registry needs the new versitygw and Ollama tags, which the offline bundle built from this version carries.
 - Pilot verification: journey **TL-CLI-005** no longer depends on timing. The disposable runner asks its orchestrator to hold the stack's ingestion worker and proceeds only on the acknowledgement, so the accepted Jenkins receipt is read as `pending` before and after the upload key is revoked, then followed to the same run after the acknowledged release (`e2e-runner/worker_barrier.py`; `ephemeral.py` stops and starts only its own `worker` service and restores it on exit). The pilot readiness checker now requires the recovery record to say whether the receipt was pending at revocation (`receipt_pending_at_revocation`) and repeats the value in its output.
 - The README and installation guides now use one command to install an eligible release. TestLookup verifies the installer against the immutable release and its signed build provenance before running it.
 - Operational metrics bound workflow stage, task and queue labels and remove per-project dimensions from case governance events. Detailed case and workflow state remains in the application. The durable Compose profile accepts an explicit API trace sampling ratio.

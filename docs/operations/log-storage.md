@@ -8,7 +8,7 @@ from other containers, host services and early process startup are not claimed
 as collected. The application's bounded local/container log rotation remains
 a separate troubleshooting fallback.
 
-The pinned reference uses Loki 3.7.10, verified against the upstream release
+The pinned reference uses Loki 3.7.11, verified against the upstream release
 and multi-platform image manifest in
 [`image-lock.json`](../../infra/monitoring/loki/image-lock.json).
 It is a small-install reference with persistent storage, not an HA service or
@@ -116,7 +116,7 @@ JSON body and opens the existing Jaeger datasource. The provisioning file
 escapes Grafana macros with `$$`; stored datasource settings must retain
 `${__span.traceId}` and `${__value.raw}` after provisioning.
 
-The pinned Grafana 13.3.1 Jaeger datasource needs
+The Grafana 13.3 Jaeger datasource (verified on 13.3.1) needs
 `GF_FEATURE_TOGGLES_ENABLE=jaegerEnableGrpcEndpoint` for Jaeger 2.23's HTTP v3
 health/service/operation/trace-ID path. The flag's name does not mean the
 query URL should use a gRPC port: it remains `http://jaeger:16686`.
@@ -157,4 +157,4 @@ Primary references: [Loki OTLP mapping](https://grafana.com/docs/loki/latest/sen
 [compactor retention](https://grafana.com/docs/loki/latest/operations/storage/retention/),
 [Loki datasource](https://grafana.com/docs/grafana/latest/datasources/loki/configure/),
 [Jaeger datasource](https://grafana.com/docs/grafana/latest/datasources/jaeger/configure/),
-and [the pinned Loki release](https://github.com/grafana/loki/releases/tag/v3.7.10).
+and [the pinned Loki release](https://github.com/grafana/loki/releases/tag/v3.7.11).

@@ -88,7 +88,7 @@ testlookup-offline-<version>/
 | `testlookup/mcp` | MCP server (SSE) | Apache-2.0 (+ Debian base layers) |
 | `postgres:16-alpine` | relational store | PostgreSQL License |
 | `valkey/valkey:8.1-alpine` | Celery broker, cache, live-event streams — the `redis` service ([§8b](#8b-broker-valkey)) | BSD-3-Clause |
-| `ghcr.io/versity/versitygw:v1.8.0` | S3 object store — the `minio` service ([§8](#8-object-storage-versitygw)) | Apache-2.0 |
+| `ghcr.io/versity/versitygw:v1.12.0` | S3 object store — the `minio` service ([§8](#8-object-storage-versitygw)) | Apache-2.0 |
 | `busybox:1.36` | worker init containers on Kubernetes | GPL-2.0 |
 
 `ollama/ollama` and `chromadb/chroma` are **opt-in** — add `--with-llm`. They add
@@ -348,7 +348,7 @@ choose a rendered-manifest path; both must be outside the bundle directory.
     → registry.internal/testlookup/backend:0.1.0
     → registry.internal/postgres:16-alpine
     → registry.internal/valkey/valkey:8.1-alpine
-    → registry.internal/ghcr.io/versity/versitygw:v1.8.0
+    → registry.internal/ghcr.io/versity/versitygw:v1.12.0
     → registry.internal/mongo@sha256:…   (mirrored by you, §2a)
 ```
 
@@ -631,7 +631,7 @@ pulled rather than built locally.
 ## 8. Object storage: versitygw
 
 The S3 object store is **[versitygw](https://github.com/versity/versitygw)**
-(`ghcr.io/versity/versitygw:v1.8.0`, Apache-2.0), a single-binary S3 gateway
+(`ghcr.io/versity/versitygw:v1.12.0`, Apache-2.0), a single-binary S3 gateway
 run with its **posix** backend: buckets are directories and objects are plain
 files on the data volume. It replaced the AGPL-3.0 MinIO fork (PGSTY Silo) and
 its `mc` client.
@@ -681,7 +681,7 @@ including how to verify the result from TestLookup, is the
 
 ```bash
 # connected host — the exact tags TestLookup's defaults name (both Apache-2.0)
-docker run -d --name ollama-pack -v ollama_models:/root/.ollama ollama/ollama:0.40.10
+docker run -d --name ollama-pack -v ollama_models:/root/.ollama ollama/ollama:0.40.21
 docker exec ollama-pack ollama pull qwen2.5:7b-instruct
 docker exec ollama-pack ollama pull nomic-embed-text:v1.5
 docker rm -f ollama-pack

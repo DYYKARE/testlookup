@@ -259,9 +259,9 @@ verify_release_provenance() {  # verify_release_provenance <staging-dir>
       postgres) expected="postgres:16-alpine" ;;
       valkey) expected="valkey/valkey:8.1-alpine" ;;
       mongo) expected="mongo:7" ;;
-      versitygw) expected="ghcr.io/versity/versitygw:v1.8.0" ;;
+      versitygw) expected="ghcr.io/versity/versitygw:v1.12.0" ;;
       busybox) expected="busybox:1.36" ;;
-      ollama) expected="ollama/ollama:0.40.10" ;;
+      ollama) expected="ollama/ollama:0.40.21" ;;
       chroma) expected="chromadb/chroma:1.5.9" ;;
     esac
     digest="${ref##*@}"

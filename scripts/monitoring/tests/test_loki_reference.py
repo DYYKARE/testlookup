@@ -77,11 +77,11 @@ def test_opt_in_datasource_replacement_preserves_uids_and_bidirectional_links():
 
 def test_loki_image_has_an_immutable_upstream_and_verifiable_binary_pin():
     lock = json.loads((LOKI / "image-lock.json").read_text())
-    assert re.fullmatch(r"docker.io/grafana/loki:3\.7\.10@sha256:[0-9a-f]{64}", lock["image"])
+    assert re.fullmatch(r"docker.io/grafana/loki:3\.7\.11@sha256:[0-9a-f]{64}", lock["image"])
     assert lock["image_user"] == "10001" and lock["bundle"] == "telemetry-external"
     assert lock["digest_source"].startswith("https://registry-1.docker.io/v2/grafana/loki/manifests/")
     for binary in lock["release_binaries"].values():
-        assert binary["url"].startswith("https://github.com/grafana/loki/releases/download/v3.7.10/")
+        assert binary["url"].startswith("https://github.com/grafana/loki/releases/download/v3.7.11/")
         assert re.fullmatch(r"[0-9a-f]{64}", binary["sha256"])
 
 
