@@ -47,7 +47,7 @@ _slog = structlog.get_logger(__name__)
 
 # WS auth handshake timeout — clients must send {"type": "auth", "token": "..."}
 # within this window of opening the socket, or we close the connection.
-WS_AUTH_TIMEOUT_SECONDS = 10.0
+WS_AUTH_TIMEOUT_SECONDS = 5.0
 
 # Grace period after token expiry before we close the socket — gives a
 # well-behaved client time to send {"type":"refresh","token":"<new>"}.
@@ -102,15 +102,34 @@ class ConnectionManager:
         self._channels: dict[str, Set[WebSocket]] = {}
         # socket -> its pacer and pending flush (keyed by the socket object)
         self._paced: dict[Any, _PacedSocket] = {}
+        # Sockets that were accepted and have not signed in yet.
+        self._pending: set[Any] = set()
 
     async def accept(self, project_id: str, websocket: WebSocket) -> bool:
         """Accept the WS handshake if limits permit; do NOT yet register in the
         broadcast channel — caller must call ``register`` after authenticating.
 
-        Limits are checked against the registered-channel count, so a flood of
-        un-authenticated sockets cannot exceed the per-project cap once they
-        time out within ``WS_AUTH_TIMEOUT_SECONDS``.
+        The project and total limits count registered sockets. A socket that
+        has not signed in yet is counted here instead, against
+        ``WS_MAX_PENDING_CONNECTIONS``: without that, any number of sockets
+        could be opened and held for the sign-in timeout, again and again,
+        whatever the other two limits said. A path that is not a project id is
+        refused before the handshake. The caller calls ``settle`` once the
+        sign-in has succeeded or failed.
         """
+        try:
+            _uuid.UUID(str(project_id))
+        except ValueError:
+            await websocket.close(code=1008, reason="Invalid project_id")
+            return False
+
+        if len(self._pending) >= settings.WS_MAX_PENDING_CONNECTIONS:
+            await websocket.close(code=1013, reason="Too many connections are signing in")
+            logger.warning(
+                f"ws_rejected_pending_limit limit={settings.WS_MAX_PENDING_CONNECTIONS}"
+            )
+            return False
+
         total = self.active_connections
         if total >= settings.WS_MAX_TOTAL_CONNECTIONS:
             await websocket.close(code=1008, reason="Server connection limit reached")
@@ -129,7 +148,16 @@ class ConnectionManager:
             return False
 
         await websocket.accept()
+        self._pending.add(websocket)
         return True
+
+    def settle(self, websocket: WebSocket) -> None:
+        """The socket's sign-in is over, either way: it no longer counts as pending."""
+        self._pending.discard(websocket)
+
+    @property
+    def pending_connections(self) -> int:
+        return len(self._pending)
 
     def _publish_active_total(self) -> None:
         """Republish the live socket count. Never raises.
@@ -658,7 +686,10 @@ async def live_updates(websocket: WebSocket, project_id: str):
     if not accepted:
         return
 
-    session = await _authenticate_ws(websocket, project_id)
+    try:
+        session = await _authenticate_ws(websocket, project_id)
+    finally:
+        manager.settle(websocket)
     if session is None:
         # _authenticate_ws already closed the socket. Nothing registered yet.
         return

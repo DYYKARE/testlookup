@@ -221,7 +221,7 @@ async def test_smtp_config(
     msg["From"] = cfg.get("from_address", "noreply@example.com")
     msg["To"] = current_user.email
 
-    from app.services.notification.email_service import smtp_host
+    from app.services.notification.email_service import smtp_host, smtp_tls_options
 
     # The relay every real send dials (code review + QA of H10). The button
     # fell back to localhost instead, so with no stored host it tested -- and,
@@ -252,6 +252,7 @@ async def test_smtp_config(
             password=cfg.get(_SMTP_SECRET_FIELD) or None,
             use_tls=bool(cfg.get("tls", True)),
             start_tls=not bool(cfg.get("tls", True)),
+            **smtp_tls_options(),
         )
         logger.info("SMTP test email sent for user_id=%s", current_user.id)
         return SmtpTestResult(success=True, message=f"Test email sent to {current_user.email}")

@@ -187,6 +187,8 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
 - **Reassigning failures:** an account whose instance role is below QA lead can no longer reassign a failure, or triage one assigned to someone else, even as a project QA lead. Raise the person's instance role to QA lead if they should keep doing it. An API key with a scope list needs `project:admin` for both.
 - **Removing a project member** now also returns their open failures to unassigned and clears their suite ownership in that project. Assignments left by members removed before this release are not cleaned up; they can no longer be triaged by that person, and a QA lead can reassign them.
 - **Fixer command templates** need no change. A test whose name begins with `-` is refused instead of being run.
+- **Live view behind many viewers:** a new limit, `WS_MAX_PENDING_CONNECTIONS` (500), applies to sockets that are still signing in, and a socket has 5 seconds to do so. After a backend restart with more viewers than that reconnecting in the same few seconds, some are closed with code 1013 and reconnect. Raise the setting if you see that. The live SSE stream allows 10 open streams per person.
+- **SMTP with `HTTP_VERIFY_TLS=false` or `HTTP_CA_BUNDLE` set:** SMTP now follows them. With `HTTP_VERIFY_TLS=false` the relay's certificate is no longer checked either; with a bundle, a relay signed by that CA is now accepted.
 
 ### API answers that changed
 

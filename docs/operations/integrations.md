@@ -300,6 +300,8 @@ Every outbound HTTP client that TestLookup's own code builds (the shared and pub
 
 Mount the bundle (Compose volume, Kubernetes Secret or ConfigMap) and set `HTTP_CA_BUNDLE` to its path.
 
+SMTP connections (notifications, digests, reports, the test email and the health probe) read the same two settings. For SMTP the bundle is added to the platform's trust store, so a public relay keeps working when the bundle holds only your own CA.
+
 Hosted LLM provider SDKs build their own HTTP clients and do not read `HTTP_CA_BUNDLE`. The httpx-based ones (OpenAI, and OpenRouter through the OpenAI client, Anthropic) honour `SSL_CERT_FILE`, which the production backend image sets to the system bundle `/etc/ssl/certs/ca-certificates.crt`. To trust a corporate CA there as well, either rebuild the backend image with the certificate in `backend/certs/` and `--build-arg INSTALL_EXTRA_CA=1` (the build adds it to the system bundle), or mount a combined bundle and point `SSL_CERT_FILE` at it.
 
 ## Integration health
