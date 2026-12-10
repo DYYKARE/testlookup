@@ -28,6 +28,8 @@ from app.core.security import (
     JWTError,
     decode_token,
     get_password_hash,
+    session_is_past_its_lifetime,
+    session_started_at,
     verify_password,
 )
 from app.core.token_revocation import RevocationUnavailable, revoke_all_user_tokens, revoke_jti
@@ -1000,6 +1002,18 @@ async def refresh_tokens(
     except ValueError:
         raise credentials_exception
 
+    # A session that has been refreshed past SESSION_ABSOLUTE_LIFETIME_HOURS
+    # (off unless set) ends here: the person signs in again, which for an SSO
+    # account means the identity provider is asked again.
+    started_at = session_started_at(data)
+    if session_is_past_its_lifetime(started_at):
+        logger.info("Refresh rejected — session lifetime reached: user_id=%s", uid)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has reached its maximum length. Sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     result = await db.execute(select(User).where(User.id == uid).with_for_update())
     user = result.scalar_one_or_none()
 
@@ -1068,6 +1082,7 @@ async def refresh_tokens(
             uid,
             jti,
             authentication_assurance=authentication_assurance,
+            session_started_at=started_at,
         )
     except RefreshTokenError as exc:
         await db.commit()  # persist any family revocation from replay detection

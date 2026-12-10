@@ -715,6 +715,13 @@ class Settings(BaseSettings):
     # Clients keep a session going with the refresh token. It was 720.
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # The longest a sign-in may be kept alive by refreshing, in hours. 0 (the
+    # default) keeps the earlier behaviour: a session lasts for as long as it
+    # is refreshed at least every JWT_REFRESH_TOKEN_EXPIRE_DAYS. With a value,
+    # a refresh later than that many hours after the sign-in is refused and
+    # the person signs in again; an SSO account goes back to its identity
+    # provider, which is what ends the session of someone disabled there.
+    SESSION_ABSOLUTE_LIFETIME_HOURS: int = Field(default=0, ge=0, le=24 * 365)
     # Escape hatch for the fail-CLOSED token-revocation check. Default False:
     # when the revocation store (Redis) is unreachable, authenticated requests
     # get 503 rather than being honoured unchecked. Setting this True restores
