@@ -1039,6 +1039,19 @@ class Settings(BaseSettings):
     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: str = ""
     OTEL_LOGS_ROLE: Literal["api", "worker", "worker-children", "beat"] = "api"
     # Prometheus metrics endpoint
+    # ── Opt-in hardening switches (all off by default: no behaviour changes
+    #    until an operator turns one on) ─────────────────────────────────────
+    # The longest a newly created API key may live, in days. 0 = no limit (a
+    # key may be created with no expiry). With a limit, a key created without
+    # ``expires_days`` gets the limit, and a larger request is refused.
+    API_KEY_MAX_LIFETIME_DAYS: int = Field(default=0, ge=0, le=3650)
+    # Refuse a new API key with an empty scope list (an empty list is full
+    # access with the owner's role). Keys that already exist keep working.
+    API_KEY_REQUIRE_SCOPES: bool = False
+    # Refuse URL knowledge sources while the domain allow-list is empty. By
+    # default an empty list admits every public host.
+    KNOWLEDGE_URL_ALLOWLIST_REQUIRED: bool = False
+
     METRICS_ENABLED: bool = True
     # Optional bearer token for GET /metrics. Empty (the default) leaves the
     # scrape open, as before: the shipped proxies do not route /metrics. When
