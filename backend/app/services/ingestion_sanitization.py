@@ -342,6 +342,21 @@ def display_names(case_data: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Run-level CI labels an uploader chooses freely. They are shown in the run list, searched, e-mailed and sent to
+#: Jira and webhooks, and a CI system can interpolate a credential into any of them.
+RUN_LABEL_FIELDS: tuple[str, ...] = ("build_number", "branch", "jenkins_job", "ci_repo", "ci_actor", "environment")
+
+
+def scrub_run_label(value: Any) -> Any:
+    """One run-level CI label without the credentials it may carry; a non-string is returned as it is.
+
+    The same high-precision rules as test names (:func:`display_names`), e-mail addresses left alone. It is
+    applied before the run is looked up or created, so the stored label and the key that matches a re-upload
+    to its run are the same scrubbed value: a build that is uploaded twice still lands on one run.
+    """
+    return scrub_label_text(value, emails=False) if isinstance(value, str) else value
+
+
 def sanitize_test_result_payload(payload: object, *, keep_server_tags: bool = False) -> dict[str, Any]:
     """Return a sanitized copy suitable for Redis, Mongo, or SQL persistence.
 

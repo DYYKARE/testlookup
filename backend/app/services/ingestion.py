@@ -522,6 +522,18 @@ def _pod_scope_from_report(project: Any, sentinel: SentinelFile) -> tuple[Option
 
 async def _upsert_test_run(db, sentinel: SentinelFile, minio_prefix: str) -> TestRun:
     """Idempotent upsert of a test run record."""
+    # Before the run is matched or stored: a credential a CI system put into a
+    # label must not become the run's name, nor the key a re-upload matches on.
+    from app.services.ingestion_sanitization import RUN_LABEL_FIELDS, scrub_run_label  # noqa: PLC0415
+
+    scrubbed = {
+        field: scrub_run_label(getattr(sentinel, field))
+        for field in RUN_LABEL_FIELDS
+        if isinstance(getattr(sentinel, field, None), str)
+    }
+    changed = {field: value for field, value in scrubbed.items() if value != getattr(sentinel, field)}
+    if changed:
+        sentinel = sentinel.model_copy(update=changed)
     from app.models.postgres import Project
 
     # Resolve UUIDs and slugs separately. PostgreSQL attempts to coerce the

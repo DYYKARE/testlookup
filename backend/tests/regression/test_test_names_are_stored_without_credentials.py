@@ -75,3 +75,72 @@ async def test_the_stored_row_hides_the_credential_and_keeps_the_identity_of_the
     # The identity is the uploaded name's hash: history and re-ingest matching do not move.
     assert row.test_fingerprint == ingestion.make_test_fingerprint(URL_NAME, "tests.api.TestLogin")
     assert row.test_fingerprint != ingestion.make_test_fingerprint(row.test_name, row.class_name)
+
+
+# ── run-level CI labels ──────────────────────────────────────────────────────
+
+
+def test_a_credential_in_a_run_label_is_removed_and_ordinary_labels_are_untouched():
+    from app.services.ingestion_sanitization import scrub_run_label
+
+    assert TOKEN not in scrub_run_label(f"nightly-{TOKEN}")
+    assert "s3cr3t-not-real" not in scrub_run_label("https://ci-bot:" + "s3cr3t-not-real" + "@git.example/acme/app")
+    for ordinary in ("build-4711", "feature/JIRA-12-login", "acme/payments", "ada@example.test", "staging-eu"):
+        assert scrub_run_label(ordinary) == ordinary
+    assert scrub_run_label(None) is None and scrub_run_label(42) == 42
+
+
+@pytest.mark.asyncio
+async def test_the_sentinel_path_looks_the_run_up_by_the_scrubbed_labels():
+    from app.models.schemas import SentinelFile
+
+    class _Stop(Exception):
+        pass
+
+    project = SimpleNamespace(id=uuid.uuid4(), ocp_namespace=None)
+    statements: list[object] = []
+
+    async def _execute(statement):
+        statements.append(statement)
+        if len(statements) == 1:  # the project lookup
+            return SimpleNamespace(scalar_one_or_none=lambda: project)
+        raise _Stop  # the run lookup: what it matches on is what this test reads
+
+    sentinel = SentinelFile(
+        project_id=str(project.id), build_number=f"nightly-{TOKEN}", jenkins_job="acme/payments", branch="main",
+    )
+
+    with pytest.raises(_Stop):
+        await ingestion._upsert_test_run(SimpleNamespace(execute=_execute), sentinel, "uploads/p/r/")
+
+    matched_on = [str(value) for value in statements[1].compile().params.values()]
+    assert any(value.startswith("nightly-") for value in matched_on)
+    assert not [value for value in matched_on if TOKEN in value]
+    # The caller's object is not changed; the function works on a scrubbed copy.
+    assert TOKEN in sentinel.build_number
+
+
+@pytest.mark.asyncio
+async def test_the_api_path_scrubs_the_labels_before_the_run_is_looked_up(monkeypatch):
+    from app.services import ingestion_pipeline as pipeline
+
+    captured: dict[str, object] = {}
+
+    class _Stop(Exception):
+        pass
+
+    def _identity(**kwargs):
+        captured.update(kwargs)
+        raise _Stop
+
+    monkeypatch.setattr(pipeline, "build_ingestion_identity", _identity)
+
+    with pytest.raises(_Stop):
+        await pipeline.create_run_from_payload(
+            SimpleNamespace(), run_id=str(uuid.uuid4()), project_id=str(uuid.uuid4()),
+            build_number=f"nightly-{TOKEN}", ci_repo="acme/payments", jenkins_job=f"deploy {TOKEN}",
+        )
+
+    assert TOKEN not in str(captured["build_number"]) and str(captured["build_number"]).startswith("nightly-")
+    assert captured["ci_repo"] == "acme/payments"
+    assert TOKEN not in str(captured["jenkins_job"])

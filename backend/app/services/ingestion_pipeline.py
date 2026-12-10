@@ -198,6 +198,17 @@ async def create_run_from_payload(
     (project_id, build_number) unique. The returned run's ``id`` is therefore
     authoritative for the caller's 202 response and ``View run`` navigation.
     """
+    # Before anything is matched or stored: a credential a CI system put into
+    # a label must not become the run's name, nor the key a re-upload matches on.
+    from app.services.ingestion_sanitization import scrub_run_label  # noqa: PLC0415
+
+    build_number = scrub_run_label(build_number)
+    branch = scrub_run_label(branch)
+    jenkins_job = scrub_run_label(jenkins_job)
+    ci_repo = scrub_run_label(ci_repo)
+    ci_actor = scrub_run_label(ci_actor)
+    environment = scrub_run_label(environment)
+
     pid = uuid.UUID(project_id)
     ctx = validated_or_none(run_context, run_id=run_id)
     ingestion_identity = (
