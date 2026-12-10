@@ -120,6 +120,13 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+    # axios 1.22.0 adds about 340 bytes gzip to the eager bundle, and main has
+    # 370 bytes left under the 180000 budget of
+    # frontend/scripts/check-bundle-budget.mjs (2026-12: #587). Delete the
+    # rule once the budget or the eager path has room for it.
+    ignore:
+      - dependency-name: "axios"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "npm"
     directory: "/client/js"
