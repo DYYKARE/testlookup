@@ -158,7 +158,7 @@ def evidence(
 def list_releases(
     project: str = typer.Option(None, "--project", "-p", help="Project id or name. Omit for every project you can read."),
     status: str = typer.Option(None, "--status", help="Only releases with this status."),
-    output_format: str = typer.Option("table", "--format", "-o", help="table|json|yaml"),
+    output_format: str = typer.Option("table", "--format", "--output", "-o", help="table|json|yaml"),
     profile_name: str = typer.Option(None, "--profile"),
 ):
     """Releases with their id, version, status and standing gate verdict."""

@@ -44,7 +44,7 @@ def quarantine_list(
     status: str = typer.Option(None, "--status", help="PROPOSED, QUARANTINED, RELEASED, …"),
     live_only: bool = typer.Option(False, "--live-only", help="Hide RELEASED / REJECTED / EXPIRED."),
     limit: int = typer.Option(50, "--limit", help="Rows (cap 500)."),
-    output_format: str = typer.Option("table", "--format", "-o", help="table|json|yaml"),
+    output_format: str = typer.Option("table", "--format", "--output", "-o", help="table|json|yaml"),
     profile_name: str = typer.Option(None, "--profile"),
 ):
     """Quarantine requests — the Flaky › Quarantine tab."""
@@ -203,7 +203,7 @@ def investigations_start(
 def investigations_list(
     project: str = typer.Option(..., "--project", "-p", help="Project id or name."),
     limit: int = typer.Option(20, "--limit", help="1-100."),
-    output_format: str = typer.Option("table", "--format", "-o", help="table|json|yaml"),
+    output_format: str = typer.Option("table", "--format", "--output", "-o", help="table|json|yaml"),
     profile_name: str = typer.Option(None, "--profile"),
 ):
     """A project's investigations, newest first."""
@@ -226,7 +226,7 @@ def investigations_list(
 @investigations_app.command("show")
 def investigations_show(
     investigation_id: str = typer.Argument(...),
-    output_format: str = typer.Option("table", "--format", "-o", help="table|json|yaml"),
+    output_format: str = typer.Option("table", "--format", "--output", "-o", help="table|json|yaml"),
     profile_name: str = typer.Option(None, "--profile"),
 ):
     """One investigation: status, primary cause, confidence, evidence."""

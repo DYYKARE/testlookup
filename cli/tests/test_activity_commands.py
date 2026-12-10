@@ -76,6 +76,12 @@ def test_all_follows_the_cursor_in_order(api):
     assert [e["id"] for e in json.loads(result.output)["items"]] == ["e0", "e1", "e2"]
 
 
+def test_list_takes_output_as_an_alias_of_format(api):
+    result = _run("activity", "list", "--project", P1, "--output", "json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == json.loads(_run("activity", "list", "--project", P1, "-o", "json").output)
+
+
 def test_show_prints_the_diff(api):
     result = _run("activity", "show", "e0", "--project", "Payment Service")
     assert result.exit_code == 0 and "verdict: GO -> NO_GO" in result.output

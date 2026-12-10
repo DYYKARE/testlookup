@@ -57,6 +57,10 @@ def api(monkeypatch):
             return [{"id": "pk1", "generated_at": "2026-10-25"}, {"id": "pk2", "generated_at": "2026-10-26"}]
         if path == f"/api/v1/runs/{R1}/investigations":
             return {"id": "inv1", "status": "queued"}
+        if path == f"/api/v1/projects/{P1}/investigations":
+            return {"items": [{"id": "inv1", "run_id": R1, "status": "completed"}]}
+        if path == "/api/v1/investigations/inv1":
+            return {"id": "inv1", "run_id": R1, "status": "completed", "confidence": 0.8}
         raise AssertionError(path)
 
     async def _download(path, *, profile_name=None, params=None, timeout=60.0):
@@ -123,6 +127,18 @@ def test_release_list_shows_the_gate(api):
     assert _run("release", "list", "--project", "Checkout Service").exit_code == 0
     result = _run("release", "list", "--project", "Checkout Service", "-o", "json")
     assert result.exit_code == 0 and json.loads(result.output)[0]["gate"] == {"verdict": "GO"}
+
+
+@pytest.mark.parametrize("command", [
+    ("release", "list", "--project", "Checkout Service"),
+    ("quarantine", "list", "--project", "Checkout Service"),
+    ("investigations", "list", "--project", "Checkout Service"),
+    ("investigations", "show", "inv1"),
+])
+def test_output_is_an_alias_of_format(api, command):
+    result = _run(*command, "--output", "json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == json.loads(_run(*command, "-o", "json").output)
 
 
 def test_quarantine_list_and_release_need_a_reason(api):

@@ -66,7 +66,7 @@ def list_activity(
     limit: int = typer.Option(50, "--limit", help="Events per page (1-200)."),
     cursor: str = typer.Option(None, "--cursor", help="Continue from a previous page's cursor."),
     fetch_all: bool = typer.Option(False, "--all", help=f"Follow the cursor to the end (stops after {MAX_PAGES} pages, and says so)."),
-    output_format: str = typer.Option("table", "--format", "-o", help="table|json|yaml"),
+    output_format: str = typer.Option("table", "--format", "--output", "-o", help="table|json|yaml"),
     profile_name: str = typer.Option(None, "--profile"),
 ):
     """The project's activity, newest first — the Activity tab's list."""
