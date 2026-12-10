@@ -397,7 +397,7 @@ async def test_integration_client_ignores_proxy_environment(monkeypatch):
 
 
 def test_httpx_httpcore_versions_match_guarded_transport_contract():
-    assert httpx.__version__ == "0.28.1"
+    assert httpx.__version__ == "0.29.0"
     assert httpcore.__version__ == "1.0.9"
 
 

@@ -35,28 +35,24 @@
 #              requirements.txt were dismissed as "vulnerable code not used";
 #              re-pin when chromadb ships a fixed release.
 #
-# Four packages requirements.txt does not pin resolve LOWER here than in the
-# default image. Ragas 0.4.3's own requirements force it (uv and the image's
-# pip agree), and holding them back is worse:
-#   fsspec 2026.9.0 -> 2026.7.0  ragas needs datasets>=4.0; every release caps
-#                                fsspec, 5.1.0 at <=2026.7.0.
-#   jiter  0.18.0   -> 0.14.0    instructor 1.17 caps it (<0.15).
-#   openai 3.46.0   -> 3.3.0     openai >=3.4 needs jiter>=0.16 (above), and
-#                                langchain-openai 1.7.4 needs only >=2.45.
-#   rich   15.0.0   -> 14.3.4    instructor caps it (<15).
-# Held at the base versions, the resolver instead falls back to ragas 0.3.2
-# with datasets 2.14 and moves huggingface-hub (2.4 -> 0.36) and typer
-# (0.27 -> 0.9).
+# One package requirements.txt does not pin resolves LOWER here than in the
+# default image, and the pin below holds it there on purpose:
+#   jiter  0.19.0   -> 0.18.0    instructor 1.18 caps it (<0.19), and ragas
+#                                0.4.4 needs instructor.
+# With jiter left at the base version the pins here have no solution (uv
+# reports the conflict). fsspec, openai and rich used to be held back too;
+# datasets 5.2 (fsspec <=2026.9.0) and instructor 1.18 (jiter <0.19, rich <16)
+# lifted those caps, so all three now match the default image.
 #
 # W43 (langchain 1.x): langchain-community 0.3.31 -> 0.4.2 (0.4 needs
 # langchain-core>=1.4) and instructor 1.12.0 -> 1.17.0 (the newest; it held at
 # 1.12 only because langchain-openai 0.2.12 capped openai <2). Resolved with uv
 # for Python 3.11 and 3.14, wheels only.
 -r requirements.txt
-ragas==0.4.3
-datasets==5.1.0
+ragas==0.4.4
+datasets==5.2.0
 langchain-community==0.4.2
-instructor==1.17.0
-fsspec==2026.7.0
-jiter==0.14.0
-rich==14.3.4
+instructor==1.18.0
+fsspec==2026.9.0
+jiter==0.18.0
+rich==15.0.0
