@@ -94,6 +94,7 @@ MAXIMA: dict[str, int] = {
     "GET /api/v1/analytics/flaky-tests limit": 100,
     "GET /api/v1/analytics/top-failing limit": 50,
     "GET /api/v1/audit-dashboard/events page_size": 200,
+    "GET /api/v1/auth/sessions limit": 200,
     "GET /api/v1/auth/users limit": 500,
     "GET /api/v1/canonical-test-cases size": 200,
     "GET /api/v1/canonical-test-cases/orphaned size": 200,

@@ -1472,6 +1472,9 @@ GLOBAL_PATH_PARAMS: dict[str, str] = {
     # to the instance (users are instance-wide), owned by no project; both routes
     # are require_role(ADMIN) with no project-key access.
     "invitation_id": "an instance-wide user invitation, managed only by require_role(ADMIN)",
+    # DELETE /auth/sessions/{sign_in_id}: one of the caller's own sign-ins. Owned by a
+    # person, not a project; the service revokes only rows of the calling user.
+    "sign_in_id": "the caller's own sign-in session; refresh_token_service.revoke_session filters by user_id",
     "agent_id": "a capability id from the global agent registry (agent.<name>.v<n>), not tenant data",
     "entry_id": "an instance-global Redis DLQ stream id guarded by require_instance_admin",
     # W11 REL-11: GET /compliance-packs/signing-keys/{signing_key_id}/pem. The

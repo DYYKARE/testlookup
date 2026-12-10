@@ -22,6 +22,7 @@ from app.core.deps import (
     get_current_active_user,
     oauth2_scheme,
     require_interactive_session,
+    require_role,
 )
 from app.core.security import (
     AuthenticationAssurance,
@@ -1185,16 +1186,21 @@ class SessionRead(BaseModel):
 
 @router.get("/sessions", response_model=list[SessionRead])
 async def list_my_sessions(
+    limit: int = Query(50, ge=1, le=200, description="The most recently used sessions to return."),
     current_user: User = Depends(require_interactive_session),
     db: AsyncSession = Depends(get_db),
 ):
     """The caller's live sessions, most recently used first. Interactive sessions only."""
     from app.services.refresh_token_service import list_sessions
 
-    return await list_sessions(db, current_user.id)
+    return (await list_sessions(db, current_user.id))[:limit]
 
 
-@router.delete("/sessions/{sign_in_id}", status_code=204)
+# Any signed-in person may end their own sessions: VIEWER is the lowest role,
+# stated so that the route is not one more write with no role at all.
+@router.delete(
+    "/sessions/{sign_in_id}", status_code=204, dependencies=[Depends(require_role(UserRole.VIEWER))]
+)
 async def end_my_session(
     sign_in_id: _uuid.UUID,
     current_user: User = Depends(require_interactive_session),
