@@ -216,7 +216,7 @@ _CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"((?:Set-)?Cookie:\s*)[^\r\n]+", re.IGNORECASE), r"\1[REDACTED]"),
     *_ASSIGNMENT_PATTERNS,
     # AWS-style keys
-    (re.compile(r"(AKIA[A-Z0-9]{16})"), "[REDACTED_AWS_KEY]"),
+    (re.compile(r"((?:AKIA|ASIA)[A-Z0-9]{16})"), "[REDACTED_AWS_KEY]"),
     # JWT tokens (three base64 segments separated by dots)
     (re.compile(r"eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}"), "[REDACTED_JWT]"),
     # Credentials recognised by their own prefix: this product's API keys and SCIM tokens, GitHub
@@ -230,6 +230,27 @@ _CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?<![A-Za-z0-9_])(?:glpat-)[A-Za-z0-9_-]{20,}"), "[REDACTED]"),
     (re.compile(r"(?<![A-Za-z0-9_-])(?:sk-)[A-Za-z0-9_-]{20,}"), "[REDACTED]"),
     (re.compile(r"(?<![A-Za-z0-9_-])gAAAAA[A-Za-z0-9_-]{40,}={0,2}"), "[REDACTED]"),
+    # Other providers' tokens, by their published prefixes: Slack (bot, user, app), Stripe secret
+    # and restricted keys, Hugging Face, npm, PyPI and Google API keys.
+    (re.compile(r"(?<![A-Za-z0-9_-])xox[abeprs]-[A-Za-z0-9-]{10,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_-])xapp-[A-Za-z0-9-]{10,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{30,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_-])pypi-AgE[A-Za-z0-9_-]{50,}"), "[REDACTED]"),
+    (re.compile(r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])"), "[REDACTED]"),
+    # Azure storage: the account key of a connection string and the signature of a SAS.
+    (re.compile(r"(AccountKey=)[A-Za-z0-9+/]{20,}={0,2}"), r"\1[REDACTED]"),
+    (re.compile(r"(SharedAccessSignature=)[^\s;'\"<>]{8,}"), r"\1[REDACTED]"),
+    (re.compile(r"([?&]sig=)[A-Za-z0-9%+/=_-]{16,}"), r"\1[REDACTED]"),
+    # A PEM private key, on several lines or with its line breaks written as ``\n`` (the form it
+    # takes inside JSON). The body is bounded, so a BEGIN line with no END costs a fixed scan.
+    (
+        re.compile(
+            r"-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY-----[\s\S]{0,16384}?-----END (?:[A-Z0-9]+ ){0,3}PRIVATE KEY-----"
+        ),
+        "[REDACTED]",
+    ),
     (re.compile(r"(otpauth://)[^\s'\"<>]+", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"(/shared/reports/)[A-Za-z0-9_-]{16,}"), r"\1[REDACTED]"),
     # Connection strings with passwords: ``scheme://user:password@host``. The user part may be empty
