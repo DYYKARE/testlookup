@@ -7919,11 +7919,43 @@ def run_retention_purges(self, project_id: str | None = None) -> dict:
                 except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
                     uploads = {"status": "failed"}
                     _slog.warning("terminal_upload_sweep_failed", error_type=type(exc).__name__)
+            memory = None
+            if project_id is None:
+                from app.services.agent_memory_service import run_scheduled_expiry
+
+                try:
+                    from app.db.postgres import AsyncSessionLocal
+
+                    # The service stages; this task owns the session and the commit.
+                    async with AsyncSessionLocal() as memory_db:
+                        memory = await run_scheduled_expiry(memory_db)
+                        await memory_db.commit()
+                except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
+                    memory = {"status": "failed"}
+                    _slog.warning("agent_memory_expiry_sweep_failed", error_type=type(exc).__name__)
+            credentials = None
+            if project_id is None:
+                from app.services.expired_credential_cleanup import purge_expired_credentials
+
+                try:
+                    from app.db.postgres import AsyncSessionLocal
+
+                    # The service stages; this task owns the session and the commit.
+                    async with AsyncSessionLocal() as credentials_db:
+                        credentials = await purge_expired_credentials(credentials_db)
+                        await credentials_db.commit()
+                except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
+                    credentials = {"status": "failed"}
+                    _slog.warning("expired_credential_cleanup_failed", error_type=type(exc).__name__)
             out = await _retention_purge_sweep(project_id, owner=owner)
+            if credentials is not None:
+                out["expired_credentials"] = credentials
             if identity is not None:
                 out["identity_security_events"] = identity
             if uploads is not None:
                 out["upload_receipts"] = uploads
+            if memory is not None:
+                out["agent_memory"] = memory
             span.set_attribute("result.projects", int(out.get("projects", 0)))
             span.set_attribute("result.errors", int(out.get("errors", 0)))
             span.set_attribute("explicit_project", bool(project_id))
@@ -8311,6 +8343,48 @@ def sweep_flaky_detection(self, project_id: str | None = None) -> dict:
             span.set_attribute("result.errors", errors)
             _slog.info("flaky_detection_sweep", **out)
             return out
+
+    return cast(dict, _run_async(_run()))
+
+
+@celery_app.task(
+    name="app.worker.tasks.purge_reset_run_stores",
+    bind=True,
+    max_retries=0,
+    queue="default",
+)
+def purge_reset_run_stores(self, project_id: str, run_ids: list[str], prefixes: list[str]) -> dict:
+    """After a project reset: delete the runs' uploaded originals and search-index entries.
+
+    Queued by ``POST /projects/{id}/reset`` once the reset has committed, in
+    pieces of a few hundred runs. The reset deleted the run rows, which were
+    the only way to find these objects, so this task is handed the prefixes
+    and run ids the reset noted beforehand. It writes one ``settings_audit_log``
+    row with what it removed.
+    """
+    async def _run() -> dict:
+        import uuid as _uuid_mod
+
+        from app.db.postgres import AsyncSessionLocal
+        from app.models.postgres import SettingsAuditLog
+        from app.services import project_reset_stores
+
+        project = _uuid_mod.UUID(str(project_id))
+        counts = await project_reset_stores.purge(project, list(run_ids or []), list(prefixes or []))
+        try:
+            async with AsyncSessionLocal() as audit_db:
+                audit_db.add(
+                    SettingsAuditLog(
+                        setting_key="project_reset.stores",
+                        action="purge",
+                        actor_name="project-reset",
+                        changed_fields={"project_id": str(project), "runs": len(run_ids or []), **counts},
+                    )
+                )
+                await audit_db.commit()
+        except Exception as exc:  # noqa: BLE001 - the objects are already gone
+            _slog.warning("project_reset_store_audit_failed", error_type=type(exc).__name__)
+        return counts
 
     return cast(dict, _run_async(_run()))
 

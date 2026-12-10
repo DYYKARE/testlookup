@@ -1,25 +1,12 @@
-"""The single-VM overlay runs its production images, not the host's source tree.
+"""The single-VM topology inherits release images and never host source.
 
-``docker-compose.gcp-vm.yml`` layers production targets over the development
-``docker-compose.yml``. It cleared each app service's mounts with
-``volumes: []``, but Compose merges ``volumes`` from every file by mount
-target, so an empty list removes nothing: ``docker compose config`` showed the
-"production" backend with the host's ``./backend`` mounted over ``/app`` (and
-``app``, ``client``, ``infra``, ``cli``), the workers, seed-init and
-db-migrate the same, and the nginx frontend with the dev ``src`` and
-``public`` (OSS review 2026-11-12, M-13). The image that was built and tagged
-was never what ran.
-
-``volumes: !reset []`` drops the inherited mounts (Compose 2.24.4 and newer).
-The contract loader used to replace lists wholesale, which is why no test saw
-this; it now merges volumes the way Compose does.
+The supported merge is release configuration, GCP routing/profile behavior,
+then install.sh's generated digest override. The GCP file deliberately owns no
+image identity and resets every inherited application build, so it cannot
+bypass authenticated release selection.
 """
 from __future__ import annotations
 
-import json
-import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -28,16 +15,18 @@ from compose_topology_contract import _load_document, _merge_mapping, load_compo
 pytestmark = pytest.mark.regression
 
 ROOT = Path(__file__).resolve().parents[3]
-FILES = (ROOT / "docker-compose.yml", ROOT / "docker-compose.gcp-vm.yml")
-OVERLAY_IMAGE = "gcr.io/"
+FILES = (ROOT / "docker-compose.release.yml", ROOT / "docker-compose.gcp-vm.yml")
+APP_SERVICES = {
+    "db-budget-check", "minio-setup", "db-migrate", "backend", "worker",
+    "worker-children", "beat", "seed-init", "frontend", "mcp",
+}
+RUNTIME_SERVICES = APP_SERVICES | {"postgres", "mongo", "redis", "minio", "ollama", "chromadb"}
 
 
 def _bind_sources(service: dict) -> list[str]:
-    """Host paths mounted into a service: long syntax by type, short syntax by its source."""
     sources = []
     for volume in service.get("volumes") or []:
         if isinstance(volume, dict):
-            # Compose's own render: the source is absolute (C:\... on Windows).
             if volume.get("type") == "bind":
                 sources.append(str(volume.get("source", "")))
             continue
@@ -47,24 +36,57 @@ def _bind_sources(service: dict) -> list[str]:
     return sources
 
 
-def _overlay_services(services: dict) -> dict:
-    return {name: s for name, s in services.items() if OVERLAY_IMAGE in str(s.get("image", ""))}
-
-
-def test_no_production_service_mounts_the_host_source_tree():
+def test_no_production_application_service_builds_or_mounts_host_source():
     services = load_compose_topology(FILES)["services"]
-    production = _overlay_services(services)
-    assert {"backend", "frontend", "db-migrate", "seed-init"} <= set(production), sorted(production)
-    mounted = {name: _bind_sources(s) for name, s in production.items() if _bind_sources(s)}
-    assert not mounted, f"the single-VM overlay still runs these services on host files: {mounted}"
+    assert APP_SERVICES <= set(services)
+    assert all(service.get("build") is None for service in services.values())
+    mounted = {
+        name: _bind_sources(services[name])
+        for name in APP_SERVICES
+        if _bind_sources(services[name])
+    }
+    assert not mounted, f"the single-VM release still runs application services on host files: {mounted}"
 
 
-def test_every_overlay_volume_list_resets():
-    """A plain list in an override file only adds mounts; it never removes one."""
-    text = (ROOT / "docker-compose.gcp-vm.yml").read_text(encoding="utf-8")
-    plain = [line.strip() for line in text.splitlines()
-             if re.match(r"\s+volumes:\s*\[", line)]
-    assert not plain, f"use `volumes: !reset []`: {plain}"
+def test_release_plus_gcp_merge_requires_the_generated_image_override():
+    services = load_compose_topology(FILES)["services"]
+    unresolved = {
+        name for name in RUNTIME_SERVICES
+        if not services[name].get("image") and not services[name].get("build")
+    }
+    assert unresolved == RUNTIME_SERVICES
+
+
+def test_legacy_source_plus_gcp_merge_fails_without_release_images():
+    services = load_compose_topology((ROOT / "docker-compose.yml", FILES[1]))["services"]
+    assert all(services[name].get("build") is None for name in APP_SERVICES)
+    unresolved = {
+        name for name in APP_SERVICES
+        if not services[name].get("image") and not services[name].get("build")
+    }
+    assert {"backend", "frontend", "db-migrate", "worker", "worker-children", "beat"} <= unresolved
+
+
+def test_gcp_override_owns_only_routing_and_profiles():
+    services = load_compose_topology((ROOT / "docker-compose.gcp-vm.yml",))["services"]
+    assert set(services) == RUNTIME_SERVICES
+    assert all(service.get("image") is None and service.get("build") is None for service in services.values())
+    assert all("volumes" not in service for service in services.values())
+    assert services["worker"]["profiles"] == ["async"]
+    assert services["worker-children"]["profiles"] == ["async"]
+    assert services["beat"]["profiles"] == ["async"]
+
+
+def test_release_data_volumes_survive_the_gcp_merge():
+    services = load_compose_topology(FILES)["services"]
+    expected = {
+        "postgres": "/var/lib/postgresql/data",
+        "mongo": "/data/db",
+        "redis": "/data",
+        "minio": "/data",
+    }
+    for name, target in expected.items():
+        assert any(str(volume).endswith(f":{target}") for volume in services[name]["volumes"])
 
 
 def test_the_loader_merges_volumes_the_way_compose_does():
@@ -77,22 +99,3 @@ def test_the_loader_merges_volumes_the_way_compose_does():
     assert reset["services"]["app"]["volumes"] == []
     override = _merge_mapping(base, _load_document("services: {app: {volumes: !override ['x:/x']}}"))
     assert override["services"]["app"]["volumes"] == ["x:/x"]
-
-
-def _compose_cli() -> list[str] | None:
-    docker = shutil.which("docker")
-    if not docker:
-        return None
-    probe = subprocess.run([docker, "compose", "version"], capture_output=True, text=True, timeout=60, check=False)
-    return [docker, "compose"] if probe.returncode == 0 else None
-
-
-@pytest.mark.skipif(_compose_cli() is None, reason="needs the docker compose CLI (no daemon)")
-def test_docker_compose_itself_renders_no_source_mount():
-    """The same check through Compose's own merge, where the CLI is installed (CI runners)."""
-    args = [*(_compose_cli() or []), "-f", str(FILES[0]), "-f", str(FILES[1]), "--profile", "*",
-            "config", "--no-interpolate", "--format", "json"]
-    result = subprocess.run(args, capture_output=True, text=True, timeout=120, check=True, cwd=ROOT)
-    services = json.loads(result.stdout[result.stdout.index("{"):])["services"]
-    mounted = {name: _bind_sources(s) for name, s in _overlay_services(services).items() if _bind_sources(s)}
-    assert not mounted, f"docker compose config shows host mounts in production services: {mounted}"

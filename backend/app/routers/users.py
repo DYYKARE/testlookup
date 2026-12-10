@@ -6,6 +6,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+from pydantic import BaseModel
+
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
@@ -26,7 +28,16 @@ from app.core.permissions import (
     normalize_role,
     user_roles,
 )
-from app.models.postgres import Project, ProjectMember, SettingsAuditLog, User, UserInvitation, UserRole
+from app.models.postgres import (
+    IdentityEvent,
+    IdentityEventType,
+    Project,
+    ProjectMember,
+    SettingsAuditLog,
+    User,
+    UserInvitation,
+    UserRole,
+)
 from app.models.schemas import (
     AddProjectMemberRequest,
     AdminCreateUserRequest,
@@ -43,7 +54,7 @@ from app.models.schemas import (
     UpdateUserStatusRequest,
     UserListResponse,
 )
-from app.services import agent_principal_service
+from app.services import agent_principal_service, user_lockout
 from app.services.access_audit_service import log_access_change
 from app.services.account_links_service import (
     INVITATION_LIFETIME,
@@ -391,15 +402,69 @@ async def update_user_status(
     await log_access_change(db, "status_changed", current_user, target_user_id=user_id,
                             before_value={"is_active": old_active}, after_value={"is_active": payload.is_active})
     revoked_agent_keys = await _deactivate_sponsored_agents(db, user, current_user) if payload.is_active is False else []
+    # Deactivation revokes, it does not pause: sessions, issued access tokens
+    # and API keys go in this transaction, so re-activation resurrects none.
+    revoked_credentials = (
+        await user_lockout.stage_credential_revocation(db, user.id) if payload.is_active is False else None
+    )
     await db.commit()
     await agent_principal_service.forget_revoked_keys(revoked_agent_keys)
-    if payload.is_active is False:
-        # A live session the user opened is authorised by its session token
-        # alone: end those sessions now (best effort, never raises).
-        from app.services import stream_service
-        await stream_service.revoke_session_tokens_for_user(user_id)
+    # Cached streaming credentials and open live sessions (best effort, never raises).
+    await user_lockout.finish_credential_revocation(revoked_credentials)
     await db.refresh(user)
     return user
+
+
+class RevokeSessionsRequest(BaseModel):
+    """Whether the person's API keys go as well as their sessions."""
+
+    include_api_keys: bool = False
+
+
+class RevokeSessionsResponse(BaseModel):
+    sessions_ended: int
+    api_keys_revoked: int
+
+
+# activity: none - instance-level account action, no project; audited in access_audit_log
+@router.post("/{user_id}/revoke-sessions", response_model=RevokeSessionsResponse)
+async def revoke_user_sessions(
+    user_id: uuid.UUID,
+    payload: Optional[RevokeSessionsRequest] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
+):
+    """Sign a person out on every device without deactivating them. Requires ADMIN.
+
+    Every access token issued so far stops working and every refresh token is
+    deleted. With ``include_api_keys`` their active API keys are switched off
+    too (they mint new ones). The account stays active. 503 when the token
+    cutoff cannot be written: nothing is revoked then.
+    """
+    from app.core.token_revocation import RevocationUnavailable
+
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    with_keys = bool(payload and payload.include_api_keys)
+    try:
+        revoked = await (
+            user_lockout.stage_credential_revocation(db, user.id) if with_keys
+            else user_lockout.stage_session_revocation(db, user.id)
+        )
+    except RevocationUnavailable as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Token revocation store unavailable; no session was ended",
+        ) from exc
+    await log_access_change(
+        db, "sessions_revoked", current_user, target_user_id=user_id,
+        after_value={"sessions_ended": revoked.sessions, "api_keys_revoked": len(revoked.key_hashes)},
+    )
+    await db.commit()
+    await user_lockout.finish_credential_revocation(revoked)
+    return RevokeSessionsResponse(sessions_ended=revoked.sessions, api_keys_revoked=len(revoked.key_hashes))
 
 
 @router.patch("/{user_id}", response_model=UserListResponse)
@@ -498,12 +563,13 @@ async def update_user_profile(
         await log_access_change(db, action, current_user, target_user_id=user_id,
                                 before_value=before_value, after_value=after_value)
     revoked_agent_keys = await _deactivate_sponsored_agents(db, user, current_user) if payload.is_active is False else []
+    # Same as update_user_status: deactivation revokes every credential.
+    revoked_credentials = (
+        await user_lockout.stage_credential_revocation(db, user.id) if payload.is_active is False else None
+    )
     await db.commit()
     await agent_principal_service.forget_revoked_keys(revoked_agent_keys)
-    if payload.is_active is False:
-        # Same as update_user_status: end the live sessions this user opened.
-        from app.services import stream_service
-        await stream_service.revoke_session_tokens_for_user(user_id)
+    await user_lockout.finish_credential_revocation(revoked_credentials)
     await db.refresh(user)
     logger.info("user_profile_updated", user_id=str(user_id), by=str(current_user.id))
     return user
@@ -544,6 +610,13 @@ async def admin_create_user(
         must_change_password=True,
     )
     db.add(user)
+    await db.flush()
+    # Who created which account, with which role: it was a log line only, also for a new ADMIN.
+    db.add(IdentityEvent(
+        event_type=IdentityEventType.USER_CREATED, user_id=user.id, actor_id=current_user.id,
+        detail={"role": str(getattr(payload.role, "value", payload.role)), "additional_roles": list(extras or [])},
+        success=True,
+    ))
     await db.commit()
     await db.refresh(user)
 
@@ -619,6 +692,7 @@ async def invite_user(
             entity_label=email,
             context={"role": m["role"]},
         )
+    _record_invitation_event(db, IdentityEventType.USER_INVITED, invitation, current_user)
     await db.commit()
     await db.refresh(invitation)
 
@@ -711,6 +785,22 @@ async def _invitation_summaries(db: AsyncSession, invitations: list[UserInvitati
     ]
 
 
+def _record_invitation_event(
+    db: AsyncSession, event_type: IdentityEventType, invitation: UserInvitation, actor: User,
+) -> None:
+    """Stage one identity event for an invitation an administrator sent or revoked; the caller commits.
+
+    No account exists yet, so ``user_id`` is empty; the invitation's id and role identify it. The
+    invited e-mail address is not copied here (it stays on the invitation row).
+    """
+    from app.models.postgres import IdentityEvent
+
+    db.add(IdentityEvent(
+        event_type=event_type, user_id=None, actor_id=actor.id, success=True,
+        detail={"invitation_id": str(invitation.id), "role": str(getattr(invitation.role, "value", invitation.role))},
+    ))
+
+
 async def _get_invitation_for_update(db: AsyncSession, invitation_id: uuid.UUID) -> UserInvitation:
     invitation = (
         await db.execute(select(UserInvitation).where(UserInvitation.id == invitation_id).with_for_update())
@@ -732,6 +822,7 @@ async def revoke_invitation(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This invitation was already accepted")
     if invitation.revoked_at is None:
         invitation.revoked_at = datetime.now(timezone.utc)
+        _record_invitation_event(db, IdentityEventType.INVITATION_REVOKED, invitation, current_user)
     await db.commit()
     await db.refresh(invitation)
     logger.info("invitation_revoked", invitation_id=str(invitation.id), by=str(current_user.id))
@@ -1058,7 +1149,26 @@ async def remove_project_member(
                             before_value={"role": revoked_role},
                             after_value=None)
     await db.delete(member)
+    # A key the person bound to this project does not outlive their membership. An instance
+    # administrator needs no membership to reach a project, so their bound keys (the usual CI
+    # credential) stay.
+    removed_user = await db.get(User, user_id)
+    revoked_keys = None
+    if removed_user is None or str(getattr(removed_user.role, "value", removed_user.role)) != UserRole.ADMIN.value:
+        revoked_keys = await user_lockout.stage_project_key_revocation(db, user_id, project_id)
+        # Their open failures and the suites they own in this project go back
+        # to unassigned, in the same transaction: an assignment is not a grant
+        # that outlives the membership.
+        from app.services.failed_test_assignment_service import release_work_of_removed_member
+
+        released = await release_work_of_removed_member(db, project_id, user_id)
+        logger.info("released_removed_member_work", project_id=str(project_id), user_id=str(user_id), **released)
     await db.commit()
+    await user_lockout.finish_key_revocation(revoked_keys)
+    # Unassigning failures changes what the assignment reports count; after
+    # the commit, so a cached report is not rebuilt from the old rows.
+    from app.services.cache_service import bump_analytics_epoch
+    await bump_analytics_epoch(project_id)
 
     # P3-2: Invalidate membership cache for the removed user
     from app.core.deps import invalidate_membership_cache

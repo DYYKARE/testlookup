@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import (
     StreamingApiKeyContext,
     ensure_ingest_role,
+    ensure_ingest_role_in_project,
     get_accessible_project_ids,
     get_api_key_context,
     get_current_active_user,
@@ -47,6 +48,46 @@ from app.services.ingestion_backpressure import enforce_redis_memory_backpressur
 from app.services.ingestion_rate_limit import enforce_ingest_rate_limit
 
 router = APIRouter(prefix="/api/v1/stream", tags=["Live Stream"])
+
+from app.services.activity.live import StreamSlots  # noqa: E402
+
+#: How often an open live stream's token and project access are checked again.
+SSE_REVALIDATE_SECONDS = 120.0
+
+
+async def _stream_still_allowed(token: str, project_uuid: uuid.UUID) -> bool:
+    """Whether the token that opened a live stream may still read the project.
+
+    The same checks as at the start of the stream: the token (signature,
+    revocation, the account's state) and membership of the project. When the
+    server cannot check (503) the stream stays open and is checked again at
+    the next interval, so an outage does not end every viewer's stream.
+    """
+    from app.core.session_tokens import SessionTokenRefused, authenticate_access_token
+    from app.db.postgres import AsyncSessionLocal
+    from app.models.postgres import ProjectMember, UserRole
+
+    async with AsyncSessionLocal() as db:
+        try:
+            user, _expires = await authenticate_access_token(token, db)
+        except SessionTokenRefused as refused:
+            return refused.status_code == 503
+        if user.role == UserRole.ADMIN or str(user.role) == UserRole.ADMIN.value:
+            return True
+        member = (
+            await db.execute(
+                select(ProjectMember.id).where(
+                    ProjectMember.user_id == user.id,
+                    ProjectMember.project_id == project_uuid,
+                )
+            )
+        ).scalar_one_or_none()
+        return member is not None
+
+#: Open live SSE streams, per person and for the process. Its own instance: the
+#: activity stream counts separately. A slot that is never released (a client
+#: that vanished before the stream was read) is reclaimed by age.
+SSE_SLOTS = StreamSlots(per_user=10, per_process=2000)
 
 _sse_subscribers: dict[str, set[asyncio.Queue]] = {}
 _sse_bootstrap_floors: dict[asyncio.Queue, str] = {}
@@ -258,6 +299,7 @@ async def ingest_http_exchanges(
             detail="This API key is restricted to a different project",
         )
     await resolve_project_scope(db, current_user, str(session.project_id))
+    await ensure_ingest_role_in_project(db, current_user, session.project_id)
     if session.run_id != payload.run_id:
         raise stream_service.LiveBatchConflictError("run_id does not belong to this live session")
     # Admission gates after authorisation (the /ingest order): backpressure first.
@@ -437,6 +479,18 @@ async def sse_stream(
     if last_event_id and re.fullmatch(r"\d+-\d+", last_event_id) is None:
         raise HTTPException(status_code=400, detail="Invalid Last-Event-ID")
 
+    # Each open stream is a 500-message queue that every event of the project
+    # is copied into. One member could open any number of them; a person now
+    # holds a few at a time and the process has a ceiling.
+    stream_user_id = user.id
+    refusal = SSE_SLOTS.acquire(stream_user_id)
+    if refusal is not None:
+        raise HTTPException(
+            status_code=429 if refusal == "too_many_streams" else 503,
+            detail="Too many live streams are open" if refusal == "too_many_streams" else "The server is busy",
+            headers={"Retry-After": "5"},
+        )
+
     queue: asyncio.Queue = asyncio.Queue(maxsize=500)
     from app.streams.live_fanout import (
         latest_live_sequence,
@@ -446,30 +500,35 @@ async def sse_stream(
     from app.streams.live_run_state import RedisLiveRunState
 
     bootstrap: list[dict] = []
-    async with project_delivery_lock(project_id):
-        high_water = await latest_live_sequence(project_id)
-        active = await RedisLiveRunState.get_all_active()
-        project_sessions = [session for session in active if session.get("project_id") == project_id]
-        if last_event_id:
-            replay, reconcile = await replay_live_notifications(
-                project_id, last_event_id, through_id=high_water,
-            )
-            if reconcile:
+    try:
+        async with project_delivery_lock(project_id):
+            high_water = await latest_live_sequence(project_id)
+            active = await RedisLiveRunState.get_all_active()
+            project_sessions = [session for session in active if session.get("project_id") == project_id]
+            if last_event_id:
+                replay, reconcile = await replay_live_notifications(
+                    project_id, last_event_id, through_id=high_water,
+                )
+                if reconcile:
+                    bootstrap.append({
+                        "type": "reconcile_required",
+                        "sessions": project_sessions,
+                        "sequence_id": high_water,
+                    })
+                else:
+                    bootstrap.extend(replay)
+            else:
                 bootstrap.append({
-                    "type": "reconcile_required",
+                    "type": "initial_state",
                     "sessions": project_sessions,
                     "sequence_id": high_water,
                 })
-            else:
-                bootstrap.extend(replay)
-        else:
-            bootstrap.append({
-                "type": "initial_state",
-                "sessions": project_sessions,
-                "sequence_id": high_water,
-            })
-        _sse_subscribers.setdefault(project_id, set()).add(queue)
-        _sse_bootstrap_floors[queue] = high_water
+            _sse_subscribers.setdefault(project_id, set()).add(queue)
+            _sse_bootstrap_floors[queue] = high_water
+    except BaseException:
+        # Nothing will iterate the stream, so its slot is given back here.
+        SSE_SLOTS.release(stream_user_id)
+        raise
 
     async def generate() -> AsyncGenerator[str, None]:
         try:
@@ -477,9 +536,17 @@ async def sse_stream(
                 sequence_id = event.get("sequence_id")
                 yield f"id: {sequence_id}\ndata: {json.dumps(event)}\n\n"
 
+            checked_at = _now()
             while True:
                 if await request.is_disconnected():
                     break
+                # The token was valid when the stream opened. It may have been
+                # revoked, the account deactivated or the member removed since.
+                if _now() - checked_at >= SSE_REVALIDATE_SECONDS:
+                    checked_at = _now()
+                    if not await _stream_still_allowed(token, project_uuid):
+                        yield "data: " + json.dumps({"type": "access_revoked"}) + "\n\n"
+                        break
                 # The stream must not outlive the token that opened it. The
                 # client reconnects with a fresh access token.
                 remaining = token_expires_at - _now()
@@ -496,6 +563,7 @@ async def sse_stream(
                 except asyncio.TimeoutError:
                     yield ": heartbeat\n\n"
         finally:
+            SSE_SLOTS.release(stream_user_id)
             _sse_subscribers.get(project_id, set()).discard(queue)
             _sse_bootstrap_floors.pop(queue, None)
             if project_id in _sse_subscribers and not _sse_subscribers[project_id]:

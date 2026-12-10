@@ -42,6 +42,8 @@ Review the separate **Current result** and **Retained sources** sections. A huma
 
 If the sources disagree, the panel shows the disagreement for review. If history is missing or temporarily unavailable, use the current result. Choosing **Review evidence** leaves the existing analysis, correction and release workflows unchanged.
 
+If **Refresh evidence** fails because the service is unavailable, the evidence already on screen stays, with the time it was loaded. If the refresh is refused because you no longer have access to the test, or the test is gone, the panel removes it.
+
 ## Separating what you are looking at
 
 | On screen | Kind | Weight |

@@ -83,10 +83,15 @@ compose exec -T mongo sh -c \
 log "Backing up MinIO object storage (volume tar)..."
 MINIO_VOLUME="$(volume_for minio /data)"
 [ -n "$MINIO_VOLUME" ] || die "could not resolve the MinIO data volume"
-docker run --rm \
+# The helper image is pinned by digest (the one the telemetry stack already
+# uses) and runs with no network and only the capability it needs to read
+# files owned by the object store's user. An untagged `busybox` was pulled
+# from Docker Hub at first use and mounted the whole object-store volume.
+docker run --rm --network none --cap-drop ALL --cap-add DAC_READ_SEARCH \
+    --security-opt no-new-privileges \
     -v "$MINIO_VOLUME":/data:ro \
     -v "$(host_path "$STAGING")":/backup \
-    busybox tar czf /backup/minio_data.tar.gz -C /data .
+    "$VOLUME_HELPER_IMAGE" tar czf /backup/minio_data.tar.gz -C /data .
 [ -s "$STAGING/minio_data.tar.gz" ] || die "MinIO volume tar produced an empty file"
 
 # ── Manifest ──

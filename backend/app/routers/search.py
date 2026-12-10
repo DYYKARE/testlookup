@@ -350,6 +350,16 @@ async def trigger_reindex(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid project ID",
             )
+        # The role must be held in THIS project too (the lower of the instance and
+        # project roles decides): an instance QA_LEAD who is a VIEWER here does not
+        # spend its worker capacity.
+        from app.core.deps import holds_role_for_project_write  # noqa: PLC0415
+
+        if not await holds_role_for_project_write(db, current_user, verified_project_id, UserRole.QA_LEAD):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Triggering a reindex requires QA_LEAD or higher in this project",
+            )
         task_project_id = str(verified_project_id)
 
     from app.worker.tasks import reindex_search

@@ -37,6 +37,10 @@ class _Result:
         # is_last_active_admin counts the OTHER active admins: say there is one.
         return 1
 
+    def scalar_one(self):
+        # the access-token cutoff the deactivation writes
+        return 0.0
+
     def first(self):
         return None
 
@@ -65,7 +69,8 @@ def _world(monkeypatch, **user_fields):
     db = MagicMock()
     added: list[object] = []
     db.add = added.append
-    db.execute = AsyncMock(side_effect=[_Result(target)] + [_Result() for _ in range(6)])
+    # A deactivation also revokes the person's credentials: cutoff, sessions, key lookup.
+    db.execute = AsyncMock(side_effect=[_Result(target)] + [_Result() for _ in range(10)])
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
 

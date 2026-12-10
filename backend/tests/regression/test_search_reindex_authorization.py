@@ -86,9 +86,13 @@ async def _reindex(user, project_id=None, full=False, accessible=None):
     fake_tasks = MagicMock()
     fake_tasks.reindex_search.apply_async = _apply_async
 
+    async def _holds_role(_db, _user, checked_project_id, _min_role, permission=None):
+        # "accessible" here means a member who holds their instance role in the project too.
+        return accessible is None or checked_project_id in accessible
+
     with patch.dict("sys.modules", {"app.worker.tasks": fake_tasks}), patch(
         "app.core.deps.get_accessible_project_ids", AsyncMock(return_value=accessible)
-    ):
+    ), patch("app.core.deps.holds_role_for_project_write", _holds_role):
         result = await search_router.trigger_reindex(
             # A string goes through exactly as a client sent it, the empty
             # string included: ``?project_id=`` arrives as "" and not as None.

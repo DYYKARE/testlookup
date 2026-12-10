@@ -60,7 +60,7 @@ def _stub_external_modules(monkeypatch: pytest.MonkeyPatch) -> None:
         yield
 # ── Now safe to import app modules ────────────────────────────────────────────
 
-from app.models.postgres import UserRole  # noqa: E402
+from app.models.postgres import IdentityEventType, UserRole  # noqa: E402
 from app.models.schemas import (  # noqa: E402
     AdminCreateUserRequest,
     ApiKeyCreate,
@@ -168,9 +168,11 @@ class TestAdminCreateUser:
         with patch("app.routers.users.get_password_hash", return_value="hashed_temp"):
             result = await admin_create_user(payload=payload, db=db, current_user=admin)
 
-        db.add.assert_called_once()
-        created_user = db.add.call_args.args[0]
+        # The account, then the USER_CREATED identity event that records who made it.
+        created_user, event = (call.args[0] for call in db.add.call_args_list)
         assert created_user.must_change_password is True
+        assert (event.event_type, event.actor_id) == (IdentityEventType.USER_CREATED, admin.id)
+        assert event.detail == {"role": "QA_ENGINEER", "additional_roles": []}
         db.commit.assert_awaited_once()
         assert result.temp_password
         assert len(result.temp_password) >= 8
@@ -287,7 +289,10 @@ class TestCreateApiKey:
             result = await create_api_key(payload=payload, db=db, current_user=user)
 
         assert result.raw_key.startswith("qai_")
-        db.add.assert_called_once()
+        # The key, then the API_KEY_CREATED identity event (never the raw key).
+        _key, event = (call.args[0] for call in db.add.call_args_list)
+        assert event.event_type == IdentityEventType.API_KEY_CREATED
+        assert result.raw_key not in str(event.detail)
         db.commit.assert_awaited_once()
 
     def test_hash_function_uses_sha256(self):
@@ -337,8 +342,10 @@ class TestInviteUser:
         assert "/accept-invite#token=" in result.invitation_link
         assert "newbie@example.com" not in result.invitation_link
         assert result.email_sent is False
-        db.add.assert_called_once()
-        stored = db.add.call_args.args[0]
+        # The invitation, then the USER_INVITED identity event (which does not copy the e-mail address).
+        stored, event = (call.args[0] for call in db.add.call_args_list)
+        assert event.event_type == IdentityEventType.USER_INVITED
+        assert "newbie@example.com" not in str(event.detail)
         raw = result.invitation_link.split("#token=", 1)[1]
         assert stored.token is None and stored.token_hash == hash_token(raw)
         db.commit.assert_awaited_once()

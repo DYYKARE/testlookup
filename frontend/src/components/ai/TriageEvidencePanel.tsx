@@ -11,6 +11,12 @@ const HISTORY_MESSAGES: Record<TriageEvidence['history_status'], string> = {
   unavailable: 'Classification history is temporarily unavailable. The current result is shown below.',
 }
 
+/** Access to the test was refused or the test is gone: nothing loaded earlier may stay on screen. */
+function accessWithdrawn(error: unknown) {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status
+  return status === 401 || status === 403 || status === 404
+}
+
 function categoryLabel(category: string) {
   return category.replace(/_/g, ' ').toLowerCase()
 }
@@ -19,6 +25,7 @@ export default function TriageEvidencePanel({ testCaseId }: { testCaseId: string
   const [evidence, setEvidence] = useState<TriageEvidence | null>(null)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [loadedAt, setLoadedAt] = useState<string | null>(null)
   const request = useRef<AbortController | null>(null)
 
   useEffect(() => () => request.current?.abort(), [])
@@ -27,14 +34,24 @@ export default function TriageEvidencePanel({ testCaseId }: { testCaseId: string
     if (request.current) return
     const controller = new AbortController()
     request.current = controller
-    setEvidence(null)
     setFailed(false)
     setLoading(true)
     try {
       const data = await aiService.getTriageEvidence(testCaseId, controller.signal)
-      if (!controller.signal.aborted) setEvidence(data)
-    } catch {
-      if (!controller.signal.aborted) setFailed(true)
+      if (!controller.signal.aborted) {
+        setEvidence(data)
+        setLoadedAt(new Date().toISOString())
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        // A failed refresh keeps the stored evidence already on screen, unless
+        // the server refused the read: then it is no longer this reader's to see.
+        if (accessWithdrawn(error)) {
+          setEvidence(null)
+          setLoadedAt(null)
+        }
+        setFailed(true)
+      }
     } finally {
       request.current = null
       if (!controller.signal.aborted) setLoading(false)
@@ -51,7 +68,9 @@ export default function TriageEvidencePanel({ testCaseId }: { testCaseId: string
       </div>
       {failed && (
         <p role="alert" className="text-sm text-[var(--color-text-secondary)]">
-          Unable to load triage evidence. Review the current test result or try again.
+          {evidence && loadedAt
+            ? <>Unable to refresh triage evidence. Showing the evidence loaded at <time dateTime={loadedAt}>{formatDateTime(loadedAt)}</time>.</>
+            : 'Unable to load triage evidence. Review the current test result or try again.'}
         </p>
       )}
       {evidence && (

@@ -65,6 +65,7 @@ from app.services.scim_projection import (
     parse_scim_projection,
     project_scim_resource,
 )
+from app.services import user_lockout
 from app.services.sso_service import log_identity_event
 
 logger = logging.getLogger(__name__)
@@ -586,6 +587,7 @@ async def scim_replace(
             full_replace=True,
         )
         await db.commit()
+        await user_lockout.finish_staged(db)
         await db.refresh(user)
     except IntegrityError as exc:
         await _raise_scim_integrity_conflict(db, exc)
@@ -775,6 +777,7 @@ async def scim_patch(
             ip_address=client_ip,
         )
         await db.commit()
+        await user_lockout.finish_staged(db)
         await db.refresh(user)
     except IntegrityError as exc:
         await _raise_scim_integrity_conflict(db, exc)
@@ -830,6 +833,7 @@ async def scim_delete(
             ip_address=client_ip,
         )
         await db.commit()
+        await user_lockout.finish_staged(db)
     except IntegrityError as exc:
         await _raise_scim_integrity_conflict(db, exc)
     except SCIMUserNotFoundError as exc:

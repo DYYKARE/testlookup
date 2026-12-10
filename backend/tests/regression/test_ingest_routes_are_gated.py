@@ -50,6 +50,11 @@ def gates(monkeypatch):
 
     for target in ("app.routers.ingest.resolve_project_scope", "app.core.deps.resolve_project_scope"):
         monkeypatch.setattr(target, _authz, raising=False)
+
+    async def _role_in_project(*_args, **_kwargs):
+        return None                           # the upload-role check is part of authorisation
+
+    monkeypatch.setattr("app.routers.ingest.ensure_ingest_role_in_project", _role_in_project)
     monkeypatch.setattr(
         "app.services.ingestion_backpressure.enforce_redis_memory_backpressure",
         _backpressure,

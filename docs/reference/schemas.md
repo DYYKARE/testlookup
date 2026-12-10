@@ -21990,6 +21990,17 @@ These are the full generated JSON Schema definitions, including required fields,
     "ROLE_MAPPED",
     "ACCOUNT_LINKED",
     "SSO_LOGOUT",
+    "LOGIN_SUCCESS",
+    "PASSWORD_CHANGED",
+    "PASSWORD_RESET_REDEEMED",
+    "USER_CREATED",
+    "USER_REGISTERED",
+    "USER_INVITED",
+    "INVITATION_REVOKED",
+    "INVITATION_ACCEPTED",
+    "LOGOUT",
+    "LOGOUT_ALL",
+    "API_KEY_CREATED",
     "MFA_ENROLL_STARTED",
     "MFA_ENABLED",
     "MFA_DISABLED",
@@ -29861,6 +29872,18 @@ These are the full generated JSON Schema definitions, including required fields,
         }
       ],
       "title": "Enrollment Token"
+    },
+    "password": {
+      "anyOf": [
+        {
+          "maxLength": 1024,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Password"
     }
   },
   "title": "MfaEnrollStartRequest",
@@ -41703,6 +41726,46 @@ These are the full generated JSON Schema definitions, including required fields,
     "auto_disable_applied"
   ],
   "title": "ReviewerQualityRunRead",
+  "type": "object"
+}
+```
+
+## RevokeSessionsRequest
+
+```json
+{
+  "description": "Whether the person's API keys go as well as their sessions.",
+  "properties": {
+    "include_api_keys": {
+      "default": false,
+      "title": "Include Api Keys",
+      "type": "boolean"
+    }
+  },
+  "title": "RevokeSessionsRequest",
+  "type": "object"
+}
+```
+
+## RevokeSessionsResponse
+
+```json
+{
+  "properties": {
+    "api_keys_revoked": {
+      "title": "Api Keys Revoked",
+      "type": "integer"
+    },
+    "sessions_ended": {
+      "title": "Sessions Ended",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "sessions_ended",
+    "api_keys_revoked"
+  ],
+  "title": "RevokeSessionsResponse",
   "type": "object"
 }
 ```

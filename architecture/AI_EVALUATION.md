@@ -414,6 +414,46 @@ reviewed observations from that exercise. It cannot attest to an environment's
 failure modes, timeouts, storage state or telemetry configuration independently.
 
 
+## 9. Advisory signal review summary
+
+For AI-S25, summarize what reviewers decided about run-comparison signals:
+
+```bash
+cd backend
+python -m app.services.pilot_signal_review /path/to/signal-review.json
+```
+
+The input is metadata only. It names the frozen rubric by SHA-256 and lists
+approved run pairs by opaque ID. Each signal has an opaque ID, its `kind`
+(`new_skip`, `missing_test`, `missing_suite`, `retry_to_pass`,
+`quarantine_approved`, `quarantine_released` or `inventory_retired`), the
+reviewer's `disposition` and, once reviewed, `response_seconds`:
+
+```json
+{
+  "schema_version": 1,
+  "evidence_kind": "advisory_signal_review",
+  "rubric_sha256": "<64 lowercase hex>",
+  "pairs": [
+    {"pair_id": "pair-001", "signals": [
+      {"signal_id": "s1", "kind": "new_skip", "disposition": "investigate", "response_seconds": 42.0},
+      {"signal_id": "s2", "kind": "retry_to_pass", "disposition": "unreviewed"}
+    ]}
+  ]
+}
+```
+
+`investigate` ("Needs investigation" in the comparison panel) is a confirmed
+actionable signal. `expected` and `false_positive` are adjudicated and not
+actionable. `unreviewed` signals are counted apart and are never in a
+denominator. For every kind and overall, the summary reports the confirmed
+actionable count over all adjudicated signals, the response-time median and
+maximum, and the list of false positives to investigate. A kind with no
+adjudicated signal is reported as `measured: false` with no rate. The summary
+carries no verdict: the pass mark, the minimum sample and the choice of run
+pairs are the pilot owners' decisions (OD-02). Unknown fields are refused, so
+test names, suite names and other content cannot be added.
+
 ## Related docs
 
 - Runtime AI honesty (the other half): [AI_QUALITY.md](./AI_QUALITY.md)

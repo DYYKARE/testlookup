@@ -722,17 +722,44 @@ async def rewrite_retrain_keys(*, old_username: str, pseudonym: str, redis: Any 
 
 
 async def run_redis_phase(*, user_id: uuid.UUID, redis: Any = None) -> dict[str, int]:
-    """E-8: ``membership:{id}`` and every ``…user:{id}…`` key (the read / rate-limit caches) deleted.
+    """E-8: ``membership:{id}``, every ``…user:{id}…`` key (the read / rate-limit caches), the recent
+    searches (``search:recent:{id}``) and the live-view session markers (``testlookup:ws_audit:{id}:*``) deleted.
     Id-based and idempotent; best effort (each expires within minutes anyway): a Redis failure is logged
     and returns no counts."""
     counts: dict[str, int] = {}
     try:
         client = _redis_client(redis)
         counts["redis:membership:{id}"] = int(await client.delete(f"membership:{user_id}") or 0)
+        # The live sessions they opened, BEFORE the ``user:{id}`` scan below: that scan also matches the
+        # index ``live:session-tokens:user:{id}``, and deleting the index alone left every session token in
+        # it valid, and no longer revocable, until the 24-hour age limit.
+        from app.services import stream_service
+
+        sessions = 0
+        index_key = stream_service._TOKENS_BY_USER.format(user_id=user_id)
+        tokens = [t.decode() if isinstance(t, bytes) else str(t) for t in (await client.smembers(index_key) or ())]
+        for token in tokens:
+            sessions += int(await client.delete(stream_service.SESSION_TOKEN_KEY.format(token=token)) or 0)
+        await client.delete(index_key)
+        async for key in client.scan_iter(
+            match=stream_service._TOKENS_BY_MEMBER.format(project_id="*", user_id=user_id), count=500,
+        ):
+            await client.delete(key)
+        counts["redis:live:session-tokens:*:{id}"] = sessions
         removed = 0
         async for key in client.scan_iter(match=f"*user:{user_id}*", count=500):
             removed += int(await client.delete(key) or 0)
         counts["redis:user:{id}"] = removed
+        # The raw text of their recent searches, and the live-view session markers: neither key
+        # matches the ``user:{id}`` pattern above.
+        from app.services.search_recents import recent_key
+        from app.services.ws_audit_policy import SESSION_KEY
+
+        counts["redis:search:recent:{id}"] = int(await client.delete(recent_key(str(user_id))) or 0)
+        markers = 0
+        async for key in client.scan_iter(match=SESSION_KEY.format(user_id=user_id, project_id="*"), count=500):
+            markers += int(await client.delete(key) or 0)
+        counts["redis:testlookup:ws_audit:{id}:*"] = markers
     except Exception as exc:  # noqa: BLE001
         _slog.warning("subject_erasure_redis_failed", user_id=str(user_id), error_type=type(exc).__name__)
     return counts

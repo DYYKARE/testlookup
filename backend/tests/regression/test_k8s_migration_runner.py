@@ -97,9 +97,11 @@ def test_make_and_offline_paths_include_the_same_runner() -> None:
     assert instructions.count(r'"\$backend_image"') == 2
     assert r'"\$had_backend"' in instructions
     assert '"$backend_image"' not in instructions.replace(r'"\$backend_image"', "")
-    assert instructions.index("bash ./run-k8s-migrations.sh testlookup") < instructions.index(
-        "kubectl apply -f"
-    )
+    kubernetes_steps = instructions.split("── Kubernetes ", 1)[1].split("── OpenShift ", 1)[0]
+    before_apply, after_apply = kubernetes_steps.split("${K8S_APPLY_COMMAND}")
+    migration = 'bash ./run-k8s-migrations.sh testlookup "\\$backend_image"'
+    assert migration in before_apply
+    assert migration in after_apply
     assert "KCLI=oc" in instructions
 
     guide = _text("user-guide/air-gapped-install.md")

@@ -116,3 +116,20 @@ def test_rendered_telemetry_overlay_preserves_profile_identity_images_and_proxy_
                 and "TRUSTED_PROXY_IPS" in document.get("data", {})}
 
     assert boundaries(baseline) and boundaries(telemetry) == boundaries(baseline)
+
+
+def test_no_manifest_grants_a_service_account_read_access_to_pods():
+    """A Role written in the base is moved into TestLookup's own namespace by the
+    ``namespace:`` transformer, where it let the API and worker pods read the
+    logs of every pod beside them. The application reads pod events with the
+    integration's own token, so the manifests grant none."""
+    granted = []
+    for path in sorted((ROOT / "k8s").rglob("*.yaml")):
+        for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            if not isinstance(doc, dict) or doc.get("kind") not in ("Role", "ClusterRole"):
+                continue
+            for rule in doc.get("rules") or []:
+                resources = set(rule.get("resources") or [])
+                if resources & {"pods", "pods/log", "events", "secrets", "*"}:
+                    granted.append(f"{path.relative_to(ROOT).as_posix()}:{doc['metadata']['name']}")
+    assert granted == []
