@@ -552,6 +552,7 @@ as `actor_name_recorded`.
 - **Session length:** nothing changes unless you set `SESSION_ABSOLUTE_LIFETIME_HOURS`. If you do, sessions already open are counted from their first refresh after the upgrade, and people are returned to the sign-in page once the limit passes. Scripts should use API keys, which the limit does not touch.
 - **Kubernetes RBAC:** the base no longer renders `Role/testlookup-pod-reader` and `RoleBinding/testlookup-pod-reader-binding`. `kubectl apply -k` does not delete objects it no longer renders, so remove them once: `kubectl -n <namespace> delete rolebinding testlookup-pod-reader-binding; kubectl -n <namespace> delete role testlookup-pod-reader`. If you had saved a token of `testlookup-sa` itself as the integration's Service Account Token to read pods in TestLookup's own namespace, create a dedicated reader account first (`docs/operations/integrations.md`).
 - **Security baseline:** nothing changes unless you set `SECURITY_BASELINE=strict`. Before you do, read the report at `GET /api/v1/settings/security-posture` as an administrator: every `fail`, and every `warn` whose `strict` field is true, would stop the next start.
+- **Live runs during the upgrade** keep sending: a session opened by the earlier release is still accepted and can still be revoked. After a rollback to the earlier release, sessions opened by this one are refused and the runner opens a new session.
 
 ### Development starts need real secrets
 
