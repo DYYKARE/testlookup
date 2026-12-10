@@ -36,7 +36,7 @@ MANIFEST = ROOT / "deploy" / "images.manifest.txt"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 
 VALKEY = "valkey/valkey:8.1-alpine"
-VERSITYGW = "ghcr.io/versity/versitygw:v1.8.0"
+VERSITYGW = "ghcr.io/versity/versitygw:v1.12.0"
 
 # An image whose licence the release cannot ship: Redis 7.4+ (RSAL/SSPL, AGPL
 # from 8), MinIO / PGSTY Silo and their mc clients (AGPL-3.0).

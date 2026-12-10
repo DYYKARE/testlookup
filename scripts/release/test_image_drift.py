@@ -88,7 +88,7 @@ def test_manifest_shape():
     # One object-storage server tag for every surface: versitygw (Apache-2.0)
     # replaced PGSTY Silo + mc (AGPL-3.0); buckets come from s3_setup.py.
     s3 = sorted(r.ref for r in rows if r.name == "ghcr.io/versity/versitygw")
-    assert s3 == ["ghcr.io/versity/versitygw:v1.8.0"]
+    assert s3 == ["ghcr.io/versity/versitygw:v1.12.0"]
     assert "valkey/valkey:8.1-alpine" in core
     for gone in ("redis", "pgsty/silo", "pgsty/mc", "minio/minio", "minio/mc"):
         assert not [r.ref for r in rows if r.name == gone], f"{gone} may not come back"
@@ -97,7 +97,7 @@ def test_manifest_shape():
     assert [(r.ref, r.bundle, r.surfaces) for r in mongo] == [("mongo:7", "external", ("compose", "k8s"))]
     # The optional LLM images are opt-in, never core.
     llm = {r.ref for r in rows if r.bundle == "llm"}
-    assert llm == {"ollama/ollama:0.40.10", "chromadb/chroma:1.5.9"}
+    assert llm == {"ollama/ollama:0.40.21", "chromadb/chroma:1.5.9"}
 
 
 def test_unknown_bundle_class_is_refused(tmp_path: Path):
@@ -294,7 +294,7 @@ def test_openshift_release_render_must_keep_destination_digests(repo: Path):
 
 
 def test_latest_tag_in_any_compose_file_fails(repo: Path):
-    _sub(repo / "docker-compose.dev-lite.yml", "ghcr.io/versity/versitygw:v1.8.0", "ghcr.io/versity/versitygw:latest")
+    _sub(repo / "docker-compose.dev-lite.yml", "ghcr.io/versity/versitygw:v1.12.0", "ghcr.io/versity/versitygw:latest")
     errors = _joined(check_latest_tags(repo))
     assert "floating ':latest'" in errors
 

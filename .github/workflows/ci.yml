@@ -484,7 +484,7 @@ jobs:
       # tests/integration/test_s3_storage_versitygw.py. GHCR, not Docker Hub.
       # Test-only root credentials; /tmp/vgw exists in the image.
       s3:
-        image: ghcr.io/versity/versitygw:v1.8.0
+        image: ghcr.io/versity/versitygw:v1.12.0
         env:
           VGW_BACKEND: posix
           VGW_BACKEND_ARG: /tmp/vgw

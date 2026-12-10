@@ -7,7 +7,11 @@
 # router's routes into app.routes (fastapi#15745) and the metrics middleware
 # (prometheus-fastapi-instrumentator 7.0.0) then raised AttributeError on every
 # request. Instrumentator 8.1.0 (below) fixes that, so the hold is lifted; a
-# FastAPI move is its own change (it regenerates the API references).
+# FastAPI move is its own change (it regenerates the API references). It also
+# has to port the tests that walk app.routes: Dependabot's 0.165.2 was tried on
+# 2026-12-10 and they fail, because app.routes no longer lists an included
+# router's routes and fastapi.dependencies.utils.get_flat_dependant is gone
+# (since 0.140).
 fastapi==0.136.3
 # Pinned directly, not left to FastAPI's open "starlette>=0.46.0": it is the
 # HTTP layer every security gate sits on. 1.10.0 fixes the five advisories
@@ -16,22 +20,29 @@ fastapi==0.136.3
 # CVE-2026-48818, CVE-2026-48817 (1.1.0) and CVE-2026-54282 (1.3.0).
 # tests/regression/test_supply_chain_pins.py holds the 1.3.1 floor.
 starlette==1.10.0
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.56.0
 gunicorn==26.2.0
+# Held at 0.0.33: from 0.0.34 parse_options_header strips only space and tab,
+# so the latin-1 whitespace Content-Types of R-B45-T-1 are no longer forms to
+# starlette and tests/regression/test_request_hardening.py gets 422 where it
+# pins 413. What that test should pin then is a decision to take with the
+# bump, not inside a grouped update (Dependabot's 0.0.34, tried 2026-12-10).
 python-multipart==0.0.33
-httpx==0.28.1
+httpx==0.29.0
 httpcore==1.0.9
 
 # ── Database ─────────────────────────────────────────────────
-# Held on 2.0.x: opentelemetry-instrumentation-sqlalchemy 0.66b2 (the newest)
-# instruments only "sqlalchemy < 2.1", so on 2.1 no database span is recorded
-# and every start with OTEL_ENABLED (the default) logs an error. 2.1 moves in
-# its own wave once contrib ships a release that accepts it.
-sqlalchemy[asyncio]==2.0.57
+# Held on 2.0.x: 2.1 moves in its own wave. Tracing no longer blocks it
+# (opentelemetry-instrumentation-sqlalchemy accepts "sqlalchemy < 2.2" from
+# 0.67b1; 0.66b2 instrumented only "< 2.1"), but Dependabot's 2.1.10 was tried
+# on 2026-12-10 and is not a drop-in: a Mapped[float] column with no explicit
+# type renders as DOUBLE instead of FLOAT, so docs/reference/data-dictionary.md
+# drifts, and its stricter typing moves backend/mypy-baseline.txt.
+sqlalchemy[asyncio]==2.0.59
 asyncpg==0.32.0
 alembic==1.20.1
 motor==3.7.1            # Async MongoDB driver (requires pymongo>=4.9,<5.0)
-pymongo==4.19.0          # CVE-2026-106435 fixed in 4.18.3 (CVE-2026-96748/-96749 in 4.18.2); must stay <5.0 for motor 3.7.1
+pymongo==4.20.2          # CVE-2026-106435 fixed in 4.18.3 (CVE-2026-96748/-96749 in 4.18.2); must stay <5.0 for motor 3.7.1
 
 # ── Object Storage ───────────────────────────────────────────
 # aioboto3 bundles a compatible boto3 + botocore internally.
@@ -39,10 +50,10 @@ pymongo==4.19.0          # CVE-2026-106435 fixed in 4.18.3 (CVE-2026-96748/-9674
 aioboto3==15.5.0
 
 # ── Validation & Settings ────────────────────────────────────
-pydantic==2.14.2
-pydantic-settings==2.16.2
-email-validator==2.3.0
-PyYAML==6.0.3
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.4.0
+PyYAML==6.0.4
 
 # ── Authentication & Security ────────────────────────────────
 # PyJWT, not python-jose: jose <= 3.5.0 has an unfixed algorithm-confusion
@@ -50,7 +61,7 @@ PyYAML==6.0.3
 # so no [crypto] extra. 2.15.0 fixes GHSA-x33g-cr3x-6449 / GHSA-42vr-xj54-vc7v.
 # The quality gate's deps.no-python-jose guard keeps jose out.
 PyJWT==2.15.1
-passlib[bcrypt]==1.7.4
+passlib[bcrypt]==1.9.6
 python-dotenv==1.2.4
 slowapi==0.1.10
 # TOTP (RFC 6238) for multi-factor auth. Pure Python, zero transitive
@@ -58,7 +69,7 @@ slowapi==0.1.10
 # Deliberately NOT paired with qrcode/Pillow: the API returns the
 # ``otpauth://`` URI and the SPA renders the QR client-side, which keeps a
 # native image toolchain out of the backend image.
-pyotp==2.10.0
+pyotp==2.12.4
 
 # ── Notifications ─────────────────────────────────────────────
 aiosmtplib==5.1.3
@@ -69,16 +80,16 @@ aiosmtplib==5.1.3
 # ReActSingleInputOutputParser) and `tool`; 1.x moved the legacy agents to
 # langchain-classic and `tool` lives in langchain-core, so `langchain` itself is
 # not installed. langchain 0.3.30 could not import its agents on Python 3.14.
-langchain-classic==1.0.8
-langchain-ollama==1.1.0
-langchain-openai==1.7.4
+langchain-classic==1.1.0
+langchain-ollama==1.2.0
+langchain-openai==1.8.7
 # 4.x runs on the google-genai SDK (the legacy google-generativeai SDK and its
 # protobuf 5 hold are gone).
-langchain-google-genai==4.4.3
+langchain-google-genai==4.5.4
 # LLM_PROVIDER=anthropic (llm_factory imports it lazily, so a missing pin only
 # shows on the first AI call).
-langchain-anthropic==1.7.10
-langgraph==1.2.20
+langchain-anthropic==1.9.0
+langgraph==1.2.25
 
 # ── Vector Store ─────────────────────────────────────────────
 # Client only: HttpClient to the chromadb/chroma server image (a Rust binary)
@@ -92,7 +103,7 @@ celery[redis]==5.7.0
 # redis-py 8 (W47) changed defaults: RESP3 on the wire (reply shapes kept), a 5 s socket timeout, and up to 10
 # retries for a client built with Redis(host=...). Every client the app builds names its timeouts and retry policy
 # (app/db/redis_client.py), so the slot-lease floor (2 x the socket timeout + 5 s) still bounds one Redis call.
-redis==8.1.0
+redis==8.2.0
 kombu==5.7.0
 # The IANA zone database for run-cadence schedules (app/services/run_cadence_schedule.py): the images have no OS tz
 # database. kombu 5.6 brought tzdata in everywhere; kombu 5.7 only on Windows, so it is pinned here (W47).
@@ -108,30 +119,30 @@ flower==2.2.0
 # threadpoolctl and narwhals are scikit-learn 1.9's own requirements, pinned to
 # the versions the tests run against.
 scikit-learn==1.9.1
-scipy==1.17.1
-numpy==2.4.6
+scipy==1.18.1
+numpy==2.5.5
 joblib==1.6.0
-threadpoolctl==3.7.0
-narwhals==2.28.0
+threadpoolctl==3.8.0
+narwhals==2.30.0
 
 # ── XML / JSON Parsing ───────────────────────────────────────
-lxml==6.1.3
+lxml==6.2.1
 defusedxml==0.7.1
 # XML-DSig verification for SAML assertion signatures. Uses lxml +
 # cryptography (a signxml dependency, >=45) under the hood.
 # 4.0.x removes references to deprecated EC curves (SECT163K1 etc.) that
 # `cryptography` >= 43.0 dropped — pinning < 4.0 breaks at import time.
-signxml==5.2.0
+signxml==5.4.0
 
 # ── HTTP Client ──────────────────────────────────────────────
-httpx==0.28.1
+httpx==0.29.0
 aiohttp==3.14.5          # CVE-2026-69244; CVE-2026-111064, CVE-2026-111066 (3.14.4 needs yarl >= 1.25.1)
 
 # ── Observability: OpenTelemetry ─────────────────────────────
 # Core SDK + OTLP HTTP exporter (ships spans to Jaeger / any OTel Collector)
-opentelemetry-api==1.45.2
-opentelemetry-sdk==1.45.2
-opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1
 requests==2.34.2  # explicit no-proxy sessions for private OTLP endpoints
 # Auto-instrumentors — must match sdk 1.45.2 → instrumentor 0.66b2.
 # The coupling is hard, not stylistic: sdk 1.45.2 pins
@@ -139,10 +150,10 @@ requests==2.34.2  # explicit no-proxy sessions for private OTLP endpoints
 # pins the same, so bumping ONE instrumentor on its own is unsatisfiable
 # (pip: ResolutionImpossible). Move api/sdk/exporter and all four
 # instrumentors together or not at all.
-opentelemetry-instrumentation-fastapi==0.66b2
-opentelemetry-instrumentation-sqlalchemy==0.66b2
-opentelemetry-instrumentation-httpx==0.66b2
-opentelemetry-instrumentation-redis==0.66b2
+opentelemetry-instrumentation-fastapi==0.67b1
+opentelemetry-instrumentation-sqlalchemy==0.67b1
+opentelemetry-instrumentation-httpx==0.67b1
+opentelemetry-instrumentation-redis==0.67b1
 # opentelemetry-instrumentation-celery is deliberately ABSENT. It was
 # pinned and shipped, but CeleryInstrumentor is imported nowhere in the
 # repo and nothing launches under `opentelemetry-instrument`, so it was
@@ -164,18 +175,18 @@ pytz==2026.6
 structlog==26.1.0
 # google-genai (langchain-google-genai 4) requires tenacity <9.2.
 tenacity==9.1.4
-click==8.5.0
+click==8.5.1
 
 # ── Export: Excel / Word / PDF ───────────────────────────────
 openpyxl==3.1.5           # Excel export (.xlsx)
 python-docx==1.2.0        # Word export (.docx) + document ingestion
-reportlab==5.1.0         # PDF generation
+reportlab==5.1.3         # PDF generation
 pypdf==6.21.4              # PDF text extraction (knowledge RAG); CVE-2026-59935/59936, CVE-2026-102993..103000, CVE-2026-115572/115580/115585, CVE-2026-119203..119209
 beautifulsoup4==4.15.0    # HTML content extraction (knowledge RAG)
 
 # ── Development & Testing ────────────────────────────────────
 pytest==9.2.0
-pytest-asyncio==1.4.1
+pytest-asyncio==1.5.0
 # In-memory async SQLite for tests that need a real session against the real
 # ORM models (auth/MFA flows) without a live Postgres. Test-only.
 aiosqlite==0.22.1
@@ -186,6 +197,6 @@ factory-boy==3.3.3
 freezegun==1.5.5
 
 # ── Code Quality ─────────────────────────────────────────────
-ruff==0.17.3
+ruff==0.17.6
 mypy==2.4.1
 types-python-dateutil==2.9.0.20261122

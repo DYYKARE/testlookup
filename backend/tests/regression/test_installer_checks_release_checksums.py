@@ -60,9 +60,9 @@ INFRA_NAMES = {
     "postgres": "postgres:16-alpine",
     "valkey": "valkey/valkey:8.1-alpine",
     "mongo": "mongo:7",
-    "versitygw": "ghcr.io/versity/versitygw:v1.8.0",
+    "versitygw": "ghcr.io/versity/versitygw:v1.12.0",
     "busybox": "busybox:1.36",
-    "ollama": "ollama/ollama:0.40.10",
+    "ollama": "ollama/ollama:0.40.21",
     "chroma": "chromadb/chroma:1.5.9",
 }
 COMPONENTS = APP_COMPONENTS + tuple(INFRA_NAMES)

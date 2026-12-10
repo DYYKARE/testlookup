@@ -82,7 +82,7 @@ mongo:7                                      infra  compose,k8s   external
 # the name keeps its registry host: the air-gap path is
 # <registry>/ghcr.io/versity/versitygw:<tag>. Buckets are created by the
 # backend image's scripts/s3_setup.py (boto3) — no separate client image.
-ghcr.io/versity/versitygw:v1.8.0             infra  compose,k8s   core
+ghcr.io/versity/versitygw:v1.12.0            infra  compose,k8s   core
 
 # ── Kubernetes-only helpers ─────────────────────────────────────────────────
 # busybox runs the `wait-for-backend` init container in every worker Deployment
@@ -94,7 +94,7 @@ busybox:1.36                                 infra  k8s           core
 # Bundled only with --with-llm: ollama + chroma add ~4 GB to the tarball and
 # an air-gapped Ollama is useless without separately transferred model blobs
 # (see user-guide/air-gapped-install.md).
-ollama/ollama:0.40.10                        infra  compose,k8s   llm
+ollama/ollama:0.40.21                        infra  compose,k8s   llm
 chromadb/chroma:1.5.9                       infra  compose,k8s   llm
 
 # ── Tracked but never bundled ───────────────────────────────────────────────
@@ -102,7 +102,7 @@ chromadb/chroma:1.5.9                       infra  compose,k8s   llm
 # (docker-compose.yml). The air-gapped compose path is
 # docker-compose.release.yml + docker-compose.airgap.yml, which has no flower
 # service, so shipping it would be dead weight.
-mher/flower:2.0                              infra  compose       excluded
+mher/flower:2.1                              infra  compose       excluded
 
 # Optional durable Compose telemetry. Source references are immutable. The
 # offline builder saves the selected architecture under a local-only alias.
@@ -110,8 +110,8 @@ busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b1
 prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 infra telemetry telemetry
 # Grafana and Loki upstream OSS images are AGPLv3. They stay external to
 # TestLookup's distributed archives. See https://grafana.com/licensing/
-grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf infra telemetry telemetry-external
+grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101 infra telemetry telemetry-external
 otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f infra telemetry telemetry
 cr.jaegertracing.io/jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e infra telemetry telemetry
-grafana/loki:3.7.10@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7 infra telemetry telemetry-external
+grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e infra telemetry telemetry-external
 docker.io/prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36 infra telemetry telemetry

@@ -43,7 +43,7 @@ def gcp_compose():
                   "volumes": [{"type": "volume", "source": "mongo_data", "target": "/data/db"}]},
         "redis": {"image": f"valkey/valkey:8.1-alpine@sha256:{digest}",
                   "volumes": [{"type": "volume", "source": "redis_data", "target": "/data"}]},
-        "minio": {"image": f"ghcr.io/versity/versitygw:v1.8.0@sha256:{digest}",
+        "minio": {"image": f"ghcr.io/versity/versitygw:v1.12.0@sha256:{digest}",
                   "volumes": [{"type": "volume", "source": "minio_data", "target": "/data"}]},
         "frontend": {"image": f"registry.invalid/policy-fixture/frontend@sha256:{digest}",
                      "ports": [{"target": 8080, "published": "80", "host_ip": "0.0.0.0"}]},
@@ -55,7 +55,7 @@ def gcp_compose():
     for name in ("worker", "worker-children", "beat"):
         document["services"][name]["profiles"] = ["async"]
     document["services"]["seed-init"]["profiles"] = ["demo"]
-    for name, image in (("ollama", "ollama/ollama:0.40.10"), ("chromadb", "chromadb/chroma:1.5.9")):
+    for name, image in (("ollama", "ollama/ollama:0.40.21"), ("chromadb", "chromadb/chroma:1.5.9")):
         document["services"][name] = {
             "image": f"{image}@sha256:{digest}", "profiles": ["ai", "local-llm"],
         }

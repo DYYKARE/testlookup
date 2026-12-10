@@ -507,7 +507,7 @@ class PublicOnlyNetworkBackend(httpcore.AsyncNetworkBackend):
 class PublicOnlyAsyncHTTPTransport(httpx.AsyncHTTPTransport):
     """HTTPX transport whose TCP backend enforces connection-time SSRF policy.
 
-    HTTPX 0.28.1 is pinned in requirements. Keeping the request origin intact
+    HTTPX 0.29.0 is pinned in requirements. Keeping the request origin intact
     preserves the hostname used for HTTP Host, TLS SNI, and certificate checks;
     only the network backend receives the validated numeric destination.
     """

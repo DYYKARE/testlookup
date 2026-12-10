@@ -380,7 +380,7 @@ describe('MyFailuresPage', () => {
     const [unknown, critical] = screen.getAllByTestId('severity-dot')
     expect(unknown).toHaveAttribute('data-severity', 'unknown')
     expect(unknown.getAttribute('style')).not.toContain('--status-passed')
-    expect(unknown.style.background).toBe('transparent')
+    expect(unknown.style.backgroundColor).toBe('transparent')
     expect(unknown).toHaveAttribute('title', 'Severity unknown')
     // A known severity keeps its color: the one severity map's P0 dot (W29a UIX-07).
     expect(critical).toHaveAttribute('data-severity', 'critical')
@@ -410,6 +410,6 @@ describe('MyFailuresPage', () => {
     expect(minor.getAttribute('style')).not.toContain('#')
     expect(high.style.background).toBe(SEVERITY_STYLE.P1.dot)
     expect(weird).toHaveAttribute('data-severity', 'unknown')
-    expect(weird.style.background).toBe('transparent')
+    expect(weird.style.backgroundColor).toBe('transparent')
   })
 })

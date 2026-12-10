@@ -260,7 +260,7 @@ describe('SearchPage', () => {
     expect(verdict.className).not.toMatch(/\brounded-xl\b/)
     expect(verdict.style.background).toBe('')
     expect(verdict.style.borderColor).toBe('')
-    expect(verdict.style.gridTemplateColumns).toBe('minmax(0, 1fr) auto')
+    expect(verdict.style.gridTemplateColumns).toBe('minmax(0px, 1fr) auto')
   })
 
   // UX redesign P6: the page template's header, not a page-made heading.
