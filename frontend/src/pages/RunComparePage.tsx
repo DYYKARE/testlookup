@@ -24,14 +24,15 @@ import AIAnalysisCompareSection from '@/components/ai/AIAnalysisCompareSection'
 import SuiteBadge from '@/components/ui/SuiteBadge'
 import RunPicker from '@/components/runs/RunPicker'
 import { extractCompareErrorMessage, useLatestSuiteCompare, useRunCompare } from '@/hooks/useRunCompare'
-import { usePermissions } from '@/hooks/usePermissions'
+import { useMyPermissions } from '@/hooks/useMyPermissions'
 import { useRuns } from '@/hooks/useRuns'
 import { useRunSearch } from '@/hooks/useRunSearch'
 import { ALL_PROJECTS_ID, useProjectStore } from '@/store/projectStore'
-import type {
-  RunCompareAIReport,
-  RunCompareClassification,
-  RunCompareTestDelta,
+import {
+  runCompareService,
+  type RunCompareAIReport,
+  type RunCompareClassification,
+  type RunCompareTestDelta,
 } from '@/services/runCompareService'
 import type { TestRun } from '@/types/runs'
 import { runIdent } from '@/utils/runOption'
@@ -58,7 +59,6 @@ export default function RunComparePage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const activeProjectId = useProjectStore((state) => state.activeProjectId)
   const activeProject = useProjectStore((state) => state.activeProject)
-  const { canTriggerLlm } = usePermissions()
   const [leftInput, setLeftInput] = useState(searchParams.get('left') ?? '')
   const [rightInput, setRightInput] = useState(searchParams.get('right') ?? '')
   const [manualSuiteInput, setManualSuiteInput] = useState(searchParams.get('suite') ?? '')
@@ -66,6 +66,8 @@ export default function RunComparePage() {
   const [filter, setFilter] = useState<RunCompareClassification | 'all'>('all')
   // The Left picker opens from "Pick a different baseline" too.
   const [leftPickerOpen, setLeftPickerOpen] = useState(false)
+  const [reportRequesting, setReportRequesting] = useState(false)
+  const [reportRequestError, setReportRequestError] = useState<string | null>(null)
 
   const mode = searchParams.get('mode') ?? 'manual'
   const leftId = searchParams.get('left')
@@ -84,6 +86,9 @@ export default function RunComparePage() {
   const isLoading = mode === 'latest' ? latest.isLoading : manual.isLoading
   const isError = mode === 'latest' ? latest.isError : manual.isError
   const error = mode === 'latest' ? latest.error : manual.error
+  const refreshCompare = mode === 'latest' ? latest.refreshCompare : manual.refreshCompare
+  const { can } = useMyPermissions(compare?.right.project_id ?? selectedProjectId)
+  const canGenerateReport = can('analysis.trigger')
 
   function apply() {
     const next = new URLSearchParams()
@@ -123,6 +128,24 @@ export default function RunComparePage() {
     if (leftInput.trim()) next.set('right', leftInput.trim())
     if (manualSuiteInput.trim()) next.set('suite', manualSuiteInput.trim())
     setSearchParams(next)
+  }
+
+  async function generateReport() {
+    if (!compare) return
+    setReportRequesting(true)
+    setReportRequestError(null)
+    try {
+      await runCompareService.generateReport(
+        compare.left.id,
+        compare.right.id,
+        compare.suite_name,
+      )
+      await refreshCompare()
+    } catch (requestError) {
+      setReportRequestError(extractCompareErrorMessage(requestError))
+    } finally {
+      setReportRequesting(false)
+    }
   }
 
   const filteredDeltas = useMemo(() => {
@@ -272,12 +295,28 @@ export default function RunComparePage() {
           <SummaryTiles compare={compare} />
           {compare.selection && <SelectionNotice compare={compare} />}
           {compare.ai_report && <AIReportPanel report={compare.ai_report} />}
-          {/* D-0003: on a cache miss the server generates the paid report only for QA_ENGINEER and above. */}
-          {!compare.ai_report && !canTriggerLlm && (
-            <p data-ai-report-not-generated="" className="text-xs text-[var(--color-text-muted)] m-0 flex items-center gap-1.5">
-              <Info className="h-3.5 w-3.5 shrink-0" />
-              No comparison report exists for these runs yet. One is created when a QA engineer or above opens this comparison.
-            </p>
+          {!compare.ai_report && (
+            <div data-ai-report-not-generated="" className="text-xs text-[var(--color-text-muted)] flex flex-wrap items-center gap-2">
+              <p className="m-0 flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 shrink-0" />
+                No comparison report exists for these runs yet.
+                {!canGenerateReport && ' A user with analysis permission in this project can request one.'}
+              </p>
+              {canGenerateReport && (
+                <button
+                  type="button"
+                  className="btn-secondary text-xs"
+                  disabled={reportRequesting}
+                  onClick={() => void generateReport()}
+                >
+                  <Sparkles className="h-3.5 w-3.5 inline mr-1" />
+                  {reportRequesting ? 'Requesting report…' : 'Generate comparison report'}
+                </button>
+              )}
+            </div>
+          )}
+          {reportRequestError && (
+            <p role="alert" className="text-xs text-[var(--ui-danger)] m-0">{reportRequestError}</p>
           )}
           {/* W03 AIH-03/04: both runs' AI analyses side by side and what changed between them. */}
           <AIAnalysisCompareSection

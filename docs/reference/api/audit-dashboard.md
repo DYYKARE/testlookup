@@ -369,7 +369,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 Handler return expressions (source excerpts, not an inferred wire schema):
 
 ```python
-Response(content=csv_content, media_type='text/csv', headers={'Content-Disposition': f'attachment; filename=audit-export-{days}d.csv'})
+Response(content=csv_content, media_type='text/csv', headers={'Content-Disposition': f'attachment; filename=audit-export-{days}d.csv', 'X-Audit-Export-Rows': str(written), 'X-Audit-Export-Total': str(matched), 'X-Audit-Export-Truncated': 'true' if matched > written else 'false'})
 ```
 
 Contract limit: at least one response has an unstructured schema. Read the linked handler/serializer for emitted fields; the empty schema is not a promise of an empty JSON object.

@@ -1,5 +1,7 @@
 """Project CRUD endpoints."""
 import uuid
+
+import structlog
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -44,6 +46,7 @@ from app.services.project_provisioning import provision_new_project
 from app.services.retention_service import effective_enabled_expr
 
 router = APIRouter(prefix="/api/v1/projects", tags=["Projects"])
+logger = structlog.get_logger(__name__)
 
 
 def _retention_status(enabled: bool | None) -> str:
@@ -242,6 +245,15 @@ async def update_project(
         from app.services.suite_review_service import assert_user_is_qa_lead_on_project
         await assert_user_is_qa_lead_on_project(
             db, updates["default_qa_lead_user_id"], project.id,
+        )
+
+    # ``manager_user_id`` is the fallback suite owner, and the suite-owner
+    # lookup returns that person's name and e-mail. It is held to the same rule
+    # as the default QA lead; a value that is re-sent unchanged is left alone.
+    if "manager_user_id" in updates and updates["manager_user_id"] != project.manager_user_id:
+        from app.services.suite_review_service import assert_user_is_qa_lead_on_project
+        await assert_user_is_qa_lead_on_project(
+            db, updates["manager_user_id"], project.id,
         )
 
     before = {field: getattr(project, field, None) for field in updates}
@@ -475,6 +487,21 @@ async def reset_project_data(
         raise HTTPException(status_code=409, detail={"blockers": [str(exc)]}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # After the commit: remove the runs' uploaded originals and search-index
+    # entries in the background. Queued in pieces; a piece that cannot be
+    # queued is logged and the reset itself has still succeeded.
+    from app.services import project_reset_stores
+    from app.worker.tasks import purge_reset_run_stores
+
+    for piece in project_reset_stores.batches(result.pop("stores_pending", None) or {}):
+        try:
+            purge_reset_run_stores.delay(str(project_id), piece["run_ids"], piece["prefixes"])
+        except Exception as exc:  # noqa: BLE001 - the broker being down must not fail a committed reset
+            logger.warning(
+                "project_reset_store_purge_not_queued",
+                project_id=str(project_id),
+                error_type=type(exc).__name__,
+            )
     return result
 
 

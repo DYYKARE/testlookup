@@ -75,6 +75,7 @@ async def test_the_batch_route_refuses_before_it_stores_or_queues(monkeypatch):
     tombstoned = AsyncMock(return_value=True)
     stage_upload = AsyncMock()
     monkeypatch.setattr(ingest_router, "resolve_project_scope", AsyncMock())
+    monkeypatch.setattr(ingest_router, "ensure_ingest_role_in_project", AsyncMock())
     monkeypatch.setattr(ingestion_backpressure, "enforce_redis_memory_backpressure", AsyncMock())
     monkeypatch.setattr(ingestion_rate_limit, "enforce_ingest_rate_limit", AsyncMock())
     monkeypatch.setattr(ingest_router, "_resolve_run_id", AsyncMock(return_value=run_id))

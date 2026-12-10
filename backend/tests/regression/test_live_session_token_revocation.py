@@ -106,6 +106,9 @@ def world(monkeypatch):
             return False
 
     monkeypatch.setattr("app.db.postgres.AsyncSessionLocal", lambda: _Lookup())
+    # Opening a session also asks for the opener's role in the project; these tests are about
+    # what ends a session afterwards, so the opener simply holds it.
+    monkeypatch.setattr("app.core.deps.ensure_ingest_role_in_project", AsyncMock())
 
     async def open_session(*, project_id, account_id, api_key_id=None):
         """Open a session the way the route does; return (token, batch)."""
@@ -259,13 +262,13 @@ async def test_a_session_older_than_the_limit_is_refused_even_when_batches_kept_
 
     assert "24 hours" in refused.detail and "new session" in refused.detail
     # The token is gone, not just refused this once.
-    assert stream_service.SESSION_TOKEN_KEY.format(token=token) not in world.redis.values
+    assert stream_service.session_token_key(token) not in world.redis.values
 
 
 @pytest.mark.asyncio
 async def test_the_token_lifetime_never_slides_past_the_limit(world):
     token, batch = await world.open_session(project_id=uuid.uuid4(), account_id=uuid.uuid4())
-    token_key = stream_service.SESSION_TOKEN_KEY.format(token=token)
+    token_key = stream_service.session_token_key(token)
     opened_at = world.clock.now
 
     world.clock.now = opened_at + timedelta(hours=23, minutes=59)
@@ -282,7 +285,7 @@ async def test_a_young_session_keeps_working(world):
     world.clock.now = world.clock.now + timedelta(hours=2)
 
     assert (await _send(token, batch)).accepted == 1
-    token_key = stream_service.SESSION_TOKEN_KEY.format(token=token)
+    token_key = stream_service.session_token_key(token)
     assert 0 < world.redis.ttl[token_key] <= stream_service.SESSION_MAX_AGE_SECONDS
 
 
@@ -427,3 +430,47 @@ def test_key_revocation_revokes_session_tokens_next_to_the_credential_cache():
     body = ast.unparse(loops[0])
     assert "revoke_session_tokens_for_api_key" in body
     assert "descendants" in body
+
+
+# ── the token is not readable from the cache ────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_the_working_token_appears_in_no_key_name_value_or_index(world):
+    """Whoever can list the cache's keys or read its sets must not find a usable token."""
+    account = uuid.uuid4()
+    token, batch = await world.open_session(
+        project_id=uuid.uuid4(), account_id=account, api_key_id=uuid.uuid4(),
+    )
+
+    everything = [*world.redis.values, *world.redis.values.values()]
+    for members in world.redis.sets.values():
+        everything.extend(members)
+    assert world.redis.sets, "the session was indexed for revocation"
+    assert not [item for item in everything if token in str(item)]
+    # ...and the session still works and can still be ended.
+    assert (await _send(token, batch)).accepted == 1
+    assert await stream_service.revoke_session_tokens_for_user(account) == 1
+    await _assert_refused(token, batch)
+
+
+@pytest.mark.asyncio
+async def test_a_session_opened_before_the_upgrade_keeps_working_and_can_be_ended(world):
+    """A run in flight when the server is upgraded has its token stored under the raw name."""
+    account = uuid.uuid4()
+    token, batch = await world.open_session(project_id=uuid.uuid4(), account_id=account)
+    redis = world.redis
+    # Put the entry back the way the earlier release wrote it.
+    new_key = stream_service.session_token_key(token)
+    legacy_key = stream_service.SESSION_TOKEN_KEY.format(token=token)
+    redis.values[legacy_key] = redis.values.pop(new_key)
+    redis.ttl[legacy_key] = redis.ttl.pop(new_key)
+    digest = stream_service.hash_token(token)
+    for members in redis.sets.values():
+        members.discard(digest)
+        members.add(token)
+
+    assert (await _send(token, batch)).accepted == 1
+    assert redis.ttl[legacy_key] <= stream_service.SESSION_TTL
+    assert await stream_service.revoke_session_tokens_for_user(account) == 1
+    await _assert_refused(token, batch)

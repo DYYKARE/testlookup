@@ -30,7 +30,10 @@ Ollama server of your own, set the same variable there.
    personal data whenever your tests or logs do.
 
 Short-lived cache entries can hold e-mail addresses and usernames, and the
-server logs hold request details.
+server logs hold request details. The text of a person's 20 most recent
+searches is kept in the cache for 30 days after their last search; they can
+clear it from the search page, it is part of their export
+(`recent_searches.json`) and it is deleted when they are erased.
 
 **Where:** PostgreSQL, MongoDB, S3-compatible object storage (versitygw in the
 bundled stack), Valkey (cache and task queue), ChromaDB if you enable search
@@ -39,7 +42,20 @@ embeddings, and your container logs.
 **Redaction:** TestLookup removes common secret and personal-data patterns
 (tokens, passwords in URLs, e-mail addresses, phone and card numbers, IP
 addresses) from the test text it stores in its databases, but it cannot catch
-every secret in free text. The original files you upload, with their
+every secret in free text. Detected formats: North American phone numbers
+written with separators and international numbers written with a `+`; card
+numbers of 13 to 19 digits that pass the card check digit, and any sixteen
+digits in groups of four; IBANs that pass their check; US social security
+numbers written with separators; IPv4 addresses, and IPv6 addresses in live
+results. Secrets recognised by their own form, wherever they appear in text:
+this product's API keys and SCIM tokens; GitHub, GitLab, Slack, Stripe,
+Hugging Face, npm, PyPI, Google and `sk-` provider keys; AWS access key ids
+(permanent and temporary); an Azure storage account key and the signature of
+a shared-access URL; a PEM private key block; JSON web tokens; and a password
+written inside a connection URL. A secret in a format not on this list is
+caught only when a word such as `password`, `token` or `api_key` stands in
+front of it. Names, postal addresses, dates of birth and national identity
+numbers are not detected. The original files you upload, with their
 attachments, are kept unchanged in object storage until retention removes them.
 
 ## What can leave your network, and only if you configure it
@@ -59,6 +75,17 @@ attachments, are kept unchanged in object storage until retention removes them.
 - **Search embeddings with offline mode off:** the bundled embedder downloads its
   model weights (about 79 MB) on first use. Put them in `CHROMA_ONNX_MODEL_DIR`
   to avoid the download.
+- **Embeddings sent to OpenAI:** only when an administrator selects the OpenAI
+  embedder. Test and suite names, defect titles, knowledge text and search
+  queries are then sent to OpenAI for embedding, after the same redaction as
+  chat prompts. The bundled and Ollama embedders send nothing outside. This is
+  a separate flow from chat: it can be on while chat uses a local model.
+- **Fine-tuning data:** when fine-tuning is turned on, verified analyses
+  (failure text, the model's reasoning, reviewers' corrections) are exported,
+  redacted, as training files to your own object store. With the OpenAI
+  provider and offline mode off, those files are uploaded to OpenAI's
+  fine-tuning API; with Ollama they stay on your systems. Fine-tuning is off
+  by default.
 
 ### Offline mode
 
@@ -94,9 +121,13 @@ environment can.
   [identity event retention](docs/operations/identity-event-retention.md).
   The settings audit log is never purged. AI analysis history is capped per run
   and per test, and agent memory expires after 365 days
-  (`AGENT_MEMORY_RETENTION_DAYS`).
+  (`AGENT_MEMORY_RETENTION_DAYS`): an hourly task, for every project whatever
+  its retention policy, stops an expired entry being used and removes its
+  search vector, and 30 days later clears its text. The row itself is kept.
 - **Audit:** administrators can export up to 365 days of audit records as CSV,
-  with redaction applied, and compliance packs are signed.
+  with redaction applied, and compliance packs are signed. One export holds up
+  to 50,000 events; a longer one ends with a `truncated` row and the response
+  says so in `X-Audit-Export-Truncated`.
 - **Access:** roles and project membership limit who sees what.
 - **Secrets:** stored credentials are encrypted with a key derived from
   `APP_SECRET_KEY`, or kept in Vault.

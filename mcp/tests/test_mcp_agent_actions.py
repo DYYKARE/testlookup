@@ -105,7 +105,7 @@ def test_a_cell_cannot_break_the_table(monkeypatch):
 def test_the_agent_actions_module_is_registered_in_the_server():
     content = (MCP_DIR / "server.py").read_text(encoding="utf-8")
     assert "from tools import agent_actions" in content
-    assert "agent_actions.register(mcp)" in content
+    assert "agent_actions.register(marked_tools)" in content
     assert "`list_agent_actions`" in content
 
 

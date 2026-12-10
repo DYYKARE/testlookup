@@ -260,34 +260,38 @@ class RunDeletionBlocked(RuntimeError):
         super().__init__(f"run {run_id} is protected: {'; '.join(reasons)}")
 
 
-async def live_session_slugs_for_run(db, *, project_id: uuid.UUID, run_id: uuid.UUID):
-    """The client-side run ids under which this run's live events were written.
+async def live_session_ids_for_run(
+    db, *, project_id: uuid.UUID, run_id: uuid.UUID
+) -> list[str]:
+    """Server-owned session UUIDs that produced one project-scoped TestRun.
 
-    ``live_execution_events`` is keyed by the CLIENT's run id — a
-    ``LiveSession.run_id`` slug on the webhook path, a ``TestRun.id`` string
-    elsewhere. A run-id-scoped resolver has no join to reach them, so a delete
-    that only looked up the UUID would leave every live event behind while
-    reporting the run removed.
+    Modern sessions reuse their UUID as the TestRun UUID. Older sessions map
+    their client slug to a canonical TestRun UUID. The slug is used only after
+    authenticated project equality and only to resolve the server UUID that a
+    composite Mongo selector later matches.
     """
     from app.models.postgres import LiveSession
     from app.services.stream_service import canonical_test_run_uuid
 
-    rows = (
-        await db.execute(
-            select(LiveSession.run_id).where(LiveSession.project_id == project_id)
+    result = await db.execute(
+        select(LiveSession.id, LiveSession.run_id).where(
+            LiveSession.project_id == project_id
         )
-    ).scalars().all()
-
-    keys = {str(run_id)}
-    for slug in rows:
-        if not slug:
+    )
+    rows = result.all() if hasattr(result, "all") else []
+    session_ids = {str(run_id)}
+    for session_id, client_run_id in rows:
+        if session_id == run_id:
+            session_ids.add(str(session_id))
+            continue
+        if not client_run_id:
             continue
         try:
-            if canonical_test_run_uuid(str(slug)) == run_id:
-                keys.add(str(slug))
-        except Exception:  # noqa: BLE001 — a slug that will not map is not ours
+            if canonical_test_run_uuid(str(client_run_id)) == run_id:
+                session_ids.add(str(session_id))
+        except ValueError:
             continue
-    return sorted(keys)
+    return sorted(session_ids)
 
 
 async def count_live_sessions(db, *, project_id: uuid.UUID) -> int:

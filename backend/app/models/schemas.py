@@ -607,6 +607,10 @@ class MfaEnrollStartRequest(BaseModel):
     # Supplied only on the forced-enrollment path (no session yet). Omitted
     # when an already-authenticated user enrolls voluntarily.
     enrollment_token: Optional[str] = None
+    # Required on the voluntary (signed-in) path: an access token alone must not
+    # be enough to bind a new authenticator to the account. Ignored on the forced
+    # path, whose enrollment token was issued right after a password check.
+    password: Optional[str] = Field(None, max_length=1024)
 
 
 class MfaEnrollStartResponse(BaseModel):
@@ -5711,12 +5715,20 @@ def http_ci_run_url(value: Optional[str]) -> Optional[str]:
     """``value`` when it is an http(s) URL, else ``None`` (the CI job link is dropped, not refused).
 
     The value is printed as a link in the run-report e-mail and the app, and whoever
-    holds an ingest key chooses it. Anything else (``javascript:``, ``data:``, a bare
+    holds an ingest key chooses it. Credentials in an http(s) URL (userinfo, secret query
+    values, token-shaped path segments) are stripped before it is stored. Anything else (``javascript:``, ``data:``, a bare
     path) is stored as "no link" with one log line; the upload still succeeds, so a CI
     job that sends an odd value keeps working.
     """
-    if value is None or _HTTP_URL.match(value):
+    if value is None:
         return value
+    if _HTTP_URL.match(value):
+        # The link is stored, shown, e-mailed and sent to Jira and webhooks. A CI system that builds it from its
+        # own job URL can leave credentials in it (``https://user:token@ci/...?token=...``); those are removed
+        # here, once, so every later use (including the run-matching key) sees the same credential-free value.
+        from app.services.project_export_scrub import strip_url_credentials  # noqa: PLC0415
+
+        return strip_url_credentials(value)
     if value.strip():
         import structlog  # noqa: PLC0415
 
@@ -10888,6 +10900,28 @@ class DefectIntakeRequest(BaseModel):
     #: found-in fallback, and the asserted-impact branch it was written for
     #: could not execute. NULL means "not triaged", never "harmless".
     affects_releases: Optional[list[str]] = Field(None, max_length=100)
+
+    @field_validator("jira_ticket_url")
+    @classmethod
+    def _jira_ticket_url_is_a_web_address(cls, value: Optional[str]) -> Optional[str]:
+        """The value becomes a link in the app and in outbound webhooks.
+
+        Only an http(s) address with a host is kept; ``javascript:``, ``data:``
+        and a value with whitespace or control characters are refused.
+        """
+        if value is None or value == "":
+            return None
+        if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+            raise ValueError("jira_ticket_url must not contain spaces or control characters")
+        from urllib.parse import urlsplit
+
+        try:
+            parts = urlsplit(value)
+        except ValueError as exc:
+            raise ValueError("jira_ticket_url is not a valid address") from exc
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            raise ValueError("jira_ticket_url must be an http or https address")
+        return value
 
 
 class DefectIntakeResponse(BaseModel):

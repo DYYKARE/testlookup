@@ -217,6 +217,8 @@ async def test_an_offline_webhook_is_posted_through_the_pinned_client(monkeypatc
 
     monkeypatch.setattr(settings, "AI_OFFLINE_MODE", True)
     monkeypatch.setattr(settings, "OFFLINE_NOTIFICATION_ALLOWED_HOSTS", "")
+    # A per-user webhook reaches a private host offline only when the operator listed it.
+    monkeypatch.setattr(settings, "WEBHOOK_PRIVATE_ALLOWED_HOSTS", "hooks.internal")
     monkeypatch.setattr(egress, "host_is_local", lambda host: True)  # the gate saw on-box
     monkeypatch.setattr(llm_egress.socket, "getaddrinfo", _answers(PUBLIC))  # the connect sees public
     with pytest.raises(OffBoxTargetError):

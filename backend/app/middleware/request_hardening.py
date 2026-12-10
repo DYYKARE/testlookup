@@ -333,3 +333,50 @@ class StrictTransportSecurityMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_hsts)
+
+
+#: The headers every backend answer carries, with the values the frontend nginx
+#: sends for the pages it serves (``frontend/nginx.conf.template``; a parity
+#: test pins the two together). Lower-case names, as ASGI carries them.
+RESPONSE_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"content-security-policy", b"frame-ancestors 'none'"),
+    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+    (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+)
+
+
+class ResponseSecurityHeadersMiddleware:
+    """Send the browser security headers on every http answer of the backend.
+
+    They used to come from the frontend nginx alone. Wherever an ingress routes
+    ``/api``, ``/api-docs``, ``/health`` and ``/webhooks`` straight to the
+    backend (the Kubernetes and OpenShift topologies), API answers, error
+    bodies and the API reference pages went out with none of them: no
+    ``nosniff``, nothing against framing, no referrer policy.
+
+    A header the route already set is left alone (the shared-report page and
+    the one-time download send a stricter ``Referrer-Policy``, the report page
+    its own ``Content-Security-Policy``). Behind the frontend nginx the same
+    header then arrives twice with the same value, which browsers treat as one.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                present = {bytes(name).lower() for name, _ in headers}
+                missing = [pair for pair in RESPONSE_SECURITY_HEADERS if pair[0] not in present]
+                if missing:
+                    message = {**message, "headers": headers + missing}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

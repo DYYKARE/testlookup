@@ -210,6 +210,7 @@ jobs:
           args=(--dry-run --version "$BUNDLE_VERSION" --created-at "${{ steps.meta.outputs.created_at }}")
           if [ "$WITH_LLM" = true ]; then args+=(--with-llm); fi
           if [ "$WITH_TELEMETRY" = true ]; then args+=(--with-telemetry); fi
+          if [ -n "$RELEASE_TAG" ]; then args+=(--release-manifest verified-images/release-manifest.json); fi
           bash scripts/release/offline-bundle.sh "${args[@]}"
 
       # syft is intentionally NOT installed here: the released images carry
@@ -225,7 +226,9 @@ jobs:
           args=(--version "$BUNDLE_VERSION" --created-at "${{ steps.meta.outputs.created_at }}")
           if [ "$WITH_LLM" = true ]; then args+=(--with-llm); fi
           if [ "$WITH_TELEMETRY" = true ]; then args+=(--with-telemetry); fi
-          if [ -n "$RELEASE_TAG" ]; then args+=(--skip-build --skip-pull); fi
+          if [ -n "$RELEASE_TAG" ]; then
+            args+=(--skip-build --skip-pull --release-manifest verified-images/release-manifest.json)
+          fi
           bash scripts/release/offline-bundle.sh "${args[@]}"
 
       # The bundle must carry the pulled digests, not a local build:
@@ -243,9 +246,24 @@ jobs:
               || { echo "::error::bundle records $component as '$recorded', expected digest ${expected##*@}"; exit 1; }
             echo "$component: ${recorded##*@}"
           done < release-images.txt
+          tar -xzOf "dist/testlookup-offline-${BUNDLE_VERSION}.tar.gz" \
+            "testlookup-offline-${BUNDLE_VERSION}/release-manifest.json" > bundled-release-manifest.json
+          cmp verified-images/release-manifest.json bundled-release-manifest.json
+          if ! mongo_source_ref="$(jq -er '.images.mongo.source_ref' verified-images/release-manifest.json)"; then
+            echo "::error::verified release manifest has no MongoDB source digest"
+            exit 1
+          fi
+          if ! mongo_bundle_ref="$(tar -xzOf "dist/testlookup-offline-${BUNDLE_VERSION}.tar.gz" \
+            "testlookup-offline-${BUNDLE_VERSION}/external-images.list" \
+            | awk -F '\t' '$1 == "mongo" { print $3 }')"; then
+            echo "::error::could not read the bundled external MongoDB identity"
+            exit 1
+          fi
+          [[ "$mongo_bundle_ref" == mongo:7@sha256:* && "$mongo_bundle_ref" = "$mongo_source_ref" ]] \
+            || { echo "::error::bundle external MongoDB identity '$mongo_bundle_ref' is not release digest '$mongo_source_ref'"; exit 1; }
 
-      # The online installer consumes the same immutable refs as the offline
-      # bundle. The step above downloaded these exact bytes from the unique
+      # Online and air-gap installers consume the same immutable refs. The step
+      # above downloaded these exact bytes from the unique
       # successful main CI run and matched every promoted alias to them; sign
       # that original manifest with the other release assets below.
       - name: Publish the verified image manifest for online installs
@@ -284,9 +302,12 @@ jobs:
         run: |
           set -euo pipefail
           git show HEAD:install.sh > dist/install.sh
+          git show HEAD:docker-compose.gcp-vm.yml > dist/docker-compose.gcp-vm.yml
+          printf '%s\n' testlookup-gcp-vm-v1 > dist/testlookup-gcp-vm-v1
           for path in \
             install.sh \
             docker-compose.release.yml \
+            docker-compose.gcp-vm.yml \
             docker-compose.demo.yml \
             deploy/demo/nginx-demo-edge.conf \
             deploy/demo/cloudflared-image.txt \
@@ -299,7 +320,7 @@ jobs:
             scripts/release/install-bootstrap.sh; do
             printf '%s  %s\n' "$(git show "HEAD:$path" | sha256sum | cut -d' ' -f1)" "$path"
           done > dist/SHA256SUMS
-          for path in docker-compose.demo-images.yml testlookup-public-demo-v1; do
+          for path in docker-compose.demo-images.yml testlookup-public-demo-v1 testlookup-gcp-vm-v1; do
             printf '%s  %s\n' "$(sha256sum "dist/$path" | cut -d' ' -f1)" "$path"
           done >> dist/SHA256SUMS
           cat dist/SHA256SUMS
@@ -334,6 +355,8 @@ jobs:
             dist/install.sh
             dist/SHA256SUMS
             dist/release-manifest.json
+            dist/docker-compose.gcp-vm.yml
+            dist/testlookup-gcp-vm-v1
             dist/docker-compose.demo-images.yml
             dist/testlookup-public-demo-v1
 
@@ -385,6 +408,8 @@ jobs:
             dist/install.sh
             dist/SHA256SUMS
             dist/release-manifest.json
+            dist/docker-compose.gcp-vm.yml
+            dist/testlookup-gcp-vm-v1
             dist/docker-compose.demo-images.yml
             dist/testlookup-public-demo-v1
             dist/*.intoto.jsonl

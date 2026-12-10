@@ -171,7 +171,9 @@ async def grounded_generate(
         coverage_summary = None
         gaps: list[str] = []
         if retrieved:
-            coverage_summary, gaps = await _map_coverage(db, batch.id, project_id, retrieved, generated_cases)
+            coverage_summary, gaps = await _map_coverage(
+                db, batch.id, project_id, retrieved, generated_cases, created_ids,
+            )
 
         await db.commit()
 
@@ -520,48 +522,82 @@ async def _persist_cases(
     return created_ids
 
 
+def _requirement_key(chunk: RetrievedChunk) -> Optional[str]:
+    """The requirement a retrieved chunk speaks for (its id, else its section)."""
+    key = chunk.requirement_id or chunk.section_heading
+    return key[:200] if key else None
+
+
+def _case_fingerprint(case: dict) -> str:
+    """Identity of a candidate's authored content, ignoring case and spacing."""
+    text = " ".join(_case_text_for_faithfulness(case).lower().split())
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 async def _map_coverage(
     db: AsyncSession,
     batch_id: uuid.UUID,
     project_id: uuid.UUID,
     chunks: list[RetrievedChunk],
     cases: list[dict],
+    created_ids: Optional[list[str]] = None,
 ) -> tuple[Optional[str], list[str]]:
-    """Extract requirement IDs from chunks and create coverage records."""
-    req_ids = set()
+    """Record which retrieved requirements the generated cases support.
+
+    A requirement is supported only by a distinct candidate whose validated
+    citation (``_cited_chunks_for_case``) resolves to a chunk of that
+    requirement. Naming the requirement in the generated text is not support,
+    and a repeated candidate counts once. ``covered`` is reserved for saved
+    Drafts and lists them; a preview records ``proposed`` and claims no case.
+    """
+    req_ids: list[str] = []
     for chunk in chunks:
-        if chunk.requirement_id:
-            req_ids.add(chunk.requirement_id)
-        elif chunk.section_heading:
-            req_ids.add(chunk.section_heading[:200])
+        key = _requirement_key(chunk)
+        if key and key not in req_ids:
+            req_ids.append(key)
 
     if not req_ids:
         return None, []
 
+    supporters: dict[str, list[int]] = {}
+    seen: set[str] = set()
+    for index, case in enumerate(cases):
+        if not isinstance(case, dict):
+            continue
+        fingerprint = _case_fingerprint(case)
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        for chunk in _cited_chunks_for_case(case, chunks):
+            key = _requirement_key(chunk)
+            if key and index not in supporters.setdefault(key, []):
+                supporters[key].append(index)
+
+    saved = list(created_ids or [])
     gaps: list[str] = []
     total = len(req_ids)
     covered = 0
 
     for req_id in req_ids:
-        # Simple heuristic: if any case title/description mentions the req_id, it's covered
-        is_covered = any(
-            req_id.lower() in json.dumps(c).lower()
-            for c in cases
-        )
-        status = "covered" if is_covered else "uncovered"
-        if is_covered:
-            covered += 1
-        else:
+        supporting = supporters.get(req_id, [])
+        case_ids = [saved[index] for index in supporting if index < len(saved)]
+        if not supporting:
+            status = "uncovered"
             gaps.append(req_id)
+        else:
+            covered += 1
+            status = "covered" if case_ids else "proposed"
 
         rc = RequirementCoverage(
             batch_id=batch_id,
             project_id=project_id,
-            requirement_id=req_id[:200],
+            requirement_id=req_id,
             coverage_status=status,
+            covered_by_case_ids=case_ids or None,
         )
         await await_if_needed(db.add(rc))
 
-    score = int((covered / total) * 100) if total > 0 else 0
-    summary = f"{covered}/{total} requirements covered ({score}%)"
+    score = int((covered / total) * 100)
+    wording = "covered" if saved else "cited by unsaved candidates"
+    summary = f"{covered}/{total} requirements {wording} ({score}%)"
     return summary, gaps

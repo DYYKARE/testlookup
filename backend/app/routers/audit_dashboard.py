@@ -103,11 +103,16 @@ async def export_audit_events(
     db: AsyncSession = Depends(get_db),
 ):
     """Export audit events as CSV with redaction applied (ADMIN only)."""
-    from app.services.audit_dashboard_service import export_audit_csv
+    from app.services.audit_dashboard_service import export_audit
 
-    csv_content = await export_audit_csv(db, project_id, category, days)
+    csv_content, written, matched = await export_audit(db, project_id, category, days)
     return Response(
         content=csv_content,
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=audit-export-{days}d.csv"},
+        headers={
+            "Content-Disposition": f"attachment; filename=audit-export-{days}d.csv",
+            "X-Audit-Export-Rows": str(written),
+            "X-Audit-Export-Total": str(matched),
+            "X-Audit-Export-Truncated": "true" if matched > written else "false",
+        },
     )

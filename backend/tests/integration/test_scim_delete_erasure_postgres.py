@@ -4,7 +4,7 @@ The real routers (``scim`` — ``verify_scim_bearer`` overridden, never a real t
 FastAPI app over this module's own engine, against real rows and the real CHECKs / partial uniques:
 
 * deactivate mode (no setting row): event for event what the pre-W38 route body writes on a twin; no job, no
-  access-audit row, sessions untouched;
+  access-audit row; the sessions are revoked with the account (deactivation revokes, it does not pause);
 * erase mode: ONE commit holds the job (``source="scim"`` passes 0256's ``ck_srj_erasure_is_admin``, no requester),
   the lock-out (revocation cutoff, sessions deleted, keys disabled, account off), the pending request accepted with
   ``decided_by_id`` NULL, the actor-less ``subject_erasure_requested`` row with ``via: scim`` and
@@ -259,7 +259,8 @@ async def test_deactivate_mode_is_byte_identical_to_the_old_route(world: Any) ->
     ]
     assert await _rows(w, "SELECT id FROM subject_rights_jobs WHERE subject_user_id = :u", u=w.ids["pat"]) == []
     assert await _rows(w, "SELECT id FROM access_audit_logs WHERE target_user_id = :u", u=w.ids["pat"]) == []
-    assert len(await _rows(w, "SELECT id FROM refresh_token_records WHERE user_id = :u", u=w.ids["pat"])) == 1
+    # A deactivation revokes the person's sessions (and tokens and keys) in its own transaction.
+    assert await _rows(w, "SELECT id FROM refresh_token_records WHERE user_id = :u", u=w.ids["pat"]) == []
     assert w.dispatched == []
     await _assert_no_mail(w)
 

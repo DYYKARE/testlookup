@@ -104,13 +104,50 @@ def create_access_token(
     return cast(str, jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM))
 
 
+#: Refresh-token claim: when the session began (epoch seconds), copied on rotation.
+SESSION_START_CLAIM = "sst"
+
+
+def session_started_at(claims: dict, *, now: Optional[datetime] = None) -> datetime:
+    """When the session of a decoded refresh token began.
+
+    A token minted before the claim existed, or one whose claim is not a
+    number, counts as started now: its session is measured from the first
+    refresh after the upgrade, never treated as unlimited. A start in the
+    future is clamped to now for the same reason.
+    """
+    now = now or datetime.now(timezone.utc)
+    raw = claims.get(SESSION_START_CLAIM)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return now
+    try:
+        started = datetime.fromtimestamp(raw, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return now
+    return min(started, now)
+
+
+def session_is_past_its_lifetime(started: datetime, *, now: Optional[datetime] = None) -> bool:
+    """True when ``SESSION_ABSOLUTE_LIFETIME_HOURS`` is set and the session is older than it."""
+    hours = settings.SESSION_ABSOLUTE_LIFETIME_HOURS
+    if hours <= 0:
+        return False
+    return (now or datetime.now(timezone.utc)) - started > timedelta(hours=hours)
+
+
 def create_refresh_token(
     subject: Any,
     jti: Optional[str] = None,
     *,
     authentication_assurance: AuthenticationAssurance = AuthenticationAssurance.PASSWORD,
+    session_started_at: Optional[datetime] = None,
 ) -> tuple[str, str, datetime]:
     """Return (encoded_token, jti, expires_at).
+
+    ``session_started_at`` is when the person last signed in. A sign-in leaves
+    it out (the session starts now); a rotation passes on the value of the
+    token it replaces, so the signed ``sst`` claim survives every refresh and
+    ``SESSION_ABSOLUTE_LIFETIME_HOURS`` can be measured from it.
 
     Callers must persist a `RefreshTokenRecord` using ``hash_token(jti)`` so
     rotation and replay detection can be enforced at refresh time. The signed
@@ -126,6 +163,7 @@ def create_refresh_token(
         "type": "refresh",
         "jti": jti,
         "auth_assurance": authentication_assurance.value,
+        SESSION_START_CLAIM: int((session_started_at or datetime.now(timezone.utc)).timestamp()),
     }
     token = cast(str, jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM))
     return token, jti, expire

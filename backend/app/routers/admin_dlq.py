@@ -4,8 +4,12 @@ from __future__ import annotations
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.deps import get_current_active_user, require_instance_admin
+from app.db.postgres import get_db
 from app.models.postgres import User
+from app.services.settings_audit_service import log_settings_change
 from app.services.ingestion_dlq import (
     DLQEntryNotFound,
     DLQReplayInProgress,
@@ -19,6 +23,9 @@ from app.services.ingestion_dlq import (
 )
 
 logger = structlog.get_logger(__name__)
+
+#: ``settings_audit_log.setting_key`` of a dead-letter replay.
+DLQ_REPLAY_AUDIT_KEY = "admin.dlq.replay"
 
 router = APIRouter(prefix="/api/v1/admin/dlq", tags=["Admin DLQ"])
 
@@ -56,6 +63,7 @@ async def list_dead_letters(
 )
 async def replay_dead_letter(
     entry_id: str,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Replay one allowlisted Celery entry after the broker accepts it."""
@@ -69,6 +77,12 @@ async def replay_dead_letter(
         raise HTTPException(status_code=409, detail="This dead-letter entry cannot be replayed.") from exc
     except DLQUnavailable as exc:
         raise HTTPException(status_code=503, detail="Dead-letter replay is unavailable.") from exc
+    # A durable record beside the log line: who put which failed task back on the queue.
+    await log_settings_change(
+        db, DLQ_REPLAY_AUDIT_KEY, "replayed", current_user,
+        changed_fields=[f"entry:{entry_id}", f"task:{result['task_name']}", f"task_id:{result['task_id']}"],
+    )
+    await db.commit()
     logger.warning(
         "admin_replayed_dead_letter",
         actor_user_id=str(current_user.id),

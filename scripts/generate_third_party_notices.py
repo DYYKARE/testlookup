@@ -91,9 +91,12 @@ packages (for example bash, coreutils, glibc and BusyBox) that are distributed
 as separate programs alongside TestLookup, unmodified.
 
 **Corresponding source.** The release workflow produces a CycloneDX SBOM for
-each image naming every operating-system package and version it contains, and
-the release process publishes it with the release (see RELEASING.md); the
-offline bundle's `MANIFEST.json` records whether a bundle includes one. The
+each image naming every operating-system package and version it contains. It
+is kept as a workflow artifact for 90 days (see RELEASING.md) and is not
+attached to the release page; the images in the registry also carry a BuildKit
+SBOM attestation (`docker buildx imagetools inspect <image> --format
+'{{json .SBOM}}'`). The offline bundle's `MANIFEST.json` records whether a
+bundle includes one. The
 source of each package is available from <https://sources.debian.org> (Debian)
 and <https://gitlab.alpinelinux.org/alpine/aports> (Alpine) for the versions
 the SBOM lists. Where no SBOM accompanies what you received, use the offer
@@ -265,9 +268,34 @@ def render() -> str:
         "are `provided` dependencies supplied by your test project, not bundled.\n\n"
         "## Go reporter\n\nStandard library only.\n",
         _python_section(config),
+        _api_reference_assets(),
         STATIC_TAIL.format(images=_images_table()),
     ]
     return "\n".join(p.rstrip("\n") + "\n" for p in parts if p)
+
+
+API_DOCS_MANIFEST = ROOT / "backend" / "app" / "static" / "api_docs" / "MANIFEST.json"
+
+
+def _api_reference_assets() -> str:
+    """The Swagger UI and ReDoc files the backend image serves for ``/api-docs``.
+
+    They are copied unmodified from the npm tarballs and are in no lockfile, so the
+    section is built from the manifest that pins them.
+    """
+    assets = json.loads(API_DOCS_MANIFEST.read_text(encoding="utf-8"))["assets"]
+    packages = sorted({(a["package"], a["version"], a["license"]) for a in assets.values()})
+    lines = [
+        "## API reference pages (bundled into the backend image)",
+        "",
+        "The `/api-docs` and `/api-docs/redoc` pages are served from files copied unmodified from these",
+        "packages (`backend/app/static/api_docs/`, with each package's license and notice files beside them).",
+        "",
+        "| Package | Version | License |",
+        "|---|---|---|",
+    ]
+    lines += [f"| `{name}` | {version} | {license_} |" for name, version, license_ in packages]
+    return "\n".join(lines) + "\n"
 
 
 def staged_files(text: str) -> dict[Path, bytes]:

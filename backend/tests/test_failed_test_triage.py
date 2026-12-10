@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -70,10 +70,12 @@ async def test_triage_rejects_passed_status():
         TriageError, update_triage_status,
     )
     tc = _test_case(status=TestStatus.PASSED.value)
-    actor = _user()
+    actor = _user(role=UserRole.ADMIN.value)
 
     db = AsyncMock()
-    db.execute = AsyncMock(side_effect=[_scalar(tc)])
+    # The status is checked after the caller is authorised (an outsider must
+    # not learn it from the refusal), so the project is read first.
+    db.execute = AsyncMock(side_effect=[_scalar(tc), _scalar(uuid.uuid4())])
 
     with pytest.raises(TriageError) as exc:
         await update_triage_status(db, tc.id, "REVIEWED_APPROVED", None, actor)
@@ -94,7 +96,8 @@ async def test_triage_assignee_can_update_own():
     db.execute = AsyncMock(side_effect=[
         _scalar(tc),
         _scalar(project_id),
-        # No ProjectMember lookup — assignee shortcut hits first.
+        # The assignee must still be a member of the project.
+        _scalar(UserRole.QA_ENGINEER.value),
     ])
     db.flush = AsyncMock()
 
@@ -132,7 +135,7 @@ async def test_triage_qa_engineer_member_blocked_on_someone_elses_failure():
 async def test_triage_qa_lead_can_update_anyones():
     from app.services.failed_test_triage_service import update_triage_status
 
-    actor = _user(role=UserRole.QA_ENGINEER.value)  # global role doesn't matter
+    actor = _user(role=UserRole.QA_LEAD.value)
     other_assignee = uuid.uuid4()
     tc = _test_case(assignee=other_assignee)
     project_id = uuid.uuid4()
@@ -145,7 +148,11 @@ async def test_triage_qa_lead_can_update_anyones():
     ])
     db.flush = AsyncMock()
 
-    result = await update_triage_status(db, tc.id, "DEFECT_CREATED", "BUG-42", actor)
+    # The manager decision is the shared rule (instance role AND project role);
+    # tests/regression/test_assignment_is_not_a_standing_grant.py covers it.
+    with patch("app.core.deps.holds_role_for_project_write", AsyncMock(return_value=True)) as rule:
+        result = await update_triage_status(db, tc.id, "DEFECT_CREATED", "BUG-42", actor)
+    rule.assert_awaited_once_with(db, actor, project_id, UserRole.QA_LEAD)
     assert result.triage_status == "DEFECT_CREATED"
     assert result.triage_notes == "BUG-42"
 
@@ -189,7 +196,8 @@ async def test_triage_accepts_new_automation_and_flaky_statuses():
     ])
     db.flush = AsyncMock()
 
-    result = await update_triage_status(db, tc.id, "AUTOMATION_SCRIPT_ISSUE", None, actor)
+    with patch("app.core.deps.holds_role_for_project_write", AsyncMock(return_value=True)):
+        result = await update_triage_status(db, tc.id, "AUTOMATION_SCRIPT_ISSUE", None, actor)
     assert result.triage_status == "AUTOMATION_SCRIPT_ISSUE"
 
     # And FLAKY_TEST in a second call (fresh fixtures because the
@@ -202,7 +210,8 @@ async def test_triage_accepts_new_automation_and_flaky_statuses():
         _scalar(UserRole.QA_LEAD.value),
     ])
     db2.flush = AsyncMock()
-    result2 = await update_triage_status(db2, tc2.id, "FLAKY_TEST", "intermittent timeout", actor)
+    with patch("app.core.deps.holds_role_for_project_write", AsyncMock(return_value=True)):
+        result2 = await update_triage_status(db2, tc2.id, "FLAKY_TEST", "intermittent timeout", actor)
     assert result2.triage_status == "FLAKY_TEST"
 
 

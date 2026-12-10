@@ -70,7 +70,13 @@ def test_d2_key_maps_and_remap_targets_are_history_tables():
         assert spec.key not in spec.id_fields and spec.key not in spec.kept_ids, spec.collection
         assert (spec.key_map == "test_runs") or not spec.run_fields, f"{spec.collection}: run_fields need a run key"
     assert [s.collection for s in d.MONGO_COLLECTIONS if s.added_fields] == [Collections.AI_ANALYSIS_PAYLOADS]
-    assert [s.collection for s in d.MONGO_COLLECTIONS if s.slug_key] == [Collections.LIVE_EXECUTION_EVENTS]
+    assert not [s.collection for s in d.MONGO_COLLECTIONS if s.slug_key]
+    assert [s.collection for s in d.MONGO_COLLECTIONS if s.legacy_slug_key] == [
+        Collections.LIVE_EXECUTION_EVENTS
+    ]
+    assert [s.collection for s in d.MONGO_COLLECTIONS if s.export_key_aliases] == [
+        Collections.LIVE_EXECUTION_EVENTS
+    ]
 
 
 # ── (D3) every unique_key is a real unique index ─────────────────────────────
@@ -155,8 +161,14 @@ def _real_documents(ids: dict[str, str]) -> dict[str, dict]:
                                         "run_created_at": now, "test_case_id": case, "seq": 0,
                                         "request": {"method": "GET", "headers": {"Authorization": "[REDACTED]"}},
                                         "response": {"status": 200}},
-        Collections.LIVE_EXECUTION_EVENTS: {"run_id": "local-abc12345", "session_id": "local-abc12345",
-                                            "event_type": "test_result", "seq": 4, "project_id": project},
+        Collections.LIVE_EXECUTION_EVENTS: {
+            "run_id": "local-abc12345",
+            "session_id": run,
+            "event_type": "test_result",
+            "seq": 4,
+            "project_id": project,
+            "retention_scope": "project_session",
+        },
         Collections.RUN_SUMMARIES: {"test_run_id": run, "project_id": project, "build_number": "b-1",
                                     "summary": "two failures", "generated_at": now},
         Collections.AI_RUN_VERSIONS: {"version_id": str(uuid.uuid4()), "test_run_id": run, "project_id": project,
@@ -233,16 +245,15 @@ def test_d4_a_repeated_unique_key_is_detectable_inside_the_archive():
 # ── (D5) the rewrite ─────────────────────────────────────────────────────────
 
 def _remaps(ids: dict[str, str], new: dict[str, str]) -> dict:
-    live_run = str(d.canonical_run_uuid("local-abc12345"))
     return {
-        "test_runs": {ids["run"]: new["run"], live_run: new["live_run"]},
+        "test_runs": {ids["run"]: new["run"]},
         "test_cases": lambda s: new["case"] if s == ids["case"] else None,   # a function form is accepted too
         "agent_pipeline_runs": {ids["pipeline"]: new["pipeline"]},
     }
 
 
 def test_d5_every_id_field_is_rewritten_and_nothing_else():
-    ids, new = _ids(), {k: str(uuid.uuid4()) for k in ("run", "live_run", "case", "pipeline", "project")}
+    ids, new = _ids(), {k: str(uuid.uuid4()) for k in ("run", "case", "pipeline", "project")}
     source_ids = set(ids.values())
     for collection, doc in _real_documents(ids).items():
         spec = d.MONGO_SPECS[collection]
@@ -264,7 +275,11 @@ def test_d5_every_id_field_is_rewritten_and_nothing_else():
     live = d.rewrite_document(d.MONGO_SPECS[Collections.LIVE_EXECUTION_EVENTS],
                               _real_documents(ids)[Collections.LIVE_EXECUTION_EVENTS],
                               remaps=_remaps(ids, new), new_project_id=new["project"])
-    assert live is not None and live["run_id"] == live["session_id"] == new["live_run"]
+    assert live is not None
+    assert live["run_id"] == "local-abc12345"
+    assert live["session_id"] == new["run"]
+    assert live["project_id"] == new["project"]
+    assert live["retention_scope"] == "project_session"
     payload = d.rewrite_document(d.MONGO_SPECS[Collections.AI_ANALYSIS_PAYLOADS],
                                  _real_documents(ids)[Collections.AI_ANALYSIS_PAYLOADS],
                                  remaps=_remaps(ids, new), new_project_id=new["project"], new_run_id=new["run"])
@@ -272,11 +287,11 @@ def test_d5_every_id_field_is_rewritten_and_nothing_else():
 
 
 def test_d5_an_unresolved_key_returns_none_and_an_unresolved_id_field_is_nulled():
-    ids, new = _ids(), {k: str(uuid.uuid4()) for k in ("run", "live_run", "case", "pipeline", "project")}
+    ids, new = _ids(), {k: str(uuid.uuid4()) for k in ("run", "case", "pipeline", "project")}
     other = _ids()
     for collection, doc in _real_documents(other).items():
         if collection == Collections.LIVE_EXECUTION_EVENTS:
-            doc = dict(doc, run_id="another-slug")
+            doc = dict(doc, session_id=str(uuid.uuid4()))
         out = d.rewrite_document(d.MONGO_SPECS[collection], doc, remaps=_remaps(ids, new),
                                  new_project_id=new["project"], new_run_id=new["run"])
         assert out is None, f"{collection}: a key outside the archive must not be inserted"
@@ -288,6 +303,35 @@ def test_d5_an_unresolved_key_returns_none_and_an_unresolved_id_field_is_nulled(
         d.rewrite_document(d.MONGO_SPECS[Collections.AI_ANALYSIS_PAYLOADS],
                            _real_documents(ids)[Collections.AI_ANALYSIS_PAYLOADS], remaps=_remaps(ids, new),
                            new_project_id=new["project"])
+
+
+def test_d5_a_v1_live_event_is_remapped_but_never_granted_retention_authority():
+    ids, new = _ids(), {k: str(uuid.uuid4()) for k in ("run", "case", "pipeline", "project")}
+    slug = "local-abc12345"
+    source_run = str(d.canonical_run_uuid(slug))
+    remaps = _remaps(ids, new)
+    remaps["test_runs"] = {source_run: new["run"]}
+    legacy = {
+        "run_id": slug,
+        "session_id": "caller-session",
+        "project_id": ids["project"],
+        "retention_scope": "project_session",
+        "event_type": "test_result",
+    }
+
+    out = d.rewrite_document(
+        d.MONGO_SPECS[Collections.LIVE_EXECUTION_EVENTS],
+        legacy,
+        remaps=remaps,
+        new_project_id=new["project"],
+        legacy=True,
+    )
+
+    assert out is not None and out["run_id"] == new["run"]
+    assert out["project_id"] == new["project"] and "session_id" not in out
+    assert out["claimed_project_id"] == ids["project"]
+    assert out["claimed_session_id"] == "caller-session"
+    assert out["retention_scope"] == "legacy_unscoped"
 
 
 # ── (D6) W32 F-W30-8: evidence refs nested in decision reports / attempts ────

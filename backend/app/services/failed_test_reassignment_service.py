@@ -77,7 +77,8 @@ async def _actor_has_authority(
     """Return True iff the caller can reassign within ``project_id``.
 
     Instance-level ADMIN always passes — they're the break-glass admin.
-    Otherwise, the caller's project-scoped role must be QA_LEAD or ADMIN.
+    Otherwise the caller must be QA_LEAD or above both on the instance and in
+    the project (``holds_role_for_project_write``).
 
     A project-bound API key never passes outside its own project, whatever its
     owner's role (re-audit N20): the ADMIN return below would otherwise hand a
@@ -85,17 +86,13 @@ async def _actor_has_authority(
     """
     if _api_key_bound_project(actor_user) not in (None, project_id):
         raise ReassignmentError(403, "This API key is restricted to a different project")
-    if actor_user.role == UserRole.ADMIN.value:
-        return True
-    row = (
-        await db.execute(
-            select(ProjectMember.role).where(
-                ProjectMember.user_id == actor_user.id,
-                ProjectMember.project_id == project_id,
-            )
-        )
-    ).scalar_one_or_none()
-    return row in _REASSIGN_ACTOR_ROLES
+    from app.core.deps import holds_role_for_project_write  # noqa: PLC0415
+
+    # The lower of the instance role and the project role decides, and a
+    # scoped API key needs ``project:admin``. The project role alone used to
+    # decide, so an instance VIEWER who was a project QA lead could reassign,
+    # as could a key limited to ``project:write``.
+    return await holds_role_for_project_write(db, actor_user, project_id, UserRole.QA_LEAD)
 
 
 async def get_reassignment_options(

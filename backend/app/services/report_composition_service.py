@@ -152,6 +152,10 @@ class ReportData:
     # E8.4: set when an unreviewed AI report is distributed under a project
     # opt-in or an explicit include_unreviewed; renderers print it first.
     draft_watermark: str = ""
+    # Whether the analysis in the report is model output and whether a person
+    # accepted it (``report_distribution_policy.ai_provenance_notice``). Printed
+    # by the renderers when there is no draft banner.
+    ai_notice: str = ""
 
 
 async def compose_report(

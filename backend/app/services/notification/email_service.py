@@ -1,5 +1,7 @@
 """Async SMTP email delivery via aiosmtplib."""
+import functools
 import logging
+import ssl
 from datetime import datetime, timezone
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
@@ -285,6 +287,34 @@ def smtp_host(cfg: dict[str, Any]) -> str:
     return cfg.get("host") or settings.SMTP_HOST
 
 
+@functools.lru_cache(maxsize=4)
+def _smtp_tls_context(ca_bundle: str, verify: bool) -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    if ca_bundle:
+        # Added to the platform's roots, not in place of them: the relay may be
+        # an internal one signed by the corporate CA or a public one.
+        context.load_verify_locations(cafile=ca_bundle)
+    elif not verify:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def smtp_tls_options() -> dict[str, Any]:
+    """The TLS options every SMTP connection passes: the deployment's trust settings.
+
+    ``HTTP_CA_BUNDLE`` and ``HTTP_VERIFY_TLS`` were documented as the place to
+    add a corporate CA or to turn verification off, and no SMTP connection read
+    them: a relay behind a private CA could only be reached by changing the
+    system trust store.
+    """
+    return {
+        "tls_context": _smtp_tls_context(
+            str(settings.HTTP_CA_BUNDLE or ""), bool(settings.HTTP_VERIFY_TLS)
+        )
+    }
+
+
 async def _assert_smtp_allowed(host: str, recipients: str | list[str] | None = None) -> None:
     """Refuse to hand mail to a relay that is off-box while offline.
 
@@ -386,6 +416,7 @@ async def send_notification(
         password=cfg.get("password") or None,
         use_tls=use_tls,
         start_tls=not use_tls,  # STARTTLS for port 587
+        **smtp_tls_options(),
     )
     logger.info("Email sent to %s — event=%s", to, event_type)
 
@@ -432,6 +463,7 @@ async def send_html_email(
         password=cfg.get("password") or None,
         use_tls=use_tls,
         start_tls=not use_tls,  # STARTTLS for port 587
+        **smtp_tls_options(),
     )
     logger.info("HTML email sent to %s — subject=%s", to_email, subject)
 
@@ -502,6 +534,7 @@ async def send_html_email_with_attachments(
         password=cfg.get("password") or None,
         use_tls=use_tls,
         start_tls=not use_tls,  # STARTTLS for port 587
+        **smtp_tls_options(),
     )
     logger.info(
         "HTML email with %d attachment(s) sent to %s — subject=%s",

@@ -3,7 +3,10 @@ SDK download endpoints — serves the client SDK files from ./client/ at
 /api/v1/sdk/{lang}.  Registered as a PUBLIC router (no JWT required) so
 developers can download SDKs without logging in first.
 """
+import asyncio
+import functools
 import glob
+import hashlib
 import io
 import os
 import re
@@ -22,19 +25,66 @@ router = APIRouter(prefix="/api/v1/sdk", tags=["SDK Downloads"])
 SDK_BASE_PATH = os.environ.get("SDK_PATH", "/app/client_sdks")
 
 
+#: Directories that hold dependencies or build output, never SDK source.
+_SKIPPED_DIRECTORIES = frozenset(
+    {"node_modules", "target", "dist", "build", "out", "coverage", "vendor", "__pycache__"}
+)
+#: Local configuration a developer keeps beside the SDK; it can hold an API key.
+_SKIPPED_FILES = frozenset({"testlookup.yaml", "testlookup.yml", "testlookup.properties", "testlookup.json"})
+#: The most one SDK source archive may hold before compression. The tracked
+#: sources are well under a megabyte.
+_MAX_SDK_ARCHIVE_BYTES = 20 * 1024 * 1024
+
+
+class _SdkTooLarge(Exception):
+    pass
+
+
+def _is_sdk_source(name: str) -> bool:
+    return not name.startswith(".") and name not in _SKIPPED_FILES and not name.endswith(".local")
+
+
 def _zip_directory(dir_path: str, zip_root: str) -> io.BytesIO:
-    """Recursively zip a directory into an in-memory buffer."""
+    """Zip the SDK sources under a directory into an in-memory buffer.
+
+    The route is public, and on a development stack the directory is the
+    working tree. Left out: dotfiles and dot-directories (``.env``, ``.git``),
+    dependency and build directories, a local ``testlookup.yaml`` /
+    ``.properties``, and anything that is not a regular file inside the
+    directory (a symbolic link could point anywhere). The total is capped.
+    """
     buf = io.BytesIO()
+    total = 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for root, _dirs, files in os.walk(dir_path):
-            for fname in files:
+        for root, dirs, files in os.walk(dir_path, followlinks=False):
+            dirs[:] = sorted(
+                d for d in dirs
+                if not d.startswith(".") and d not in _SKIPPED_DIRECTORIES
+                and not os.path.islink(os.path.join(root, d))
+            )
+            for fname in sorted(files):
                 abs_path = os.path.join(root, fname)
+                if not _is_sdk_source(fname) or os.path.islink(abs_path) or not os.path.isfile(abs_path):
+                    continue
+                total += os.path.getsize(abs_path)
+                if total > _MAX_SDK_ARCHIVE_BYTES:
+                    raise _SdkTooLarge()
                 arc_name = os.path.join(
                     zip_root, os.path.relpath(abs_path, dir_path)
                 )
                 zf.write(abs_path, arc_name)
     buf.seek(0)
     return buf
+
+
+async def _source_archive(dir_path: str, zip_root: str) -> bytes:
+    """The archive's bytes, built off the event loop."""
+    try:
+        buf = await asyncio.to_thread(_zip_directory, dir_path, zip_root)
+    except _SdkTooLarge:
+        logger.warning("sdk_source_archive_too_large", lang=zip_root)
+        raise HTTPException(status_code=503, detail="The SDK source archive is not available.") from None
+    return buf.getvalue()
 
 
 def _zip_files(base_path: str, filenames: list[str], zip_root: str) -> io.BytesIO:
@@ -129,6 +179,21 @@ def _cli_wheel_paths() -> list[tuple[str, str, str]]:
     return sorted(found, key=_key, reverse=True)
 
 
+@functools.lru_cache(maxsize=16)
+def _file_sha256(path: str, size: int, modified_ns: int) -> str:
+    """SHA-256 of a staged file. Cached by path, size and modification time."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _wheel_sha256(path: str) -> str:
+    stat = os.stat(path)
+    return _file_sha256(path, stat.st_size, stat.st_mtime_ns)
+
+
 def _cli_wheels() -> list[tuple[str, str]]:
     """The staged CLI wheels as ``(filename, version)``, newest version first."""
     return [(name, version) for name, version, _ in _cli_wheel_paths()]
@@ -182,12 +247,19 @@ async def cli_info() -> JSONResponse:
     """W17 DEV-02: the newest staged CLI wheel (name, version, download path), or
     ``available: false`` when this deployment was built without one (the guide
     then shows the from-a-clone install)."""
-    wheels = _cli_wheels()
+    wheels = _cli_wheel_paths()
     if not wheels:
-        return JSONResponse(content={"available": False, "version": None, "filename": None, "download_url": None})
-    name, version = wheels[0]
+        return JSONResponse(content={
+            "available": False, "version": None, "filename": None, "download_url": None, "sha256": None,
+        })
+    name, version, path = wheels[0]
+    # The digest of the file this deployment serves, so that an install can
+    # pin it: ``pip install <url> --hash=sha256:<digest>`` (in a requirements
+    # file) refuses a wheel that differs from the one this page described.
+    digest = await asyncio.to_thread(_wheel_sha256, path)
     return JSONResponse(content={
-        "available": True, "version": version, "filename": name, "download_url": f"/api/v1/sdk/cli/{name}",
+        "available": True, "version": version, "filename": name,
+        "download_url": f"/api/v1/sdk/cli/{name}", "sha256": digest,
     })
 
 
@@ -202,7 +274,11 @@ async def download_cli_wheel(filename: str):
     if match is None:
         raise HTTPException(status_code=404, detail="No such CLI wheel on this deployment.")
     name, path = match
-    return FileResponse(path=path, filename=name, media_type=_SDK_CONFIGS["cli"]["media_type"])
+    digest = await asyncio.to_thread(_wheel_sha256, path)
+    return FileResponse(
+        path=path, filename=name, media_type=_SDK_CONFIGS["cli"]["media_type"],
+        headers={"X-Checksum-Sha256": digest},
+    )
 
 
 @router.get("/{lang}", summary="Download a client SDK")
@@ -284,8 +360,7 @@ async def download_sdk(lang: str):
             lang=lang,
             hint="Run 'make build-java-sdk' to build the JAR",
         )
-        buf = _zip_directory(full_path, zip_root=lang)
-        data = buf.read()
+        data = await _source_archive(full_path, lang)
         return Response(
             content=data,
             media_type="application/octet-stream",
@@ -297,8 +372,7 @@ async def download_sdk(lang: str):
         )
 
     # Directory → buffer as ZIP then return with Content-Length set
-    buf = _zip_directory(full_path, zip_root=lang)
-    data = buf.read()
+    data = await _source_archive(full_path, lang)
     return Response(
         content=data,
         media_type="application/octet-stream",

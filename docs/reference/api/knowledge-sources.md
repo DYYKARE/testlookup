@@ -344,7 +344,7 @@ Get Confluence Space Scope
 
 
 
-Source: [backend/app/routers/knowledge_sources.py:269](../../../backend/app/routers/knowledge_sources.py#L269).
+Source: [backend/app/routers/knowledge_sources.py:276](../../../backend/app/routers/knowledge_sources.py#L276).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -421,7 +421,7 @@ Update Confluence Space Scope
 
 
 
-Source: [backend/app/routers/knowledge_sources.py:281](../../../backend/app/routers/knowledge_sources.py#L281).
+Source: [backend/app/routers/knowledge_sources.py:288](../../../backend/app/routers/knowledge_sources.py#L288).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -592,7 +592,7 @@ Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_curren
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-payload: KnowledgeDomainAllowlistUpdate, db: AsyncSession=Depends(get_db), _: User=Depends(get_current_active_user)
+payload: KnowledgeDomainAllowlistUpdate, db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
 ```
 
 ### Declared wire contract

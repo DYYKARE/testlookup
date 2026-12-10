@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Optional
 
 import client as api  # type: ignore[import]
+import untrusted  # type: ignore[import]
 
 
 def register(mcp) -> None:  # noqa: ANN001
@@ -159,7 +160,7 @@ def render_verification(result: dict) -> str:
     lines = [
         f"## Compliance pack `{result.get('pack_id', '')}`",
         "",
-        f"**{result.get('summary', '')}**",
+        f"**{untrusted.inline(result.get('summary'), limit=300, missing='')}**",
         "",
         f"- **Result:** {result.get('result', '')}",
         f"- **Checksum chain:** {result.get('chain', '')}",
@@ -177,5 +178,5 @@ def render_verification(result: dict) -> str:
         lines.append("### Files that do not match")
         for f in bad:
             phrase = _STATUS_PHRASES.get(str(f.get("status")), str(f.get("status")))
-            lines.append(f"- `{f.get('name')}` {phrase}")
-    return "\n".join(lines)
+            lines.append(f"- {untrusted.inline(f.get('name'), limit=200, missing='?')} {phrase}")
+    return "\n".join(untrusted.with_notice(lines))

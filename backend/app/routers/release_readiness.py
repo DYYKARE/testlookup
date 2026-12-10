@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import require_role, require_run_access
+from app.core.deps import governance_by_a_person, require_role, require_run_access
 from app.db.postgres import get_db
 from app.models.postgres import ReleaseDecision, TestRun, User, UserRole
 from app.models.schemas import (
@@ -118,7 +118,7 @@ async def get_release_decision(
     return response
 
 
-@router.post("/{run_id}/override", response_model=ReleaseCouncilResponse)
+@router.post("/{run_id}/override", response_model=ReleaseCouncilResponse, dependencies=[Depends(governance_by_a_person)])
 async def override_release_decision(
     run_id: uuid.UUID,
     body: ReleaseCouncilOverrideRequest,

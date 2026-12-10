@@ -20,7 +20,7 @@ Sends a content-hash ``ETag`` and honours ``If-None-Match`` with 304 so
 CI can poll cheaply. Empty when the ``flaky_auto_quarantine`` feature
 flag is off (quarantine isn't enforced anywhere in that state).
 
-Source: [backend/app/routers/flaky_quarantine.py:335](../../../backend/app/routers/flaky_quarantine.py#L335).
+Source: [backend/app/routers/flaky_quarantine.py:346](../../../backend/app/routers/flaky_quarantine.py#L346).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -119,7 +119,7 @@ The project's quarantine lifecycle policy. A missing row means the
 code defaults apply (SLA 14d, no auto-defect, no auto-promote, promote
 after 20 passes, detection floor 20% over 10 runs).
 
-Source: [backend/app/routers/flaky_quarantine.py:424](../../../backend/app/routers/flaky_quarantine.py#L424).
+Source: [backend/app/routers/flaky_quarantine.py:435](../../../backend/app/routers/flaky_quarantine.py#L435).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -206,7 +206,7 @@ W09 FLK-02: records ``quarantine_policy.updated`` on this session
 project's row; a PUT that changes nothing on an existing row records
 nothing. ``before`` is the stored row, or the effective defaults.
 
-Source: [backend/app/routers/flaky_quarantine.py:463](../../../backend/app/routers/flaky_quarantine.py#L463).
+Source: [backend/app/routers/flaky_quarantine.py:474](../../../backend/app/routers/flaky_quarantine.py#L474).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -305,7 +305,7 @@ Non-admin callers see only projects they're members of. Admins see
 everything. The ``status_filter`` parameter accepts any value from
 ``FlakyQuarantineStatus``.
 
-Source: [backend/app/routers/flaky_quarantine.py:116](../../../backend/app/routers/flaky_quarantine.py#L116).
+Source: [backend/app/routers/flaky_quarantine.py:118](../../../backend/app/routers/flaky_quarantine.py#L118).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -439,7 +439,7 @@ Create Proposal
 
 Manually propose a test for quarantine. QA_LEAD+ only.
 
-Source: [backend/app/routers/flaky_quarantine.py:233](../../../backend/app/routers/flaky_quarantine.py#L233).
+Source: [backend/app/routers/flaky_quarantine.py:235](../../../backend/app/routers/flaky_quarantine.py#L235).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -526,7 +526,7 @@ Get Quarantine Stats
 
 Return status counts for the UI header.
 
-Source: [backend/app/routers/flaky_quarantine.py:176](../../../backend/app/routers/flaky_quarantine.py#L176).
+Source: [backend/app/routers/flaky_quarantine.py:178](../../../backend/app/routers/flaky_quarantine.py#L178).
 
 Dependency chain: `OAuth2PasswordBearer`, `analytics_scope.<locals>.dependency`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -657,7 +657,7 @@ Get Quarantine Request
 
 
 
-Source: [backend/app/routers/flaky_quarantine.py:216](../../../backend/app/routers/flaky_quarantine.py#L216).
+Source: [backend/app/routers/flaky_quarantine.py:218](../../../backend/app/routers/flaky_quarantine.py#L218).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -744,9 +744,9 @@ Approve Quarantine
 
 
 
-Source: [backend/app/routers/flaky_quarantine.py:271](../../../backend/app/routers/flaky_quarantine.py#L271).
+Source: [backend/app/routers/flaky_quarantine.py:273](../../../backend/app/routers/flaky_quarantine.py#L273).
 
-Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
+Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `governance_by_a_person`, `require_role.<locals>._check`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
@@ -757,6 +757,7 @@ request_id: uuid.UUID, payload: QuarantineDecisionRequest, current_user: User=De
 Direct handler error branches (dependency/service errors can add others):
 
 ```python
+HTTPException(status_code=403, detail='This deployment requires a quarantine to be approved by someone other than the person who proposed it (QUARANTINE_APPROVER_MUST_DIFFER).')
 HTTPException(status_code=404, detail='Quarantine request not found')
 ```
 
@@ -841,7 +842,7 @@ Reject Quarantine
 
 
 
-Source: [backend/app/routers/flaky_quarantine.py:291](../../../backend/app/routers/flaky_quarantine.py#L291).
+Source: [backend/app/routers/flaky_quarantine.py:302](../../../backend/app/routers/flaky_quarantine.py#L302).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -938,7 +939,7 @@ Release Quarantine
 
 
 
-Source: [backend/app/routers/flaky_quarantine.py:530](../../../backend/app/routers/flaky_quarantine.py#L530).
+Source: [backend/app/routers/flaky_quarantine.py:541](../../../backend/app/routers/flaky_quarantine.py#L541).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 

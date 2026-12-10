@@ -249,3 +249,65 @@ async def test_create_project_skips_role_check_when_default_qa_lead_omitted():
         await create_project(payload, db, current_user)
 
     mock_assert.assert_not_awaited()
+
+
+# ── manager_user_id is held to the same rule ─────────────────────────────────
+
+
+def _project_for_manager(manager=None):
+    return SimpleNamespace(
+        id=uuid.uuid4(), name="P", description=None,
+        default_qa_lead_user_id=None, manager_user_id=manager,
+    )
+
+
+def _db_for(project):
+    db = _savepoint_capable(AsyncMock())
+    db.execute = AsyncMock(return_value=_scalar(project))
+    db.commit = AsyncMock()
+    db.refresh = AsyncMock()
+    return db
+
+
+@pytest.mark.asyncio
+async def test_update_project_checks_a_new_manager():
+    from fastapi import HTTPException
+
+    from app.models.schemas import ProjectUpdate
+    from app.routers.projects import update_project
+
+    project = _project_for_manager()
+    db = _db_for(project)
+    outsider = uuid.uuid4()
+    refusal = HTTPException(status_code=400, detail="User not found")
+    with patch(
+        "app.services.suite_review_service.assert_user_is_qa_lead_on_project",
+        new=AsyncMock(side_effect=refusal),
+    ) as mock_assert:
+        with pytest.raises(HTTPException) as caught:
+            await update_project(project.id, ProjectUpdate(manager_user_id=outsider), db)
+
+    assert caught.value.status_code == 400
+    mock_assert.assert_awaited_once_with(db, outsider, project.id)
+    assert project.manager_user_id is None
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_project_leaves_an_unchanged_manager_alone():
+    from app.models.schemas import ProjectUpdate
+    from app.routers.projects import update_project
+
+    current = uuid.uuid4()
+    project = _project_for_manager(current)
+    db = _db_for(project)
+    with patch(
+        "app.services.suite_review_service.assert_user_is_qa_lead_on_project",
+        new=AsyncMock(),
+    ) as mock_assert:
+        await update_project(
+            project.id, ProjectUpdate(manager_user_id=current, description="new"), db
+        )
+
+    mock_assert.assert_not_awaited()
+    assert project.description == "new"
