@@ -60,3 +60,8 @@ README.md
 # The LICENSE / NOTICE / THIRD_PARTY_NOTICES.md copies that
 # scripts/generate_third_party_notices.py stages here ship in the image at /licenses.
 !licenses/
+
+# ── Tests ────────────────────────────────────────────────────────────
+# Not needed to run the server, and not wanted in a release image.
+tests/
+**/conftest.py

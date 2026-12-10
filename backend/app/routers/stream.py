@@ -51,6 +51,39 @@ router = APIRouter(prefix="/api/v1/stream", tags=["Live Stream"])
 
 from app.services.activity.live import StreamSlots  # noqa: E402
 
+#: How often an open live stream's token and project access are checked again.
+SSE_REVALIDATE_SECONDS = 120.0
+
+
+async def _stream_still_allowed(token: str, project_uuid: uuid.UUID) -> bool:
+    """Whether the token that opened a live stream may still read the project.
+
+    The same checks as at the start of the stream: the token (signature,
+    revocation, the account's state) and membership of the project. When the
+    server cannot check (503) the stream stays open and is checked again at
+    the next interval, so an outage does not end every viewer's stream.
+    """
+    from app.core.session_tokens import SessionTokenRefused, authenticate_access_token
+    from app.db.postgres import AsyncSessionLocal
+    from app.models.postgres import ProjectMember, UserRole
+
+    async with AsyncSessionLocal() as db:
+        try:
+            user, _expires = await authenticate_access_token(token, db)
+        except SessionTokenRefused as refused:
+            return refused.status_code == 503
+        if user.role == UserRole.ADMIN or str(user.role) == UserRole.ADMIN.value:
+            return True
+        member = (
+            await db.execute(
+                select(ProjectMember.id).where(
+                    ProjectMember.user_id == user.id,
+                    ProjectMember.project_id == project_uuid,
+                )
+            )
+        ).scalar_one_or_none()
+        return member is not None
+
 #: Open live SSE streams, per person and for the process. Its own instance: the
 #: activity stream counts separately. A slot that is never released (a client
 #: that vanished before the stream was read) is reclaimed by age.
@@ -503,9 +536,17 @@ async def sse_stream(
                 sequence_id = event.get("sequence_id")
                 yield f"id: {sequence_id}\ndata: {json.dumps(event)}\n\n"
 
+            checked_at = _now()
             while True:
                 if await request.is_disconnected():
                     break
+                # The token was valid when the stream opened. It may have been
+                # revoked, the account deactivated or the member removed since.
+                if _now() - checked_at >= SSE_REVALIDATE_SECONDS:
+                    checked_at = _now()
+                    if not await _stream_still_allowed(token, project_uuid):
+                        yield "data: " + json.dumps({"type": "access_revoked"}) + "\n\n"
+                        break
                 # The stream must not outlive the token that opened it. The
                 # client reconnects with a fresh access token.
                 remaining = token_expires_at - _now()

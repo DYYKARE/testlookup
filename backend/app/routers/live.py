@@ -10,7 +10,7 @@ import logging
 import re
 import time
 import uuid as _uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional, Set
 
@@ -49,6 +49,11 @@ _slog = structlog.get_logger(__name__)
 # within this window of opening the socket, or we close the connection.
 WS_AUTH_TIMEOUT_SECONDS = 5.0
 
+# How often an open socket's token and project access are checked again. The
+# handshake check alone meant a revoked token, a deactivated account or a
+# removed member kept receiving events until the token expired.
+WS_REVALIDATE_SECONDS = 120.0
+
 # Grace period after token expiry before we close the socket — gives a
 # well-behaved client time to send {"type":"refresh","token":"<new>"}.
 WS_TOKEN_GRACE_SECONDS = 5.0
@@ -63,6 +68,11 @@ class WsSession:
     last_event_id: Optional[str] = None
     # W25e: the frame protocol the client asked for in its auth frame (2 = live_batch frames).
     protocol: int = LIVE_PROTOCOL_LEGACY
+    # The access token the socket signed in with (or last refreshed to), kept
+    # in memory only, and when it was last checked: an open socket is checked
+    # again every WS_REVALIDATE_SECONDS.
+    token: str = field(default="", repr=False)
+    checked_at: float = 0.0
 
 router = APIRouter(prefix="/ws", tags=["Live Reporting"])
 
@@ -499,7 +509,31 @@ async def _authenticate_ws(
         token_exp=exp_epoch,
         last_event_id=last_event_id,
         protocol=protocol,
+        token=msg["token"],
+        checked_at=time.time(),
     )
+
+
+async def _recheck_open_socket(session: WsSession, project_id: str) -> Optional[tuple[int, str]]:
+    """Check an open socket's token and project access again.
+
+    ``None`` when the socket may stay open, else the ``(code, reason)`` to
+    close it with. Runs at most once per ``WS_REVALIDATE_SECONDS``. When the
+    server cannot check (the revocation store is unreachable, code 1013) the
+    socket stays open and the check is tried again at the next interval: an
+    outage must not disconnect every viewer.
+    """
+    if not session.token or time.time() - session.checked_at < WS_REVALIDATE_SECONDS:
+        return None
+    session.checked_at = time.time()
+    try:
+        project_uuid = _uuid.UUID(project_id)
+    except ValueError:
+        return 4400, "Invalid project_id"
+    _user, _exp, refusal = await _validate_token_and_membership(session.token, project_uuid)
+    if refusal is None or refusal[0] == 1013:
+        return None
+    return refusal
 
 
 # ── Session audit (HYG-06 a, D27 a): AT MOST ONE ws_session row per live session, append-only ─────
@@ -760,6 +794,14 @@ async def live_updates(websocket: WebSocket, project_id: str):
                 await websocket.close(code=4401, reason="Token expired — reconnect")
                 break
 
+            # The token was valid at the handshake; it may have been revoked,
+            # the account deactivated or the member removed since.
+            no_longer_allowed = await _recheck_open_socket(session, project_id)
+            if no_longer_allowed is not None:
+                close_reason_for_audit = f"revalidation_failed:{no_longer_allowed[1]}"
+                await websocket.close(code=no_longer_allowed[0], reason=no_longer_allowed[1])
+                break
+
             try:
                 data = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
                 try:
@@ -789,6 +831,8 @@ async def live_updates(websocket: WebSocket, project_id: str):
                     session.user_id = user.id
                     session.user_name = user.username
                     session.token_exp = exp_epoch
+                    session.token = msg["token"]
+                    session.checked_at = time.time()
                     await websocket.send_json({"type": "refreshed", "exp": exp_epoch})
             except asyncio.TimeoutError:
                 # Server-side heartbeat (and the next loop iteration re-checks expiry).
