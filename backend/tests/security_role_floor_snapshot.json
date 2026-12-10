@@ -324,6 +324,7 @@
  "POST /api/v1/users/{user_id}/data-export": {"role": "ADMIN"},
  "POST /api/v1/users/{user_id}/erasure": {"role": "ADMIN"},
  "POST /api/v1/users/{user_id}/password-reset-link": {"role": "ADMIN"},
+ "POST /api/v1/users/{user_id}/revoke-sessions": {"role": "ADMIN"},
  "POST /api/v1/webhooks": {"role": "QA_LEAD"},
  "POST /api/v1/webhooks/{subscription_id}/deliveries/{delivery_id}/replay": {"role": "QA_LEAD"},
  "POST /api/v1/webhooks/{subscription_id}/test": {"role": "QA_LEAD"},

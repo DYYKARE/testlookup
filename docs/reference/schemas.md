@@ -41730,6 +41730,46 @@ These are the full generated JSON Schema definitions, including required fields,
 }
 ```
 
+## RevokeSessionsRequest
+
+```json
+{
+  "description": "Whether the person's API keys go as well as their sessions.",
+  "properties": {
+    "include_api_keys": {
+      "default": false,
+      "title": "Include Api Keys",
+      "type": "boolean"
+    }
+  },
+  "title": "RevokeSessionsRequest",
+  "type": "object"
+}
+```
+
+## RevokeSessionsResponse
+
+```json
+{
+  "properties": {
+    "api_keys_revoked": {
+      "title": "Api Keys Revoked",
+      "type": "integer"
+    },
+    "sessions_ended": {
+      "title": "Sessions Ended",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "sessions_ended",
+    "api_keys_revoked"
+  ],
+  "title": "RevokeSessionsResponse",
+  "type": "object"
+}
+```
+
 ## RoleActions
 
 ```json

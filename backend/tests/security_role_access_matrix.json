@@ -324,6 +324,7 @@
  "POST /api/v1/users/{user_id}/data-export": ["ADMIN"],
  "POST /api/v1/users/{user_id}/erasure": ["ADMIN"],
  "POST /api/v1/users/{user_id}/password-reset-link": ["ADMIN"],
+ "POST /api/v1/users/{user_id}/revoke-sessions": ["ADMIN"],
  "POST /api/v1/webhooks": ["QA_LEAD", "ADMIN"],
  "POST /api/v1/webhooks/{subscription_id}/deliveries/{delivery_id}/replay": ["QA_LEAD", "ADMIN"],
  "POST /api/v1/webhooks/{subscription_id}/test": ["QA_LEAD", "ADMIN"],

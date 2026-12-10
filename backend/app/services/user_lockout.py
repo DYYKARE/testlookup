@@ -74,6 +74,24 @@ async def stage_credential_revocation(db: AsyncSession, user_id: uuid.UUID) -> R
     return RevokedCredentials(user_id=user_id, sessions=sessions, key_hashes=tuple(h for h in hashes if h))
 
 
+async def stage_session_revocation(db: AsyncSession, user_id: uuid.UUID) -> RevokedCredentials:
+    """End every session of ``user_id`` and leave the account and its API keys as they are. The caller commits.
+
+    For an administrator who suspects a session was taken over but has no
+    reason to deactivate the person: every access token issued before now
+    stops working and every refresh token is deleted, so each device signs in
+    again. Finish with :func:`finish_credential_revocation` after the commit
+    (it also ends open live sessions).
+    """
+    from app.core.token_revocation import revoke_all_user_tokens
+
+    await revoke_all_user_tokens(user_id, db)
+    deleted = await db.execute(delete(RefreshTokenRecord).where(RefreshTokenRecord.user_id == user_id))
+    sessions = int(getattr(deleted, "rowcount", 0) or 0)
+    logger.info("user_sessions_revoked", user_id=str(user_id), sessions=sessions)
+    return RevokedCredentials(user_id=user_id, sessions=sessions)
+
+
 async def stage_project_key_revocation(
     db: AsyncSession, user_id: uuid.UUID, project_id: uuid.UUID,
 ) -> RevokedCredentials:
