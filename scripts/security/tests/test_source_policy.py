@@ -44,7 +44,7 @@ def candidate(tmp_path, monkeypatch):
 def ruff():
     command = [os.environ["SOURCE_POLICY_RUFF"]] if os.environ.get("SOURCE_POLICY_RUFF") else [sys.executable, "-m", "ruff"]
     result = subprocess.run([*command, "--version"], capture_output=True, text=True, check=False)
-    assert result.returncode == 0 and result.stdout.strip() == "ruff 0.17.3", "Install the repository's locked Ruff0.17.3 or set SOURCE_POLICY_RUFF to the verified binary"
+    assert result.returncode == 0 and result.stdout.strip() == "ruff 0.17.6", "Install the repository's locked Ruff0.17.6 or set SOURCE_POLICY_RUFF to the verified binary"
     return command
 
 

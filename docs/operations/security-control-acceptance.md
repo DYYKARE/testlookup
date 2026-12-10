@@ -29,7 +29,7 @@ release lane supplies password onboarding, principal verification, manifest and
 revision checks, image evidence and cleanup. This addition reuses those lanes.
 
 [The local source policy](../../scripts/security/source-policy.toml) runs the
-existing locked Ruff 0.17.3 engine with two explicit rules:
+existing locked Ruff 0.17.6 engine with two explicit rules:
 
 | Rule | Blocking source boundary |
 | --- | --- |
