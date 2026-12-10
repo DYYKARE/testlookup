@@ -134,5 +134,10 @@ async def run_erasure_job(
         except Exception as exc:  # noqa: BLE001
             return await _incomplete(factory, job_id, phase="redis", exc=exc)
 
+    # After the commit, outside the database: what a later restore of an older
+    # backup cannot take back (no-op unless ERASURE_LEDGER_DIR is set; never raises).
+    from app.services import erasure_ledger
+
+    erasure_ledger.record(job_id=job_id, user_id=subject_id, erased_at=_now())
     _slog.info("subject_erasure_done", job_id=str(job_id), user_id=str(subject_id))
     return SUCCEEDED

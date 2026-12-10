@@ -7993,7 +7993,25 @@ def run_retention_purges(self, project_id: str | None = None) -> dict:
                 except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
                     sealed_webhooks = None
                     _slog.warning("notification_webhook_sealing_failed", error_type=type(exc).__name__)
+            restored_accounts = None
+            if project_id is None:
+                from app.services import erasure_ledger
+
+                try:
+                    from app.db.postgres import AsyncSessionLocal
+
+                    # Accounts a restore brought back although the ledger says
+                    # they were erased: locked out here. The service stages;
+                    # this task commits.
+                    async with AsyncSessionLocal() as ledger_db:
+                        restored_accounts = len(await erasure_ledger.lock_out_pending(ledger_db))
+                        await ledger_db.commit()
+                except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
+                    restored_accounts = None
+                    _slog.warning("erasure_ledger_check_failed", error_type=type(exc).__name__)
             out = await _retention_purge_sweep(project_id, owner=owner)
+            if restored_accounts:
+                out["erased_accounts_locked_out_after_restore"] = restored_accounts
             if sealed_webhooks:
                 out["notification_webhooks_sealed"] = sealed_webhooks
             if credentials is not None:

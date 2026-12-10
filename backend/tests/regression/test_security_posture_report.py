@@ -31,6 +31,7 @@ def _settings(**changes):
         GOVERNANCE_REQUIRES_INTERACTIVE_SESSION=True,
         QUARANTINE_APPROVER_MUST_DIFFER=True,
         KNOWLEDGE_URL_ALLOWLIST_REQUIRED=True,
+        ERASURE_LEDGER_DIR="/var/lib/testlookup/erasure-ledger",
         validate_production_secrets=lambda: [],
     )
     values.update(changes)
@@ -63,6 +64,7 @@ def test_a_hardened_instance_passes_everything():
         ({"GOVERNANCE_REQUIRES_INTERACTIVE_SESSION": False}, "governance.interactive_session", "note"),
         ({"QUARANTINE_APPROVER_MUST_DIFFER": False}, "governance.second_approver", "note"),
         ({"KNOWLEDGE_URL_ALLOWLIST_REQUIRED": False}, "knowledge.url_allowlist", "note"),
+        ({"ERASURE_LEDGER_DIR": ""}, "privacy.erasure_ledger", "note"),
     ],
 )
 def test_each_weaker_setting_is_reported_at_its_level(change, check_id, level):
