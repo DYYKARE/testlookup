@@ -324,6 +324,13 @@ async def download_compliance_pack(
             detail="Failed to load compliance pack from object storage",
         )
 
+    # Recorded before the first byte: a copy of signed evidence that left is
+    # worth knowing about after an account has been misused.
+    from app.services.download_audit import pack_download_row  # noqa: PLC0415
+
+    db.add(pack_download_row(pack, actor=current_user))
+    await db.commit()
+
     filename = f"testlookup-compliance-{pack.release_id}-{pack.generated_at.strftime('%Y%m%d')}.zip"
     return StreamingResponse(
         iter([data]),

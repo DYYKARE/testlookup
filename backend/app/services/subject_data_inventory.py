@@ -641,6 +641,7 @@ WRITERS: dict[tuple[str, str], str] = {
     ("app/services/compliance_pack_lifecycle.py", "SettingsAuditLog.actor_name"): _SET,
     ("app/services/compliance_pack_service.py", "SettingsAuditLog.actor_name"): _SET,
     ("app/services/compliance_signing.py", "SettingsAuditLog.actor_name"): _SET,
+    ("app/services/download_audit.py", "SettingsAuditLog.actor_name"): _SET,
     ("app/services/defect_jira_service.py", "AccessAuditLog.actor_name"): _ACC,
     ("app/services/defect_jira_service.py", "dict:requested_by"): "webhook_deliveries.event_payload",
     ("app/services/feature_flags.py", "SettingsAuditLog.actor_name"): _SET,
