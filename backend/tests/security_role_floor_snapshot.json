@@ -108,6 +108,7 @@
  "GET /api/v1/settings/review-gate": {"role": "ADMIN"},
  "GET /api/v1/settings/scim-delete-action": {"role": "ADMIN"},
  "GET /api/v1/settings/secret-providers": {"role": "ADMIN"},
+ "GET /api/v1/settings/security-posture": {"role": "ADMIN"},
  "GET /api/v1/settings/smtp": {"role": "QA_LEAD"},
  "GET /api/v1/settings/storage": {"role": "QA_LEAD"},
  "GET /api/v1/sso/configs": {"role": "ADMIN"},

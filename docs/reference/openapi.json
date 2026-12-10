@@ -101182,6 +101182,63 @@
         ]
       }
     },
+    "/api/v1/settings/security-posture": {
+      "get": {
+        "description": "The graded security-configuration report (ADMIN). Names settings, never their values.",
+        "operationId": "read_security_posture_api_v1_settings_security_posture_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Security Posture Api V1 Settings Security Posture Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Read Security Posture",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
     "/api/v1/settings/smtp": {
       "get": {
         "description": "Return current SMTP configuration (password is never returned — only a boolean flag).",
