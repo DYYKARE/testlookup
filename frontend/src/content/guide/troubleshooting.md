@@ -21,7 +21,7 @@ An administrator has turned the `manual_upload` feature flag off. Send results t
 Sending results needs the `QA_ENGINEER` role in that project, and an API key acts with its owner's role.
 
 **Upload returns 202 but no run appears.**
-Still queued, or the report parsed to zero results. Wait and refresh; confirm the report actually contains test cases; confirm the format is supported.
+Still queued, or the report parsed to zero results. Wait and refresh; confirm the report actually contains test cases; confirm the format is supported. `GET /api/v1/ingest/uploads/<task_id>`, with the `task_id` from the 202, says which: read `state` and, for a failed report, `error`.
 
 **Upload rejected as empty (400).**
 A zero-byte file — usually a wrong path in `-F file=@…`. Check it locally with `ls -l`.

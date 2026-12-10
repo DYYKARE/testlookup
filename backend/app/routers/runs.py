@@ -390,7 +390,7 @@ async def get_run_downstream_status(
     return await downstream_status_for_run(db, run_id=run_id)
 
 
-@router.get("/{run_id}/tests", response_model=TestCaseListResponse)
+@router.get("/{run_id}/tests", response_model=TestCaseListResponse, summary="List a run's tests")
 async def list_test_cases(
     run_id: uuid.UUID,
     page: int = Query(1, ge=1),
@@ -410,6 +410,12 @@ async def list_test_cases(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_run_access()),
 ):
+    """List the run's tests.
+
+    On a run that is still streaming, tests that are in the live buffer and have
+    no stored row yet follow the stored rows, and `total` and `pages` count both.
+    The `status` and `suite` filters apply to both.
+    """
     unknown = sorted(set(runs_service.test_case_status_filter(status)) - {s.value for s in TestStatus})
     if unknown:
         # An unknown status used to answer an empty list, which read as "no such tests".

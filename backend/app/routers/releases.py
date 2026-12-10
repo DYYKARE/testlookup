@@ -455,22 +455,60 @@ async def get_release_gate(
     return gate
 
 
-@router.get("/{release_id}/gate/evidence")
+@router.get(
+    "/{release_id}/gate/evidence",
+    summary="Read advisory evidence for a release's stored gate decision",
+    response_description=(
+        "schema_version, release_id, project_id, expected, decision, observation_source, "
+        "issues, matching_run_ids, suites and status"
+    ),
+)
 async def get_release_advisory_evidence(
     response: Response,
     release_id: uuid.UUID,
-    project_id: uuid.UUID,
-    commit: Annotated[str, Query(pattern=r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")],
-    environment: Annotated[str, Query(min_length=1, max_length=100, pattern=r"\S")],
+    project_id: Annotated[
+        uuid.UUID,
+        Query(description="The project that owns the release. Another project answers 409."),
+    ],
+    commit: Annotated[
+        str,
+        Query(
+            pattern=r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
+            description="The build's full Git commit hash: 40 or 64 hexadecimal characters. Case is ignored.",
+        ),
+    ],
+    environment: Annotated[
+        str,
+        Query(
+            min_length=1, max_length=100, pattern=r"\S",
+            description="The execution environment the runs recorded. Compared exactly, case included.",
+        ),
+    ],
     suites: Annotated[
         list[Annotated[str, Field(min_length=1, max_length=500, pattern=r"\S")]],
-        Query(alias="suite", min_length=1, max_length=100),
+        Query(
+            alias="suite", min_length=1, max_length=100,
+            description="A suite the build is expected to have run. Repeat it for each suite (1 to 100).",
+        ),
     ],
-    max_age_hours: Annotated[int, Query(ge=1, le=8760)],
+    max_age_hours: Annotated[
+        int,
+        Query(ge=1, le=8760, description="How old the decision and its runs may be, in hours (1 to 8760)."),
+    ],
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_release_access()),
 ) -> dict[str, Any]:
-    """Read advisory evidence for the specified release and build scope."""
+    """Compare the release's stored gate decision with the runs it names, for one build.
+
+    Read-only: it does not evaluate the gate and records no decision. Any member of
+    the release's project may call it. 404: the release does not exist. 409:
+    `project_id` is not the release's project.
+
+    `status` is `never_evaluated` (no stored decision; `decision` is null), `insufficient`
+    (the stored verdict is NOT_EVALUATED, or the decision names no usable run set),
+    `review_required` (`issues` lists what does not match) or `observed_match`. Each entry of
+    `suites` has a `status` of `observed`, `missing`, `unknown`, `skipped_or_quarantined` or `unmeasured`.
+    """
     owning_project = (
         await db.execute(select(Release.project_id).where(Release.id == release_id))
     ).scalar_one_or_none()

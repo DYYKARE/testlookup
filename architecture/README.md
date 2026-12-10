@@ -151,9 +151,9 @@ flowchart TB
     QING --> PIPE["ingestion_pipeline<br/>create_run_from_payload → ingest_test_results → finalize_run"]
     PIPE --> PGCASE[("test_runs / test_cases<br/>PostgreSQL")]
     PIPE --> POST["post-ingest (own sessions):<br/>suite sync · auto-tag · release link · notify"]
-    POST -->|AI_OFFLINE_MODE=false & failures| DEB["AI pipeline debouncer<br/>(Redis sorted-set)"]
-    DEB --> FLUSH["beat: flush_ai_pipeline_queue (2m)"]
-    FLUSH --> QAI["Celery: ai_analysis<br/>run_agent_pipeline"]
+    POST -->|run_ai| OUTBOX[("run_downstream_outbox<br/>PostgreSQL")]
+    OUTBOX --> RELAY["beat: relay_run_downstream_outbox (1m)"]
+    RELAY --> QAI["Celery: ai_analysis<br/>run_agent_pipeline"]
     QAI --> AGENTS["Agent pipeline (LangGraph)"]
 ```
 
@@ -161,7 +161,7 @@ Key points:
 
 - **Live path** is thin-producer / async-consumer: the SDK `POST` returns in ~1 ms after an `XADD` to the Redis Stream; a background consumer in the FastAPI lifespan drains it, updates per-session Redis state, and queues work. A 30 s beat task (`drain_active_live_sessions`) persists buffered events mid-session so the Redis buffer cap can't drop per-test rows.
 - **`finalize_run()` is mandatory** after committing `test_case` rows — it triggers suite membership, auto-tagging, and AI dispatch. Skipping it leaves `/suites` empty while `/runs` is populated. The `backend.finalize-run` quality gate enforces this.
-- **AI dispatch is gated** by `AI_OFFLINE_MODE` (default **True**) and debounced per project to batch bursty runs and respect the per-project LLM cost budget.
+- **AI dispatch follows the upload's `run_ai` flag** (default on), not `AI_OFFLINE_MODE`. `finalize_run()` stages the `agent_pipeline` operation in `run_downstream_outbox`, and a beat task publishes it to the `ai_analysis` queue every minute. With `AI_OFFLINE_MODE=true` (the default) the pipeline still runs; its model calls are limited to local or private endpoints (section 9).
 
 ### Live-session sequence (happy path)
 
@@ -217,7 +217,7 @@ limits 29 min / 31 min.
 | Task | Cadence | Purpose |
 |------|---------|---------|
 | `drain_active_live_sessions` | 30 s | Persist live-session buffer mid-run |
-| `flush_ai_pipeline_queue` | 2 min | Drain debounce set → dispatch AI pipeline |
+| `relay_run_downstream_outbox` | 1 min | Publish staged post-ingest operations (suite comparison, AI pipeline) |
 | `close_stale_live_sessions` | 2 min | Reap idle (>5 min) live runs |
 | `reap_stuck_agent_pipelines` | 10 min | Fail crashed `running` pipelines |
 | `backfill_unassigned_failures` | 15 min | Auto-assign failures to QA leads |
@@ -317,7 +317,7 @@ Surfaces: `/agents` (activity), `/settings/ai-agents` (policy + budgets),
 |-------|-----------------|-------|
 | **PostgreSQL** | `ingestion_pipeline`, agents (via `BaseAgent`), every router's service | System of record. See [DATABASE_SCHEMA](./DATABASE_SCHEMA.md). |
 | **MongoDB** | ingestion (raw blobs), analysis agent (CoT), summary agent, live consumer | Immutable logs/blobs keyed by PG ids. |
-| **Redis** | live producer/consumer, AI-pipeline debouncer, cache service, Celery | Broker + result backend + live state + streams. |
+| **Redis** | live producer/consumer, cache service, Celery | Broker + result backend + live state + streams. |
 | **MinIO** | file-upload handler, report/compliance generators, knowledge sync, training export | Artifacts + presigned downloads. |
 | **ChromaDB** | semantic-search service, `reindex_search` beat | Per-project collections. |
 | **Ollama** | `llm_factory` via `analysis_router` | Optional; provider selectable. |

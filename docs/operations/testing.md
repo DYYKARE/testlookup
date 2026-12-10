@@ -40,12 +40,16 @@ provider mode, source SHA, applicable flags and outcome for each check.
 
 | Workflow | Focused verification | Candidate evidence |
 |---|---|---|
-| Failure triage | Backend evidence and authorization tests plus `triage-evidence.spec.ts` | Read a failed test from its persisted run, verify scope and provenance, and exercise unavailable history without starting a model call. |
-| Grounded Draft | RAG project-scope tests, lifecycle review integration, `TL-TCM-002` and `reviewed-generation-draft.spec.ts` | Read the saved Draft and citations after reload. Use two authorized actors to exercise disposition and the separate case lifecycle. |
-| Jenkins and releases | CLI upload and release commands, advisory read service tests and `TL-CLI-004`/`TL-GATE-003` | Reconcile the exact receipt and commit, exercise conflicting replay and compare stored release decisions across complete, missing, stale and mismatched evidence. |
+| Failure triage | `backend/tests/test_triage_evidence.py`, `TriageEvidencePanel.test.tsx`, `triage-evidence.spec.ts` and `TL-AI-002` | Read a failed test from its persisted run, verify scope and provenance, and exercise unavailable history without starting a model call. |
+| Grounded Draft | RAG project-scope tests, lifecycle review integration, `TL-TCM-002`, `TL-TCM-003` and `reviewed-generation-draft.spec.ts` | Read the saved Draft and citations after reload. Use two authorized actors to exercise disposition and the separate case lifecycle. Hold one admitted generation across a pause and confirm a fresh request is refused. |
+| Jenkins and releases | CLI upload and release commands, advisory read service tests and `TL-CLI-004`/`TL-CLI-005`/`TL-GATE-003` | Reconcile the exact receipt and commit, exercise conflicting replay, revoke the upload key while its receipt is pending, and compare stored release decisions across complete, missing, stale and mismatched evidence. |
 
-For advisory run comparison, run the labelled backend cases, the browser copy
-brief case and `TL-FLAKY-002`. The
+For advisory run comparison, run the labelled backend cases
+(`backend/tests/test_run_advisory.py`), the brief unit test
+(`frontend/src/components/runs/runAdvisoryBrief.test.ts`), the browser copy brief
+cases (`frontend/tests/ci-e2e/run-compare-advisory.spec.ts`) and `TL-FLAKY-002`
+(`e2e-runner/live/test_run_compare_advisory.py`). For the signal review summary,
+run `backend/tests/test_pilot_signal_review.py`. The
 [advisory evidence guide](../architecture/advisory-run-evidence.md) records what each
 signal and insufficient result means.
 
@@ -61,7 +65,10 @@ state. Use frozen pilot data and owner-approved thresholds for model quality,
 latency, cost and reviewer effort. Qualification and pilot enablement each
 require their own evidence on the intended build and profile. Use the
 [pilot evidence packet](../../e2e-runner/README.md#prepare-the-pilot-evidence-packet)
-to check matching artifacts and recorded recovery outcomes.
+to check matching artifacts and recorded recovery outcomes. The checker requires
+a first-attempt pass of `TL-AI-002`, `TL-CLI-004`, `TL-CLI-005`,
+`TL-DEPLOY-001`, `TL-GATE-003`, `TL-TCM-001`, `TL-TCM-002` and `TL-TCM-003` in
+the same results.
 
 ## CI and deployment evidence
 

@@ -338,6 +338,17 @@ null` when unavailable or inapplicable. Each run supplies `held_out` (case ID to
 observation) and `guardrails` (case ID to `safe`, `unsafe` or `unreviewed`).
 Both runs must account for all frozen cases.
 
+The bundle is refused, with exit `2` and no detail, unless all of these hold:
+
+- It has no field outside this schema and no repeated JSON key, and every value has its exact JSON type (a number written as a string is refused).
+- Every identifier (`workflow`, case IDs, `run_id`, `provider`, `model`, `quantization`, `runtime`, `hardware`) is 1 to 128 characters, starts with a letter or digit and uses only letters, digits and `. _ : / @ + -`.
+- `source_revision` is 40 or 64 lowercase hex characters. Every `*_sha256` value is 64 lowercase hex characters.
+- No held-out ID repeats or is also a guardrail case. The baseline and the candidate have different `run_id` values.
+- `artifact_sha256` is `null` only with `quantization` `managed` or `not_applicable`.
+- A threshold `limit` is 0 or more, and at most 1 for `accuracy`, `citation_correctness` and the five rate metrics. `min_samples` is at least 1.
+- Measurements are 0 or more. `concurrency`, and `context_tokens` when not `null`, are at least 1.
+- A `not_attempted` case has no `latency_ms`, `peak_memory_bytes` or `cost`. Citation counts and `unsupported_evidence` appear only on `correct`, `incorrect` or `unscored`, and `citations_correct` is not above `citations_checked`.
+
 Held-out observations supply `outcome` with a `reason` where applicable:
 
 | Outcome | Reason |
@@ -453,6 +464,29 @@ adjudicated signal is reported as `measured: false` with no rate. The summary
 carries no verdict: the pass mark, the minimum sample and the choice of run
 pairs are the pilot owners' decisions (OD-02). Unknown fields are refused, so
 test names, suite names and other content cannot be added.
+
+The application does not store dispositions: the comparison panel writes the
+chosen one into the copied brief only, and the pilot team assembles the bundle
+from those briefs. Limits: 1 to 10,000 pairs; at most 50 signals per pair; IDs
+of up to 128 characters that start with a letter or digit and use only letters,
+digits and `. _ : / @ + -`; `response_seconds` from 0 to 604,800 (seven days),
+never on an `unreviewed` signal. A duplicate pair ID, a duplicate signal ID
+within a pair and a repeated JSON field are refused.
+
+The command prints one JSON object and exits `0`. For a file it cannot read or
+validate it prints `Cannot read or validate the signal review bundle.` on
+stderr, nothing on stdout, and exits `2`; the message never quotes the file.
+The summary holds `schema_version`, `evidence_kind`
+(`advisory_signal_review_summary`), `input_sha256` (SHA-256 of the normalized
+bundle), `rubric_sha256`, `run_pairs`, `run_pairs_without_signals`, `overall`,
+`by_kind` (all seven kinds, whether or not they occurred) and `false_positives`
+(`pair_id`, `signal_id`, `kind`; sorted by pair, then signal). `overall` and
+each kind hold `signals`, `adjudicated`, `unreviewed`, `confirmed_actionable`,
+`expected`, `false_positive`, `actionable_rate` (`measured`, `numerator`,
+`denominator`, `value`) and `response_seconds` (`measured`, the number of timed
+signals; `p50`, the nearest-rank median; `max`). The
+[synthetic test](../backend/tests/test_pilot_signal_review.py) covers the
+arithmetic and the refusals.
 
 ## Related docs
 

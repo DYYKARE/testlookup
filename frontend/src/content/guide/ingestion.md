@@ -128,8 +128,8 @@ sequenceDiagram
 
   CI->>API: results + project_id + build_number
   API->>API: authenticate, validate, reject empty
-  API-->>CI: 202 Accepted (queued)
-  API->>Q: enqueue
+  API->>Q: record the upload, store it, enqueue
+  API-->>CI: 202 Accepted (task_id, run_id)
   Q->>W: dispatch
   W->>W: detect format, parse
   W->>W: normalise statuses, resolve suite, fingerprint
@@ -139,7 +139,7 @@ sequenceDiagram
   AN->>DB: categories, scores, summaries
 ```
 
-**In words:** the endpoint authenticates, validates and immediately returns **202 Accepted** — the work is queued, not done. A worker picks it up, detects the format, parses it, normalises each result, resolves the suite name, computes a fingerprint per test, creates the run and upserts the test cases, then finalises the run totals. Finalisation triggers the analysis pipeline, which writes categories, scores and summaries back.
+**In words:** the endpoint authenticates and validates, records the upload, puts it on the queue and returns **202 Accepted** with a `task_id` and a `run_id`: the work is queued, not done. If it cannot confirm that the queue took the upload, it answers `503` with the task ID instead. A worker picks it up, detects the format, parses it, normalises each result, resolves the suite name, computes a fingerprint per test, creates the run and upserts the test cases, then finalises the run totals. Finalisation triggers the analysis pipeline, which writes categories, scores and summaries back.
 
 > **Important.** `202` means *accepted*, not *stored*. A report that parses to zero results still returned 202. Always verify — see [Confirming it worked](#confirming-it-worked).
 
@@ -150,7 +150,7 @@ sequenceDiagram
 `project_id` and `build_number` name the run. What happens when the same build arrives twice depends on how it was sent:
 
 - **JSON batch and SDK deliveries** (`POST /api/v1/ingest`, the SDK reporters) with the same CI identity join one run. The identity is the build number plus the CI provider, repository, job and run URL when they are sent, so a CI retry of the same job adds to its run, while two different jobs that reuse a build number stay two runs.
-- **File uploads** (the upload form, `POST /api/v1/ingest/file`, `testlookup upload`) always create a new run. A repeated build number gets a suffix (`main-1865-2`, `main-1865-3`) so both runs stay visible.
+- **File uploads** (the upload form, `POST /api/v1/ingest/file`, `testlookup upload`) always create a new run. A repeated build number gets a suffix (`main-1865-2`, `main-1865-3`) so both runs stay visible. The one exception is the same request repeated with the same `Idempotency-Key` header, which returns the first upload's run.
 - A JSON batch or SDK delivery for a run that was **deleted** from the project is refused with `409`. Send it again under a new build number.
 
 > **Tip.** Joining a run adds the new results to it; it does not replace the run's other fields. A value the first delivery did not send (a CI link, a pull request number) is filled in; one it did send is kept.
@@ -190,6 +190,15 @@ curl -s -H "X-API-Key: $TESTLOOKUP_API_KEY" \
 
 Returns `{"items": [...], "total": N, "page": 1, "size": 10, "pages": N}`.
 
+To follow one upload, read its receipt with the `task_id` from the `202`:
+
+```bash
+curl -s -H "X-API-Key: $TESTLOOKUP_API_KEY" \
+  "$TESTLOOKUP_URL/api/v1/ingest/uploads/<task_id>"
+```
+
+`state` moves through `pending`, `parsing` and `ingesting` to `succeeded` or `failed`, and `error` says why a report failed. `testlookup upload file ... --wait` does the same.
+
 > **Tip.** Listings default to the **last 30 days** and exclude runs belonging to deleted projects. Pass `days=0` for all time. If a run is missing, check the window and the project before assuming ingestion failed.
 
 ## CI integration
@@ -228,6 +237,8 @@ The SDKs and the CLI also attach **CI context** (repository, pull-request number
 | Wrong format detected | Missing a distinctive marker | Send with an explicit format, or convert to JUnit |
 | Suite names wrong | Suite absent from the report | See suite resolution above |
 | 401 | Bad or missing key | Confirm the header is `X-API-Key` |
+| 503 with `X-Upload-Task-ID` | The upload was recorded but the queue did not confirm it | Do not upload again; poll `/api/v1/ingest/uploads/<task_id>`, or repeat the same request with the same `Idempotency-Key` |
+| 409 on a repeated upload | The same `Idempotency-Key` was sent with a different file or settings | Use a new key for a different upload |
 
 ## Related
 

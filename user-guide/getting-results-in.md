@@ -66,7 +66,7 @@ curl -X POST "http://localhost:8000/api/v1/ingest/file" \
   -F "format=auto"
 ```
 
-Optional form fields: `format`, `branch`, `commit_hash`, `release_name` (attaches the run to that release), `environment`, the CI-context fields `ci_provider`, `ci_repo`, `pr_number`, `ci_actor`, `ci_run_url`, and `run_ai` (default `true`).
+Optional form fields: `format`, `branch`, `commit_hash`, `release_name` (attaches the run to that release), `environment`, the CI-context fields `ci_provider`, `ci_repo`, `pr_number`, `ci_actor`, `ci_run_url`, `jenkins_job`, and `run_ai` (default `true`).
 
 **JSON batch ingest**: `POST /api/v1/ingest`, for results you already have in structured form (a custom runner, a script). `project_id`, `build_number` and `results` are required; each result needs `test_name` and a `status` of `PASSED`, `FAILED`, `SKIPPED` or `BROKEN`.
 
@@ -92,10 +92,16 @@ Both endpoints answer `202 Accepted` with `run_id`, `task_id` and `total_results
 
 Both endpoints take an optional `executed_at` (ISO-8601): when the tests ran. Without it, the time the results arrive is used.
 
+**Retrying safely.** Send an `Idempotency-Key` header with each upload: 1 to 128 ASCII letters, digits, `_`, `.`, `:` or `-`, starting with a letter or digit. Repeating the identical request with the same key, from the same account and for the same project, returns the first upload's `task_id` and `run_id` and creates no second run. The same key with different content or metadata is refused with `409`. The key is remembered for as long as the receipt is kept, at least 30 days after the upload finished.
+
+A `503` that carries `X-Upload-Task-ID`, `X-Upload-Run-ID` and `Location` ("Upload queue confirmation is unavailable; processing may still start") means the upload was recorded but the server could not confirm that it reached the queue. Do not send it as a new upload: poll `GET /api/v1/ingest/uploads/{task_id}` with that task ID, or repeat the identical request with the same `Idempotency-Key` until it answers `202`. A `503` without those headers recorded nothing.
+
+The receipt also returns `payload_state` (`reserved`, `ready` or `deleted`: whether the queued copy of the upload is stored yet, and that it was removed after processing ended), `accepted_at`, `payload_ready_at` and `completed_at`. Any member of the project can read it; a key bound to another project gets `403`. Revoking the API key that sent an upload stops new uploads with that key, and that key can no longer read the receipt (`401`). The accepted upload is still processed, and other members of the project can still read its receipt.
+
 Sending the same build twice:
 
 - A JSON batch with the same CI identity (build number, plus the CI provider, repository, job and run URL when sent) joins the existing run.
-- A file upload always creates a new run, and a repeated build number gets a suffix (`ci-1234-2`).
+- A file upload creates a new run each time, and a repeated build number gets a suffix (`ci-1234-2`). The one exception is the same request repeated with the same `Idempotency-Key`, which returns the first upload's run.
 - A JSON batch for a run that was deleted from the project is refused with `409`; send it under a new build number.
 
 The full request schema is in the live API reference at `/api-docs` on your instance.
@@ -281,6 +287,7 @@ Collecting the context **cannot fail your test run**: an unreadable file or any 
 - **`403` "Requires at least QA_ENGINEER role"**: the key's owner is a viewer or tester. Use a key owned by a QA engineer or above.
 - **`403` on a project**: the key's owner is not a member of that project, or the key is bound to a different project.
 - **`422`**: the payload did not validate; the response `detail` names the field. A common one is a lower-case `status` in a JSON batch.
-- **`429`** with `Retry-After`: the project's ingest budget for the minute is spent. **`503`** while the cache is under memory pressure, or for a Cypress/Playwright report whose flag is off. See [Sizing & capacity](sizing.md) for the limits.
+- **`429`** with `Retry-After`: the project's ingest budget for the minute is spent. **`503`** while the cache is under memory pressure, for a Cypress/Playwright report whose flag is off, while another upload is being prepared (`Retry-After: 1`), or when the project already has 100 uploads unresolved or waiting for cleanup (`Retry-After: 60`). A `503` with `X-Upload-Task-ID` is different: the upload was recorded, so poll it and do not upload again ([REST API](#2-rest-api)). See [Sizing & capacity](sizing.md) for the limits.
+- **`409`** on an upload: the `Idempotency-Key` was already used for different content or metadata. Use a new key for a different upload.
 - **The run appears but has no per-test rows**: processing is still running; give it a few seconds. If it persists, check that the workers subscribe to every ingestion shard queue ([Troubleshooting](troubleshooting.md#a-run-shows-totals-but-no-per-test-rows)).
 - **No Upload button on Runs**: the `manual_upload` flag is off on this instance.

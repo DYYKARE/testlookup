@@ -28,6 +28,7 @@ import { DOC_SOURCES } from '@/content/guide/sources'
 import { DOC_PAGES, DOC_GROUPS, adjacentDocPages } from '@/content/guide/manifest'
 import { anchorIds } from '@/content/guide/slug'
 import { copyTextToClipboard } from '@/utils/clipboard'
+import { dispositions, insufficientReasons, signalLabels } from '@/components/runs/runAdvisoryBrief'
 
 // The copy control delegates to this util (real behavior — the async Clipboard
 // API with a <textarea>/execCommand fallback — is covered by its own tests).
@@ -424,6 +425,28 @@ describe('stated values match the implementation', () => {
     // Quarantine is a record, not an action. Getting this wrong would be the
     // most consequential inaccuracy in the whole guide.
     expect(DOC_SOURCES['flaky']).toMatch(/does not change your test suite/i)
+  })
+
+  it('names every advisory signal and disposition the comparison panel shows', () => {
+    // The guide listed the signals in one sentence and named no disposition, so
+    // a reader could not match a row of the panel to its meaning.
+    const runs = DOC_SOURCES['runs']
+    for (const { label } of Object.values(signalLabels)) {
+      expect(runs).toContain(`**${label}**`)
+    }
+    for (const label of Object.values(dispositions)) {
+      expect(runs).toContain(`**${label}**`)
+    }
+    expect(runs).toContain(insufficientReasons.environment_mismatch)
+  })
+
+  it('says a comparison report is requested, never written by opening the page', () => {
+    // The guide said the report "is written the first time a QA engineer or
+    // above opens the comparison". No page view writes one, for any role.
+    const runs = DOC_SOURCES['runs']
+    expect(runs).toMatch(/Opening a comparison never writes one/)
+    expect(runs).toContain('**Generate comparison report**')
+    expect(runs).not.toMatch(/written the first time/i)
   })
 })
 

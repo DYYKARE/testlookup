@@ -53,6 +53,7 @@ async def _require_case_project_access(db: AsyncSession, current_user, case_id: 
 @router.post(
     "/cases/rag-retrieve",
     response_model=RagRetrieveResponse,
+    summary="Preview the evidence a grounded generation would use (no model call, nothing saved)",
     dependencies=[Depends(require_role(UserRole.QA_ENGINEER))],
 )
 async def rag_retrieve(
@@ -60,6 +61,13 @@ async def rag_retrieve(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    """Preview the evidence a grounded generation would use. No model call.
+
+    Needs QA_ENGINEER and membership of ``project_id`` (403 otherwise). 404
+    when a selected source is archived, missing or in another project. 503
+    when the knowledge index times out or is unreachable. Returns no chunks
+    while ``knowledge_rag`` is off for the project.
+    """
     # Tenant isolation: verify access to the requested project (403 if the
     # non-admin caller isn't a member) before retrieving its RAG chunks.
     await resolve_project_scope(db, current_user, str(payload.project_id))
@@ -97,6 +105,7 @@ async def rag_retrieve(
 @router.post(
     "/cases/rag-generate",
     response_model=RagGenerateResponse,
+    summary="Generate Draft test cases from the project's synced knowledge sources",
     dependencies=[Depends(require_role(UserRole.QA_ENGINEER))],
 )
 async def rag_generate(
@@ -104,6 +113,20 @@ async def rag_generate(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    """Generate test cases from the selected knowledge sources.
+
+    Needs QA_ENGINEER and membership of ``project_id`` (403 otherwise). With
+    ``persist`` true every returned case is saved as a Draft, with the
+    citations the model gave that match retrieved evidence. With it false no
+    case is saved; the generation batch is still recorded.
+
+    404: a selected source is archived, missing or in another project.
+    409: the selected sources returned no usable evidence.
+    503: ``knowledge_rag`` is off for the project, or retrieval or the model
+    is unavailable or timed out. Nothing is saved on any refusal. The flag is
+    read once, on admission: a request admitted before it is turned off
+    completes.
+    """
     # Tenant isolation: a QA_ENGINEER must not generate/persist test cases into
     # — or read RAG evidence from — a project they can't access. Verify before
     # the (write-capable) generation runs.
@@ -146,12 +169,17 @@ async def rag_generate(
 @router.get(
     "/batches/{batch_id}/coverage",
     response_model=list[RequirementCoverageSchema],
+    summary="List the requirement coverage of one generation batch",
 )
 async def get_batch_coverage(
     batch_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_generation_batch_access()),
 ):
+    """Requirement coverage recorded for one generation batch, for members of
+    its project. A requirement is ``covered`` only when a distinct generated
+    case carries a validated citation to it; ``proposed`` means the citing
+    candidates were not saved, and ``uncovered`` has no such citation."""
     from sqlalchemy import select
     from app.models.postgres import RequirementCoverage
     result = await db.execute(
@@ -163,13 +191,20 @@ async def get_batch_coverage(
 # ── RAG-10: Batch review ─────────────────────────────────────────────────────
 
 
-@router.get("/batches/{batch_id}", response_model=GenerationBatchResponse)
+@router.get(
+    "/batches/{batch_id}",
+    response_model=GenerationBatchResponse,
+    summary="Read one generation batch",
+)
 async def get_batch(
     batch_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _: User = Depends(require_generation_batch_access()),
 ):
+    """One generation batch: its mode, status, model, coverage score and the
+    counts of generated, accepted and rejected cases. For members of its
+    project."""
     from app.services.rag_review_service import get_batch_preview
     preview = await get_batch_preview(db, batch_id, current_user)
     return preview["batch"]
@@ -220,6 +255,7 @@ async def cases_needing_review(
 
 @router.post(
     "/batches/{batch_id}/accept",
+    summary="Accept several generated cases of one batch; they stay Drafts",
     dependencies=[
         Depends(require_role(UserRole.QA_ENGINEER)),
         Depends(require_generation_batch_access()),
@@ -231,6 +267,9 @@ async def batch_accept(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    """Record that the caller accepts several generated cases of one batch.
+    Each case stays in Draft; activation goes through the case lifecycle.
+    Needs QA_ENGINEER and access to the batch's project."""
     from app.services.rag_review_service import bulk_accept
     cases = await bulk_accept(
         db,
@@ -244,6 +283,7 @@ async def batch_accept(
 
 @router.post(
     "/batches/{batch_id}/cases/{case_id}/accept",
+    summary="Accept one generated case; it stays a Draft",
     dependencies=[
         Depends(require_role(UserRole.QA_ENGINEER)),
         Depends(require_generation_batch_access()),
@@ -256,6 +296,9 @@ async def accept_case(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    """Record that the caller accepts this generated case, with optional
+    edits. The case stays in Draft; activation goes through the case
+    lifecycle. 409 if the case already has a disposition."""
     from app.services.rag_review_service import accept_case as _accept
     case = await _accept(db, batch_id, case_id, payload.edits, current_user)
     return {"id": str(case.id), "title": case.title, "status": case.status}
@@ -263,6 +306,7 @@ async def accept_case(
 
 @router.post(
     "/batches/{batch_id}/cases/{case_id}/reject",
+    summary="Reject one generated case",
     status_code=204,
     dependencies=[
         Depends(require_role(UserRole.QA_ENGINEER)),
@@ -276,6 +320,8 @@ async def reject_case(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    """Reject this generated case: it moves to ``rejected``. 409 if the case
+    already has a disposition."""
     from app.services.rag_review_service import reject_case as _reject
     await _reject(db, batch_id, case_id, payload.reason, current_user)
 
@@ -283,12 +329,15 @@ async def reject_case(
 # ── RAG-11: Citations / Traceability ─────────────────────────────────────────
 
 
-@router.get("/cases/{case_id}/citations")
+@router.get("/cases/{case_id}/citations", summary="List the saved citations of a generated case")
 async def get_case_citations(
     case_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    """The citations saved when the case was generated, for members of its
+    project (403 otherwise; 404 for an unknown case). ``is_stale`` is true
+    when the source's content changed after generation."""
     await _require_case_project_access(db, current_user, case_id)
     from sqlalchemy import select
     from app.models.postgres import GenerationCaseSource
@@ -312,7 +361,7 @@ async def get_case_citations(
 # ── RAG-12: Stale cases ──────────────────────────────────────────────────────
 
 
-@router.get("/cases/stale")
+@router.get("/cases/stale", summary="List generated cases whose cited source changed after generation")
 async def list_stale_cases(
     project_id: uuid.UUID = Query(...),
     page: int = Query(1, ge=1),
@@ -320,6 +369,8 @@ async def list_stale_cases(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    """Generated cases of one project whose cited source changed after
+    generation, with the reason. For members of the project."""
     await resolve_project_scope(db, current_user, str(project_id))
     from app.services.rag_staleness_service import get_stale_cases
     items, total = await get_stale_cases(db, project_id, page, size)
@@ -333,6 +384,7 @@ async def list_stale_cases(
 
 @router.post(
     "/cases/{case_id}/dismiss-stale",
+    summary="Clear the stale mark of a generated case",
     status_code=204,
     dependencies=[Depends(require_role(UserRole.QA_ENGINEER))],
 )
@@ -341,6 +393,8 @@ async def dismiss_stale(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    """Clear the stale mark on a generated case after a person has rechecked
+    it against the current source. Needs QA_ENGINEER in the case's project."""
     await _require_case_project_access(db, current_user, case_id)
     from app.services.rag_staleness_service import dismiss_stale as _dismiss
     await _dismiss(db, case_id)

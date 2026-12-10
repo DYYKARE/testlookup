@@ -34768,25 +34768,30 @@
                 "type": "null"
               }
             ],
+            "description": "Optional preferences: `test_type`, `priority`, `count` and `top_k`.",
             "title": "Generation Config"
           },
           "persist": {
             "default": false,
+            "description": "Save the generated cases as Drafts. False returns a preview and saves no case.",
             "title": "Persist",
             "type": "boolean"
           },
           "project_id": {
+            "description": "Project the Drafts are created in.",
             "format": "uuid",
             "title": "Project Id",
             "type": "string"
           },
           "prompt_text": {
             "default": "",
+            "description": "What to generate. May be empty when sources are selected.",
             "maxLength": 10000,
             "title": "Prompt Text",
             "type": "string"
           },
           "source_ids": {
+            "description": "Knowledge sources of this project to ground on. Every id must be a source of the project that is not archived, or the request is refused with 404. Empty generates from the prompt alone, with no citations.",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -34804,11 +34809,13 @@
       "RagGenerateResponse": {
         "properties": {
           "batch_id": {
+            "description": "The generation batch recorded for this request.",
             "format": "uuid",
             "title": "Batch Id",
             "type": "string"
           },
           "citations": {
+            "description": "Evidence the model named for a case and that was retrieved for this request, at most five per case. `case_index` is the case's position in `test_cases`.",
             "items": {
               "$ref": "#/components/schemas/CitationSchema"
             },
@@ -34824,9 +34831,11 @@
                 "type": "null"
               }
             ],
+            "description": "How many retrieved requirements a generated case cites. Null without retrieved evidence.",
             "title": "Coverage Summary"
           },
           "created_ids": {
+            "description": "Ids of the Drafts that were saved. Empty when `persist` is false.",
             "items": {
               "type": "string"
             },
@@ -34834,6 +34843,7 @@
             "type": "array"
           },
           "gaps_noted": {
+            "description": "Requirements no generated case cites.",
             "items": {
               "type": "string"
             },
@@ -34841,10 +34851,12 @@
             "type": "array"
           },
           "generation_mode": {
+            "description": "`grounded` when sources were selected; `raw` when only a prompt was sent.",
             "title": "Generation Mode",
             "type": "string"
           },
           "test_cases": {
+            "description": "The generated cases, in the order the model returned them.",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -34866,17 +34878,20 @@
         "properties": {
           "min_score": {
             "default": 0.0,
+            "description": "Lowest relevance score an excerpt may have.",
             "maximum": 1.0,
             "minimum": 0.0,
             "title": "Min Score",
             "type": "number"
           },
           "project_id": {
+            "description": "Project whose knowledge sources are searched.",
             "format": "uuid",
             "title": "Project Id",
             "type": "string"
           },
           "query_text": {
+            "description": "Text to find evidence for.",
             "maxLength": 5000,
             "minLength": 1,
             "title": "Query Text",
@@ -34895,10 +34910,12 @@
                 "type": "null"
               }
             ],
+            "description": "Knowledge sources of this project to search. Every id must be a source of the project that is not archived, or the request is refused with 404. Omit to search all of them.",
             "title": "Source Ids"
           },
           "top_k": {
             "default": 10,
+            "description": "Most excerpts to return.",
             "maximum": 50.0,
             "minimum": 1.0,
             "title": "Top K",
@@ -34940,7 +34957,7 @@
             "type": "boolean"
           },
           "feature_flag": {
-            "default": "KNOWLEDGE_RAG_ENABLED",
+            "default": "knowledge_rag",
             "title": "Feature Flag",
             "type": "string"
           },
@@ -39011,14 +39028,17 @@
       "RunAdvisoryDenominators": {
         "properties": {
           "baseline_tests": {
+            "description": "Baseline results in scope.",
             "title": "Baseline Tests",
             "type": "integer"
           },
           "matched_tests": {
+            "description": "Tests with the same fingerprint and the same suite in both runs.",
             "title": "Matched Tests",
             "type": "integer"
           },
           "target_tests": {
+            "description": "Target results in scope.",
             "title": "Target Tests",
             "type": "integer"
           }
@@ -39041,7 +39061,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Counts behind the comparison; null when the state is `insufficient`."
           },
           "reason": {
             "anyOf": [
@@ -39071,12 +39092,14 @@
                 "type": "null"
               }
             ],
+            "description": "Why the pair could not be compared; set only when the state is `insufficient`.",
             "title": "Reason"
           },
           "scope": {
             "$ref": "#/components/schemas/RunAdvisoryScope"
           },
           "signals": {
+            "description": "At most 50 signals, sorted by kind, suite and source id.",
             "items": {
               "$ref": "#/components/schemas/RunAdvisorySignal"
             },
@@ -39084,6 +39107,7 @@
             "type": "array"
           },
           "state": {
+            "description": "`ready` (signals found), `no_signals`, or `insufficient` (the pair could not be compared).",
             "enum": [
               "ready",
               "no_signals",
@@ -39094,6 +39118,7 @@
           },
           "total_signals": {
             "default": 0,
+            "description": "Signals found before the 50-signal cap.",
             "title": "Total Signals",
             "type": "integer"
           }
@@ -39117,6 +39142,7 @@
                 "type": "null"
               }
             ],
+            "description": "The baseline run's commit when it was recorded as a full 40- or 64-character hexadecimal SHA, in lower case; otherwise null. Always null when the state is `insufficient`.",
             "title": "Baseline Commit Sha"
           },
           "baseline_run_id": {
@@ -39129,6 +39155,7 @@
                 "type": "null"
               }
             ],
+            "description": "Baseline run (`left`); null when it was omitted.",
             "title": "Baseline Run Id"
           },
           "branch": {
@@ -39140,6 +39167,7 @@
                 "type": "null"
               }
             ],
+            "description": "Branch shared by both runs; null until they are known to match.",
             "title": "Branch"
           },
           "environment": {
@@ -39151,6 +39179,7 @@
                 "type": "null"
               }
             ],
+            "description": "Environment shared by both runs; null until they are known to match.",
             "title": "Environment"
           },
           "project_id": {
@@ -39163,6 +39192,7 @@
                 "type": "null"
               }
             ],
+            "description": "Project of both runs; null until the runs are known to share one.",
             "title": "Project Id"
           },
           "suite_name": {
@@ -39174,6 +39204,7 @@
                 "type": "null"
               }
             ],
+            "description": "The requested suite scope; null for a whole-run comparison.",
             "title": "Suite Name"
           },
           "target_commit_sha": {
@@ -39186,9 +39217,11 @@
                 "type": "null"
               }
             ],
+            "description": "The target run's commit when it was recorded as a full 40- or 64-character hexadecimal SHA, in lower case; otherwise null. Always null when the state is `insufficient`.",
             "title": "Target Commit Sha"
           },
           "target_run_id": {
+            "description": "Target run (`right`).",
             "format": "uuid",
             "title": "Target Run Id",
             "type": "string"
@@ -39205,6 +39238,7 @@
         "properties": {
           "affected_tests": {
             "default": 1,
+            "description": "Baseline tests covered by the signal; more than 1 only for `missing_suite`.",
             "title": "Affected Tests",
             "type": "integer"
           },
@@ -39223,6 +39257,7 @@
                 "type": "null"
               }
             ],
+            "description": "Recorded status in the baseline run; null without a result there.",
             "title": "Baseline Status"
           },
           "baseline_test_id": {
@@ -39235,6 +39270,7 @@
                 "type": "null"
               }
             ],
+            "description": "Result id in the baseline run; null when the test has no result there. For `missing_suite` it is one sample result.",
             "title": "Baseline Test Id"
           },
           "kind": {
@@ -39260,6 +39296,7 @@
                 "type": "null"
               }
             ],
+            "description": "When the quarantine or retirement event was recorded; null for execution signals.",
             "title": "Observed At"
           },
           "retry_count": {
@@ -39271,14 +39308,17 @@
                 "type": "null"
               }
             ],
+            "description": "Retries the reporter recorded; set only for `retry_to_pass`.",
             "title": "Retry Count"
           },
           "source_id": {
+            "description": "Id of the record the signal rests on: a test result, the quarantine request (`quarantine_approved`) or the audit record (`quarantine_released`, `inventory_retired`).",
             "format": "uuid",
             "title": "Source Id",
             "type": "string"
           },
           "suite_name": {
+            "description": "Suite of the result the signal is anchored on.",
             "title": "Suite Name",
             "type": "string"
           },
@@ -39297,6 +39337,7 @@
                 "type": "null"
               }
             ],
+            "description": "Recorded status in the target run; null without a result there.",
             "title": "Target Status"
           },
           "target_test_id": {
@@ -39309,6 +39350,7 @@
                 "type": "null"
               }
             ],
+            "description": "Result id in the target run; null when the test has no result there.",
             "title": "Target Test Id"
           }
         },
@@ -52567,6 +52609,7 @@
         "description": "Current observation and historical records, without a generated diagnosis.",
         "properties": {
           "build_number": {
+            "description": "Build number of that run.",
             "title": "Build Number",
             "type": "string"
           },
@@ -52583,6 +52626,7 @@
                 "type": "null"
               }
             ],
+            "description": "Who set `current_category`. Null when there is no category or the result does not record who set it.",
             "title": "Classification Source"
           },
           "current_category": {
@@ -52593,9 +52637,11 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Category recorded on the test result. Null when none is recorded or it is UNKNOWN."
           },
           "history_status": {
+            "description": "`available`: sources were found and every category agrees, `current_category` included when set. `conflicting`: the categories differ. `insufficient`: no source was found. `unavailable`: the history could not be read and `sources` is empty.",
             "enum": [
               "available",
               "insufficient",
@@ -52606,11 +52652,13 @@
             "type": "string"
           },
           "run_id": {
+            "description": "Run of the requested test result.",
             "format": "uuid",
             "title": "Run Id",
             "type": "string"
           },
           "sources": {
+            "description": "The newest human correction, if any, then up to three prior analyses, newest run first.",
             "items": {
               "$ref": "#/components/schemas/TriageEvidenceSource"
             },
@@ -52618,9 +52666,11 @@
             "type": "array"
           },
           "status": {
-            "$ref": "#/components/schemas/TestStatus"
+            "$ref": "#/components/schemas/TestStatus",
+            "description": "Status of the test result: FAILED or BROKEN."
           },
           "test_case_id": {
+            "description": "The requested test result.",
             "format": "uuid",
             "title": "Test Case Id",
             "type": "string"
@@ -52643,13 +52693,16 @@
         "description": "A retained source record reachable through an authorized test result.",
         "properties": {
           "build_number": {
+            "description": "Build number of that run.",
             "title": "Build Number",
             "type": "string"
           },
           "category": {
-            "$ref": "#/components/schemas/FailureCategory"
+            "$ref": "#/components/schemas/FailureCategory",
+            "description": "Category the source recorded. Never UNKNOWN."
           },
           "kind": {
+            "description": "`human_correction`: a person's recorded correction. `prior_analysis`: a retained analysis version from an earlier run.",
             "enum": [
               "human_correction",
               "prior_analysis"
@@ -52658,21 +52711,25 @@
             "type": "string"
           },
           "recorded_at": {
+            "description": "When the correction or the analysis version was stored.",
             "format": "date-time",
             "title": "Recorded At",
             "type": "string"
           },
           "run_id": {
+            "description": "Run of the test result the source belongs to.",
             "format": "uuid",
             "title": "Run Id",
             "type": "string"
           },
           "source_id": {
+            "description": "Id of the feedback record (`human_correction`) or of the analysis version (`prior_analysis`).",
             "format": "uuid",
             "title": "Source Id",
             "type": "string"
           },
           "test_case_id": {
+            "description": "Test result the source belongs to.",
             "format": "uuid",
             "title": "Test Case Id",
             "type": "string"
@@ -53070,6 +53127,7 @@
                 "type": "null"
               }
             ],
+            "description": "When the receipt was recorded; this can be before the upload's bytes were stored.",
             "title": "Accepted At"
           },
           "completed_at": {
@@ -53082,6 +53140,7 @@
                 "type": "null"
               }
             ],
+            "description": "When the upload reached succeeded or failed.",
             "title": "Completed At"
           },
           "error": {
@@ -53106,6 +53165,7 @@
                 "type": "null"
               }
             ],
+            "description": "When the queued copy was confirmed stored.",
             "title": "Payload Ready At"
           },
           "payload_state": {
@@ -53122,6 +53182,7 @@
                 "type": "null"
               }
             ],
+            "description": "The queued copy of the upload: reserved (not stored yet), ready (stored) or deleted (removed after processing ended).",
             "title": "Payload State"
           },
           "progress": {
@@ -53160,6 +53221,7 @@
             "title": "Run Id"
           },
           "state": {
+            "description": "pending, parsing, ingesting, succeeded or failed. succeeded and failed are final.",
             "title": "State",
             "type": "string"
           },
@@ -64768,7 +64830,7 @@
     },
     "/api/v1/analyze/{test_case_id}/triage-evidence": {
       "get": {
-        "description": "Keep triage evidence scoped to the same role and project as analysis.",
+        "description": "Return what is already stored about a failed or broken test: its current\nresult and classification, the newest human correction and up to three\nprior analyses of the same test (same fingerprint) in the same project.\nRead-only: it starts no analysis and calls no model.\n\nNeeds QA_ENGINEER or higher and membership of the test's project (403\notherwise). Returns 404 for an unknown test and 422 for a test that is\nnot FAILED or BROKEN. When the history cannot be read the response is\nstill 200, with `history_status` `unavailable` and no sources. The\nresponse is sent with `Cache-Control: private, no-store`.",
         "operationId": "get_triage_evidence_api_v1_analyze__test_case_id__triage_evidence_get",
         "parameters": [
           {
@@ -64825,7 +64887,7 @@
             "JWT": []
           }
         ],
-        "summary": "Review retained evidence for a failed test without running analysis",
+        "summary": "Read stored triage evidence for a failed or broken test (no analysis run)",
         "tags": [
           "AI Analysis"
         ]
@@ -71686,7 +71748,7 @@
         "operationId": "ingest_batch_api_v1_ingest_post",
         "parameters": [
           {
-            "description": "Reuse for identical logical upload retries within receipt retention.",
+            "description": "Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -71701,7 +71763,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Reuse for identical logical upload retries within receipt retention.",
+              "description": "Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept.",
               "title": "Idempotency-Key"
             }
           },
@@ -71757,7 +71819,7 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, processing may still start: poll the existing upload before resubmitting.",
+            "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, the upload was recorded and processing may still start: poll that upload, or repeat the identical request with the same Idempotency-Key. Do not send it as a new upload. Without those headers nothing was recorded.",
             "headers": {
               "Location": {
                 "description": "Existing upload status URL, when dispatch is unconfirmed",
@@ -71797,7 +71859,7 @@
         "operationId": "ingest_file_api_v1_ingest_file_post",
         "parameters": [
           {
-            "description": "Reuse for identical logical upload retries within receipt retention.",
+            "description": "Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -71812,7 +71874,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Reuse for identical logical upload retries within receipt retention.",
+              "description": "Optional. Repeat the identical request with the same key to get the first upload's task_id and run_id back instead of a second run. The same key with different content or metadata answers 409. Remembered while the upload's receipt is kept.",
               "title": "Idempotency-Key"
             }
           },
@@ -71868,7 +71930,7 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, processing may still start: poll the existing upload before resubmitting.",
+            "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, the upload was recorded and processing may still start: poll that upload, or repeat the identical request with the same Idempotency-Key. Do not send it as a new upload. Without those headers nothing was recorded.",
             "headers": {
               "Location": {
                 "description": "Existing upload status URL, when dispatch is unconfirmed",
@@ -71904,7 +71966,7 @@
     },
     "/api/v1/ingest/uploads/{task_id}": {
       "get": {
-        "description": "Return the async parse/ingest status for an upload task.\n\nProject-scoped: 404 if unknown/expired, 403 if the caller can't access the\nrun's project (so a leaked/guessed task_id can't reveal another tenant's\nrun).",
+        "description": "Return the receipt of a file upload or a JSON batch.\n\n`state` is pending, parsing, ingesting, succeeded or failed; the last two are\nfinal. `payload_state` and the three timestamps are null for a task queued\nbefore upload receipts existed.\n\nAny member of the receipt's project may read it. 404: unknown or expired.\n403: not a member, or a key bound to another project (so a leaked or guessed\ntask_id cannot reveal another tenant's run). Revoking the key that sent the\nupload does not remove the receipt.",
         "operationId": "get_upload_status_api_v1_ingest_uploads__task_id__get",
         "parameters": [
           {
@@ -71960,7 +72022,7 @@
             "JWT": []
           }
         ],
-        "summary": "Poll the status of an uploaded report's async processing",
+        "summary": "Read an upload's receipt: the processing status of a file upload or JSON batch",
         "tags": [
           "Ingest"
         ]
@@ -72082,7 +72144,7 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, processing may still start: poll the existing upload before resubmitting.",
+            "description": "Upload admission or queue confirmation unavailable. If Location and X-Upload-Task-ID are present, the upload was recorded and processing may still start: poll that upload, or repeat the identical request with the same Idempotency-Key. Do not send it as a new upload. Without those headers nothing was recorded.",
             "headers": {
               "Location": {
                 "description": "Existing upload status URL, when dispatch is unconfirmed",
@@ -73044,6 +73106,7 @@
     },
     "/api/v1/knowledge-sources/connectors/test": {
       "post": {
+        "description": "Test the deployment's connector for one source type.\n\nNeeds QA Engineer or higher and Knowledge RAG enabled for at least one\nproject. While `AI_OFFLINE_MODE` is on, `jira_issue`, `jira_epic` and\n`confluence_page` answer `success=false` with `error=\"offline_mode\"` before\nany credential is read or call is made, and a URL type answers that URL\nfetches are disabled in offline mode. `uploaded_document` probes the\nconfigured document storage and answers `storage_unavailable` or\n`storage_timeout` when the probe fails.",
         "operationId": "test_connector_api_v1_knowledge_sources_connectors_test_post",
         "parameters": [
           {
@@ -73100,7 +73163,7 @@
             "JWT": []
           }
         ],
-        "summary": "Test Connector",
+        "summary": "Test the deployment's connector for one knowledge source type",
         "tags": [
           "Knowledge Sources"
         ]
@@ -90494,7 +90557,7 @@
     },
     "/api/v1/releases/{release_id}/gate/evidence": {
       "get": {
-        "description": "Read advisory evidence for the specified release and build scope.",
+        "description": "Compare the release's stored gate decision with the runs it names, for one build.\n\nRead-only: it does not evaluate the gate and records no decision. Any member of\nthe release's project may call it. 404: the release does not exist. 409:\n`project_id` is not the release's project.\n\n`status` is `never_evaluated` (no stored decision; `decision` is null), `insufficient`\n(the stored verdict is NOT_EVALUATED, or the decision names no usable run set),\n`review_required` (`issues` lists what does not match) or `observed_match`. Each entry of\n`suites` has a `status` of `observed`, `missing`, `unknown`, `skipped_or_quarantined` or `unmeasured`.",
         "operationId": "get_release_advisory_evidence_api_v1_releases__release_id__gate_evidence_get",
         "parameters": [
           {
@@ -90508,30 +90571,36 @@
             }
           },
           {
+            "description": "The project that owns the release. Another project answers 409.",
             "in": "query",
             "name": "project_id",
             "required": true,
             "schema": {
+              "description": "The project that owns the release. Another project answers 409.",
               "format": "uuid",
               "title": "Project Id",
               "type": "string"
             }
           },
           {
+            "description": "The build's full Git commit hash: 40 or 64 hexadecimal characters. Case is ignored.",
             "in": "query",
             "name": "commit",
             "required": true,
             "schema": {
+              "description": "The build's full Git commit hash: 40 or 64 hexadecimal characters. Case is ignored.",
               "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
               "title": "Commit",
               "type": "string"
             }
           },
           {
+            "description": "The execution environment the runs recorded. Compared exactly, case included.",
             "in": "query",
             "name": "environment",
             "required": true,
             "schema": {
+              "description": "The execution environment the runs recorded. Compared exactly, case included.",
               "maxLength": 100,
               "minLength": 1,
               "pattern": "\\S",
@@ -90540,10 +90609,12 @@
             }
           },
           {
+            "description": "A suite the build is expected to have run. Repeat it for each suite (1 to 100).",
             "in": "query",
             "name": "suite",
             "required": true,
             "schema": {
+              "description": "A suite the build is expected to have run. Repeat it for each suite (1 to 100).",
               "items": {
                 "maxLength": 500,
                 "minLength": 1,
@@ -90557,10 +90628,12 @@
             }
           },
           {
+            "description": "How old the decision and its runs may be, in hours (1 to 8760).",
             "in": "query",
             "name": "max_age_hours",
             "required": true,
             "schema": {
+              "description": "How old the decision and its runs may be, in hours (1 to 8760).",
               "maximum": 8760,
               "minimum": 1,
               "title": "Max Age Hours",
@@ -90595,7 +90668,7 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "schema_version, release_id, project_id, expected, decision, observation_source, issues, matching_run_ids, suites and status"
           },
           "422": {
             "content": {
@@ -90613,7 +90686,7 @@
             "JWT": []
           }
         ],
-        "summary": "Get Release Advisory Evidence",
+        "summary": "Read advisory evidence for a release's stored gate decision",
         "tags": [
           "Releases"
         ]
@@ -93600,20 +93673,23 @@
     },
     "/api/v1/runs/compare/advisory": {
       "get": {
-        "description": "Read exact-identity execution and recorded lifecycle evidence for two runs.",
+        "description": "Compare the stored results of a baseline run and a target run.\n\nTests are matched by exact fingerprint within each suite. Quarantine\napprovals, quarantine releases and confirmed catalog retirements recorded\nafter the baseline finished and up to the target's finish are added. The\ncaller needs access to the project of each run (403 otherwise); an unknown\nrun id is 404. Nothing is written and no model is called. The response is\nsent with `Cache-Control: private, no-store`.\n\n`state` is `ready` (signals found), `no_signals` or `insufficient`.\n`insufficient` carries one `reason` and no signals or denominators. Each run\nmay hold at most 5,000 results. At most 50 signals are returned;\n`total_signals` is the full count.",
         "operationId": "compare_run_advisory_api_v1_runs_compare_advisory_get",
         "parameters": [
           {
+            "description": "Target run: the later of the two runs.",
             "in": "query",
             "name": "right",
             "required": true,
             "schema": {
+              "description": "Target run: the later of the two runs.",
               "format": "uuid",
               "title": "Right",
               "type": "string"
             }
           },
           {
+            "description": "Baseline run. When omitted, the answer is `insufficient` with reason `baseline_required`.",
             "in": "query",
             "name": "left",
             "required": false,
@@ -93627,10 +93703,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Baseline run. When omitted, the answer is `insufficient` with reason `baseline_required`.",
               "title": "Left"
             }
           },
           {
+            "description": "Optional suite scope; matched case-insensitively.",
             "in": "query",
             "name": "suite_name",
             "required": false,
@@ -93644,6 +93722,7 @@
                   "type": "null"
                 }
               ],
+              "description": "Optional suite scope; matched case-insensitively.",
               "title": "Suite Name"
             }
           },
@@ -93691,7 +93770,7 @@
             "JWT": []
           }
         ],
-        "summary": "Compare Run Advisory",
+        "summary": "Read advisory evidence for two runs: skips, missing results, retries and recorded lifecycle changes",
         "tags": [
           "Run Compare"
         ]
@@ -96338,6 +96417,7 @@
     },
     "/api/v1/runs/{run_id}/tests": {
       "get": {
+        "description": "List the run's tests.\n\nOn a run that is still streaming, tests that are in the live buffer and have\nno stored row yet follow the stored rows, and `total` and `pages` count both.\nThe `status` and `suite` filters apply to both.",
         "operationId": "list_test_cases_api_v1_runs__run_id__tests_get",
         "parameters": [
           {
@@ -96455,7 +96535,7 @@
             "JWT": []
           }
         ],
-        "summary": "List Test Cases",
+        "summary": "List a run's tests",
         "tags": [
           "Test Runs"
         ]
@@ -104207,6 +104287,7 @@
     },
     "/api/v1/test-management/batches/{batch_id}": {
       "get": {
+        "description": "One generation batch: its mode, status, model, coverage score and the\ncounts of generated, accepted and rejected cases. For members of its\nproject.",
         "operationId": "get_batch_api_v1_test_management_batches__batch_id__get",
         "parameters": [
           {
@@ -104263,7 +104344,7 @@
             "JWT": []
           }
         ],
-        "summary": "Get Batch",
+        "summary": "Read one generation batch",
         "tags": [
           "RAG Generation"
         ]
@@ -104271,6 +104352,7 @@
     },
     "/api/v1/test-management/batches/{batch_id}/accept": {
       "post": {
+        "description": "Record that the caller accepts several generated cases of one batch.\nEach case stays in Draft; activation goes through the case lifecycle.\nNeeds QA_ENGINEER and access to the batch's project.",
         "operationId": "batch_accept_api_v1_test_management_batches__batch_id__accept_post",
         "parameters": [
           {
@@ -104335,7 +104417,7 @@
             "JWT": []
           }
         ],
-        "summary": "Batch Accept",
+        "summary": "Accept several generated cases of one batch; they stay Drafts",
         "tags": [
           "RAG Generation"
         ]
@@ -104343,6 +104425,7 @@
     },
     "/api/v1/test-management/batches/{batch_id}/cases/{case_id}/accept": {
       "post": {
+        "description": "Record that the caller accepts this generated case, with optional\nedits. The case stays in Draft; activation goes through the case\nlifecycle. 409 if the case already has a disposition.",
         "operationId": "accept_case_api_v1_test_management_batches__batch_id__cases__case_id__accept_post",
         "parameters": [
           {
@@ -104417,7 +104500,7 @@
             "JWT": []
           }
         ],
-        "summary": "Accept Case",
+        "summary": "Accept one generated case; it stays a Draft",
         "tags": [
           "RAG Generation"
         ]
@@ -104425,6 +104508,7 @@
     },
     "/api/v1/test-management/batches/{batch_id}/cases/{case_id}/reject": {
       "post": {
+        "description": "Reject this generated case: it moves to ``rejected``. 409 if the case\nalready has a disposition.",
         "operationId": "reject_case_api_v1_test_management_batches__batch_id__cases__case_id__reject_post",
         "parameters": [
           {
@@ -104494,7 +104578,7 @@
             "JWT": []
           }
         ],
-        "summary": "Reject Case",
+        "summary": "Reject one generated case",
         "tags": [
           "RAG Generation"
         ]
@@ -104502,6 +104586,7 @@
     },
     "/api/v1/test-management/batches/{batch_id}/coverage": {
       "get": {
+        "description": "Requirement coverage recorded for one generation batch, for members of\nits project. A requirement is ``covered`` only when a distinct generated\ncase carries a validated citation to it; ``proposed`` means the citing\ncandidates were not saved, and ``uncovered`` has no such citation.",
         "operationId": "get_batch_coverage_api_v1_test_management_batches__batch_id__coverage_get",
         "parameters": [
           {
@@ -104562,7 +104647,7 @@
             "JWT": []
           }
         ],
-        "summary": "Get Batch Coverage",
+        "summary": "List the requirement coverage of one generation batch",
         "tags": [
           "RAG Generation"
         ]
@@ -105758,6 +105843,7 @@
     },
     "/api/v1/test-management/cases/rag-generate": {
       "post": {
+        "description": "Generate test cases from the selected knowledge sources.\n\nNeeds QA_ENGINEER and membership of ``project_id`` (403 otherwise). With\n``persist`` true every returned case is saved as a Draft, with the\ncitations the model gave that match retrieved evidence. With it false no\ncase is saved; the generation batch is still recorded.\n\n404: a selected source is archived, missing or in another project.\n409: the selected sources returned no usable evidence.\n503: ``knowledge_rag`` is off for the project, or retrieval or the model\nis unavailable or timed out. Nothing is saved on any refusal. The flag is\nread once, on admission: a request admitted before it is turned off\ncompletes.",
         "operationId": "rag_generate_api_v1_test_management_cases_rag_generate_post",
         "parameters": [
           {
@@ -105814,7 +105900,7 @@
             "JWT": []
           }
         ],
-        "summary": "Rag Generate",
+        "summary": "Generate Draft test cases from the project's synced knowledge sources",
         "tags": [
           "RAG Generation"
         ]
@@ -105822,6 +105908,7 @@
     },
     "/api/v1/test-management/cases/rag-retrieve": {
       "post": {
+        "description": "Preview the evidence a grounded generation would use. No model call.\n\nNeeds QA_ENGINEER and membership of ``project_id`` (403 otherwise). 404\nwhen a selected source is archived, missing or in another project. 503\nwhen the knowledge index times out or is unreachable. Returns no chunks\nwhile ``knowledge_rag`` is off for the project.",
         "operationId": "rag_retrieve_api_v1_test_management_cases_rag_retrieve_post",
         "parameters": [
           {
@@ -105878,7 +105965,7 @@
             "JWT": []
           }
         ],
-        "summary": "Rag Retrieve",
+        "summary": "Preview the evidence a grounded generation would use (no model call, nothing saved)",
         "tags": [
           "RAG Generation"
         ]
@@ -105886,6 +105973,7 @@
     },
     "/api/v1/test-management/cases/stale": {
       "get": {
+        "description": "Generated cases of one project whose cited source changed after\ngeneration, with the reason. For members of the project.",
         "operationId": "list_stale_cases_api_v1_test_management_cases_stale_get",
         "parameters": [
           {
@@ -105963,7 +106051,7 @@
             "JWT": []
           }
         ],
-        "summary": "List Stale Cases",
+        "summary": "List generated cases whose cited source changed after generation",
         "tags": [
           "RAG Generation"
         ]
@@ -106311,6 +106399,7 @@
     },
     "/api/v1/test-management/cases/{case_id}/citations": {
       "get": {
+        "description": "The citations saved when the case was generated, for members of its\nproject (403 otherwise; 404 for an unknown case). ``is_stale`` is true\nwhen the source's content changed after generation.",
         "operationId": "get_case_citations_api_v1_test_management_cases__case_id__citations_get",
         "parameters": [
           {
@@ -106365,7 +106454,7 @@
             "JWT": []
           }
         ],
-        "summary": "Get Case Citations",
+        "summary": "List the saved citations of a generated case",
         "tags": [
           "RAG Generation"
         ]
@@ -106513,6 +106602,7 @@
     },
     "/api/v1/test-management/cases/{case_id}/dismiss-stale": {
       "post": {
+        "description": "Clear the stale mark on a generated case after a person has rechecked\nit against the current source. Needs QA_ENGINEER in the case's project.",
         "operationId": "dismiss_stale_api_v1_test_management_cases__case_id__dismiss_stale_post",
         "parameters": [
           {
@@ -106562,7 +106652,7 @@
             "JWT": []
           }
         ],
-        "summary": "Dismiss Stale",
+        "summary": "Clear the stale mark of a generated case",
         "tags": [
           "RAG Generation"
         ]

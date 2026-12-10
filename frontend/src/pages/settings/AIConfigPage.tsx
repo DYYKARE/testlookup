@@ -784,8 +784,8 @@ export default function AIConfigPage() {
                   <span className="ml-2 text-2xs font-medium px-1.5 py-0.5 rounded bg-[var(--color-bg-hover)]/20 text-[var(--color-text-secondary)]">Disabled</span>
                 )}
                 <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                  When enabled, the &quot;Knowledge Generation&quot; tab appears in Test Management,
-                  allowing QA engineers to generate test cases grounded in synced requirement sources.
+                  When enabled, QA engineers can generate test cases from synced requirement sources
+                  under Test cases &gt; More &gt; Knowledge. Feature flags can limit it to listed projects.
                 </p>
               </div>
             </label>

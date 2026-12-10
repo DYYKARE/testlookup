@@ -74,6 +74,32 @@ Design points worth preserving:
   retraining. Actual retraining from accumulated `AIFeedback` (the
   `build_dataset_from_feedback` path) is a deliberate, separate step.
 
+### Reading the loop without running it (`services/triage_evidence_service.py`)
+
+`GET /api/v1/analyze/{test_case_id}/triage-evidence` shows a reviewer what is
+already stored for one failed or broken test. It runs SELECTs only: no engine,
+no cache lookup, no write.
+
+- **Scope** — the same guard as analysis: `QA_ENGINEER`, plus membership of the
+  test's project through `resolve_authorized_test_case`. History is matched on
+  the exact `test_fingerprint` inside that project.
+- **Current result** — the run, build, status and `test_cases.failure_category`,
+  with `failure_category_source` reported as `human`, `analysis` or null.
+  `UNKNOWN` is reported as no category.
+- **Human correction** — the newest `AIFeedback` row rated INCORRECT with a
+  corrected category and source `manual` or `category_correction`. One row at
+  most. Its comment and corrected root cause are not returned.
+- **Prior analyses** — up to `MAX_PRIOR_ANALYSES` (3) `ai_analysis_versions`
+  rows from runs created before this one, with trigger `pipeline` or
+  `manual_analyze`. Versions whose `analysis_mode` is `human_corrected` are
+  left out, so a replayed correction is not counted twice.
+- **`history_status`** — `insufficient` (no source, or no fingerprint),
+  `available` (one category across the sources and the current result),
+  `conflicting` (more than one) or `unavailable` (the history query failed;
+  the current result is still returned with HTTP 200).
+
+The response is sent with `Cache-Control: private, no-store`.
+
 ## 3. Evidence grading (`agents/log_intelligence_agent.py`)
 
 The AIQ-P3 confidence aggregation weighs each piece of evidence by `strength`

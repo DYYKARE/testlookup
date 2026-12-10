@@ -38,7 +38,7 @@ The generated [endpoint index](../reference/api-index.md), [data dictionary](../
 
 | Domain | Main services/entrypoints | State/consumers |
 |---|---|---|
-| Ingestion | `ingestion`, `ingestion_pipeline`, format parsers, `safe_archive`, `upload_status` | TestRun/TestCase/history, Mongo evidence, upload Redis records |
+| Ingestion | `ingestion`, `ingestion_pipeline`, format parsers, `safe_archive`, `upload_receipts`, `upload_status` | TestRun/TestCase/history, Mongo evidence, upload receipts (PostgreSQL), legacy upload Redis records |
 | Live | `stream_service`, `ws_event_ingest`, `live_session_drainer`, `live_run_recovery_service` | Redis stream/session → persistent run → UI fan-out |
 | Intelligence | `analysis_router`, `rules_engine`, `ml`, `training`, `run_intelligence_service` | AIAnalysis, summaries, pipeline provenance |
 | Agent governance | `agent_catalog`, `agent_config_resolver`, `agent_planner`, `workflow_definition_service`, `action_policy` | Config versions, invocation/pipeline/stage/action ledgers |

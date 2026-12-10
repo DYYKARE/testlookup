@@ -109,8 +109,10 @@ The connection also has its own row on [Settings and administration](/docs/admin
 | 401 | Bad or missing credential | Check the `X-API-Key` header |
 | 403 | Authenticated, not authorised | Check project membership and role |
 | 404 | Not found or not visible to you | Check the id and project scope |
+| 409 | Conflict: an upload's `Idempotency-Key` was reused with different content, or the run was deleted | Use a new key, or a new build number |
 | 422 | Validation failed | Read the response body; it names the field |
 | 429 | Too many requests | Wait the `Retry-After` seconds, then retry |
+| 503 | Busy, or the upload queue did not confirm | With an `X-Upload-Task-ID` header, poll `/api/v1/ingest/uploads/<task_id>` and do not upload again; otherwise retry later |
 
 ## Related
 
