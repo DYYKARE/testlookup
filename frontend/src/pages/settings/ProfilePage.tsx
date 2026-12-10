@@ -405,11 +405,11 @@ export default function ProfilePage() {
       {/* ── Two-Factor Authentication ─────────────────────────────────────── */}
       <MfaSecuritySection />
 
-      {/* ── Where you're signed in: listed on request, one session ended at a time ── */}
-      <MySessionsCard />
-
       {/* ── Your data (W31 STRAT-12): my own export; erasure is an administrator's step ── */}
       <MyDataCard loadError={myExportsError} latest={newestExport(myExports)} onChanged={refreshMyExports} />
+
+      {/* ── Where you're signed in: listed on request, one session ended at a time ── */}
+      <MySessionsCard />
     </div>
   )
 }
