@@ -103,9 +103,13 @@ environment can.
   [identity event retention](docs/operations/identity-event-retention.md).
   The settings audit log is never purged. AI analysis history is capped per run
   and per test, and agent memory expires after 365 days
-  (`AGENT_MEMORY_RETENTION_DAYS`).
+  (`AGENT_MEMORY_RETENTION_DAYS`): an hourly task, for every project whatever
+  its retention policy, stops an expired entry being used and removes its
+  search vector, and 30 days later clears its text. The row itself is kept.
 - **Audit:** administrators can export up to 365 days of audit records as CSV,
-  with redaction applied, and compliance packs are signed.
+  with redaction applied, and compliance packs are signed. One export holds up
+  to 50,000 events; a longer one ends with a `truncated` row and the response
+  says so in `X-Audit-Export-Truncated`.
 - **Access:** roles and project membership limit who sees what.
 - **Secrets:** stored credentials are encrypted with a key derived from
   `APP_SECRET_KEY`, or kept in Vault.

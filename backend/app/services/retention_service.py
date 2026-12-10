@@ -2029,8 +2029,16 @@ async def execute_candidates(
 
     # (4) Postgres run delete — CASCADE covers all 22 direct children plus
     # the second hop via test_cases (zero RESTRICT children).
+    from app.services.release_override_record import (
+        CAUSE_RUN_DELETED,
+        record_overrides_before_run_delete,
+    )
+
     runs_deleted = 0
     for chunk in _chunks(cand.purge_run_ids, _PG_DELETE_CHUNK):
+        # ``release_decisions`` cascades with the run: an overridden decision
+        # is copied to the never-purged audit log first, in this transaction.
+        await record_overrides_before_run_delete(db, cause=CAUSE_RUN_DELETED, run_ids=chunk)
         result = await db.execute(delete(TestRun).where(TestRun.id.in_(chunk)))
         runs_deleted += int(getattr(result, "rowcount", 0) or 0)
 
