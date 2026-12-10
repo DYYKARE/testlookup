@@ -37,7 +37,10 @@ from a `validated` result in suggest mode.
 ```
 
 - **test_globs** — a generated diff may touch ONLY these paths. Anything else is
-  rejected structurally *before* any code runs (`rejected_globs`).
+  rejected structurally *before* any code runs (`rejected_globs`). A diff must
+  also be plain text changes: one that renames, copies or changes the mode of a
+  file, carries a binary section, creates a symbolic link, or whose file headers
+  disagree with each other is rejected the same way, whatever paths it names.
 - **budgets** — `validation_reruns` (M) is the number of sandbox reruns; a fix is
   validated only if **all M pass**. `max_concurrent_open_prs` caps how many
   fixer PRs stay open at once.
@@ -49,12 +52,30 @@ from a `validated` result in suggest mode.
 | type | where it runs | notes |
 |------|---------------|-------|
 | `none` (default) | — | always errors "no runner configured"; never opens a PR |
-| `docker` | the worker | ephemeral container per rerun: shallow clone at ref (scoped token in the clone command only), apply patch, run M times, destroy workspace. CPU/mem/timeout limits, `--network=none` by default, non-root user, all capabilities dropped, no new privileges, read-only root filesystem (the workspace at `/work` and a `/tmp` tmpfs are writable), no secret/DB mounts |
+| `docker` | the worker | acquire a connection-pinned GitHub archive at the ref, apply the patch, and run each of M attempts in a new ephemeral container before destroying the workspace. CPU/memory/time limits, `--network=none` by default, non-root user, all capabilities dropped, no new privileges, read-only root filesystem (the workspace at `/work` and a `/tmp` tmpfs are writable), and no secret/DB mounts |
 | `workflow_dispatch` | GitHub Actions | dispatches a reference workflow on the default branch and polls the run conclusion. The workflow does not receive the patch, so this reruns the test **without** the fix: the attempt is recorded as an error with the reason "baseline only ... fix merit unknown", and no pull request is opened. Use `docker` to have the patch itself run |
 
 For `docker`, set `runner_image` (e.g. `python:3.11`) and `command_template`
 (e.g. `pytest -x {test_selector}`). The selector is passed as a single argv
 element — never interpolated into a shell string.
+
+Network repositories are acquired from the GitHub or GitHub Enterprise tarball
+API. Every request and redirect uses the GitHub integration's connection-pinned
+egress checks. The integration credential is sent only to the configured origin
+over HTTPS; it is not forwarded to cross-origin archive redirects, and HTTPS
+downgrades are refused.
+
+Downloaded archives have compressed-download, total-decoded, entry-count, and
+stored-file-size limits. Extraction accepts one repository root containing only
+regular files, directories, and symlinks that remain inside that root. It rejects
+path traversal, duplicate or colliding paths, sparse files, hard links, special
+devices, embedded `.git` metadata, and oversized extended metadata before the
+workspace is used.
+
+Because network workspaces are archive snapshots, they contain no Git metadata
+or repository history. Validation commands must not depend on `.git`, branches,
+tags, prior commits, or other history. Local fixture repositories may still use
+local Git, with all network Git protocols disabled.
 
 For `workflow_dispatch`, add the reference workflow at
 [`reference/testlookup-fixer-validate.yml`](reference/testlookup-fixer-validate.yml)

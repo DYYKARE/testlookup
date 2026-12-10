@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -152,21 +153,22 @@ ACCEPTED: set[str] = set()
 # the last ten: starlette CVE-2026-54283 / CVE-2026-48818 / CVE-2025-62727 (starlette 1.10.0) and the
 # seven util-linux CVEs (Alpine 3.24 ships util-linux 2.42.3-r1; the nginx stage runs apk upgrade).
 
-# PR #375: the HIGH findings Trivy reported inside the Cypress 16.3.0 binary of the e2e-runner image
-# (CI run 43053849052). Every one is scoped to that binary's directory, never accepted repo-wide.
+# Findings accepted inside the Cypress binary of the e2e-runner image, each scoped to that binary's
+# directory and never accepted repo-wide. The 99 entries triaged against the 16.3.0 binary (PRs #375, #564,
+# #569) went with the move to Cypress 16.5.0. These 44 are what the image scan reported inside the 16.5.0
+# binary on 2026-12-08 (CI run 48145116669): @babel/plugin-transform-modules-systemjs, @graphql-tools/utils,
+# @opentelemetry/propagator-jaeger, ansi-regex, compression, cross-spawn, engine.io, http-proxy-middleware,
+# tar, webpack-dev-middleware, websocket-driver and ws as bundled by Cypress.
 CYPRESS_BUNDLE = {
-    "CVE-2026-44728", "CVE-2026-104852", "CVE-2026-59892", "CVE-2026-34601", "CVE-2026-41672",
-    "CVE-2026-41673", "CVE-2026-41674", "CVE-2026-41675", "CVE-2026-83605", "CVE-2026-83607", "CVE-2026-83608",
-    "CVE-2026-83613", "CVE-2026-83614", "CVE-2026-83615", "CVE-2026-83616", "CVE-2026-83619",
-    "CVE-2026-102282", "CVE-2026-39244", "CVE-2026-77301", "GHSA-8238-w5pm-2374", "GHSA-rcw4-f5rp-g42v",
-    "CVE-2021-3807", "CVE-2026-102990", "CVE-2026-41324", "CVE-2026-44240", "CVE-2026-111181",
-    "CVE-2026-102276", "CVE-2026-102278", "CVE-2026-13149", "CVE-2026-14257", "CVE-2026-69152",
-    "CVE-2024-4068", "CVE-2026-73088", "CVE-2026-73089", "CVE-2026-87776", "CVE-2026-118664", "CVE-2026-40345",
-    "CVE-2026-102599", "CVE-2026-13676", "CVE-2026-16221", "CVE-2026-18446", "CVE-2026-6321", "CVE-2026-6322",
-    "CVE-2026-75975", "CVE-2026-76172", "CVE-2026-84292", "CVE-2026-111755", "CVE-2026-111756",
-    "CVE-2026-116689", "CVE-2025-71329", "CVE-2025-71330", "CVE-2026-69192", "CVE-2026-59869",
-    "CVE-2026-84375", "GHSA-5p4m-2wfm-xmqj", "CVE-2026-112942", "CVE-2026-4800", "CVE-2026-27904",
-    "CVE-2026-4867", "CVE-2026-33671", "CVE-2026-69185", "CVE-2025-59343", "CVE-2026-76844", "CVE-2026-48779",
+    "CVE-2026-44728", "CVE-2026-104852", "CVE-2026-59892", "CVE-2021-3807", "CVE-2026-87776",
+    "CVE-2026-137197", "CVE-2026-137198", "CVE-2026-137199", "CVE-2026-102599", "CVE-2026-137200",
+    "CVE-2026-144306", "CVE-2026-140102", "CVE-2026-140118", "CVE-2026-140119", "CVE-2026-140229",
+    "CVE-2026-140230", "CVE-2026-140231", "CVE-2026-140234", "CVE-2026-140235", "CVE-2026-140236",
+    "CVE-2026-140238", "CVE-2026-140239", "CVE-2026-140240", "CVE-2026-140241", "CVE-2026-140242",
+    "CVE-2026-140244", "CVE-2026-140245", "CVE-2026-140246", "CVE-2026-140247", "CVE-2026-140248",
+    "CVE-2026-140249", "CVE-2026-140250", "CVE-2026-140251", "CVE-2026-140252", "CVE-2026-76844",
+    "CVE-2026-140000", "CVE-2026-140001", "CVE-2026-140002", "CVE-2026-140003", "CVE-2026-140004",
+    "CVE-2026-140005", "CVE-2026-144302", "CVE-2026-144303", "CVE-2026-140009",
 }
 CYPRESS_LOCK = ROOT / "e2e-runner" / "reporters" / "js" / "package-lock.json"
 
@@ -409,6 +411,60 @@ def test_opted_in_signal_evidence_gates_the_release_manifest() -> None:
     jobs = _workflow(RELEASE)["jobs"]
     assert "vars.REQUIRE_RELEASE_SIGNAL_GATE" in jobs["functional-verification"]["with"]["verify_signals"]
     assert "functional-verification" in jobs["promote"]["needs"]
+
+
+def test_manual_release_repeats_attest_every_attempt(tmp_path) -> None:
+    workflow = _workflow(WORKFLOWS / "release-e2e.yml")
+    triggers = workflow.get("on", workflow.get(True))
+    repeat = triggers["workflow_dispatch"]["inputs"]["repeat"]
+    assert repeat["options"] == ["1", "2", "3"]
+    assert repeat["default"] == "1"
+    assert "repeat" not in triggers["workflow_call"]["inputs"]
+    steps = workflow["jobs"]["regression"]["steps"]
+    run = next(step for step in steps if "e2e-runner/release_campaign.py" in step.get("run", ""))
+    attest = next(step for step in steps if step.get("id") == "attest")
+    assert run["env"]["REPEAT"] == attest["env"]["REPEAT"] == "${{ inputs.repeat || '1' }}"
+    assert '--repeat "$REPEAT"' in run["run"]
+
+    manifest_file = tmp_path / "verified" / "release-manifest.json"
+    manifest_file.parent.mkdir()
+    candidate = "a" * 40
+    manifest_file.write_text(json.dumps({"source_sha": candidate}), encoding="utf-8")
+    digest = hashlib.sha256(manifest_file.read_bytes()).hexdigest()
+    release_dir = tmp_path / "release-results"
+    output = tmp_path / "workflow-output"
+    script = attest["run"].splitlines()[1:-1]
+
+    def write_report(directory: Path, verdict: str) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        report = {"manifest_hash": digest, "observed_build": {"revision": candidate}, "verdict": verdict}
+        (directory / "results.json").write_text(json.dumps(report), encoding="utf-8")
+
+    def run_attestation(count: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-c", "\n".join(script)],
+            cwd=tmp_path,
+            env={**os.environ, "VERIFY_SIGNALS": "false", "REPEAT": count, "GITHUB_OUTPUT": str(output)},
+            capture_output=True,
+            text=True,
+        )
+
+    write_report(release_dir, "GO")
+    assert run_attestation("1").returncode == 0
+    assert output.read_text(encoding="utf-8") == f"manifest_sha256={digest}\n"
+    output.unlink()
+
+    first, second = (release_dir / "iterations" / name for name in ("run-01", "run-02"))
+    write_report(first, "NO_GO")
+    write_report(second, "GO")
+    failed = run_attestation("2")
+    assert failed.returncode != 0
+    assert "run-01" in failed.stderr
+    assert not output.exists()
+
+    write_report(first, "GO")
+    assert run_attestation("2").returncode == 0
+    assert output.read_text(encoding="utf-8") == f"manifest_sha256={digest}\n"
 
 
 def test_crane_is_checksum_verified_before_it_runs_with_packages_write() -> None:
@@ -1015,6 +1071,7 @@ _INSTALL_BOOTSTRAP_DOCS = (
     "docs/operations/deploy-compose.md",
 )
 _PUBLIC_DEMO_GUIDE = "docs/operations/public-demo.md"
+_GCP_GUIDE = "docs/operations/deploy-single-vm.md"
 _BASH_BOOTSTRAP_ONLY = pytest.mark.skipif(
     os.name == "nt",
     reason="installer bootstrap behavioral fixture requires /bin/bash and POSIX executable stubs",
@@ -1140,13 +1197,52 @@ def test_install_guides_pin_the_same_bootstrap_in_one_command() -> None:
     public_demo = (ROOT / _PUBLIC_DEMO_GUIDE).read_text(encoding="utf-8")
     assert fetch in public_demo
     assert 'TL_DEMO=1 TL_DIR=/opt/testlookup TL_NO_UP=1 bash -c "$installer"' in public_demo
+    gcp = (ROOT / _GCP_GUIDE).read_text(encoding="utf-8")
+    assert fetch in gcp
+    assert 'TL_GCP_VM=1 TL_NO_UP=1 bash -c "$installer"' in gcp
+
+
+def test_gcp_single_vm_uses_only_the_authenticated_release_stack() -> None:
+    """The production VM path must not regain branch builds or mutable images."""
+    guide = (ROOT / _GCP_GUIDE).read_text(encoding="utf-8")
+    override = (ROOT / "docker-compose.gcp-vm.yml").read_text(encoding="utf-8")
+    installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github/workflows/offline-bundle.yml").read_text(encoding="utf-8")
+
+    assert "TL_GCP_VM=1 TL_NO_UP=1" in guide
+    assert "git clone https://github.com/test-intelligence/testlookup.git" not in guide
+    assert "| Upgrade | `git pull`" not in guide and "--build" not in guide
+    assert "up -d --no-build" in guide
+    assert "docker-compose.release.yml:docker-compose.gcp-vm.yml:docker-compose.images.yml" in guide
+    image_lines = [line.strip() for line in override.splitlines() if line.strip().startswith("image:")]
+    assert len(image_lines) == 16 and set(image_lines) == {"image: !reset null"}
+    build_lines = [line.strip() for line in override.splitlines() if line.strip().startswith("build:")]
+    assert build_lines and set(build_lines) == {"build: !reset null"}
+    assert 'GCP_COMPOSE_FILE="docker-compose.gcp-vm.yml"' in installer
+    assert 'FILES+=("$GCP_COMPOSE_FILE")' in installer
+    assert 'if [ "${TL_GCP_VM:-0}" = "1" ] && ! is_release_tag "$REF"' in installer
+    assert 'manifest_schema="$(manifest_integer "$manifest" schema_version)"' in installer
+    assert '[ "$manifest_schema" = "2" ]' in installer
+    assert 'verify_gcp_compose_merge "$STAGE"' in installer
+    assert '-f "$stage/$IMAGE_OVERRIDE_FILE" --profile "*" config --images)' in installer
+    assert "grep -q '^[[:space:]]*build:'" in installer
+    assert '[[ "$ref" =~ @sha256:[0-9a-f]{64}$ ]]' in installer
+    stage_gate = installer.index('verify_gcp_compose_merge "$STAGE"')
+    install_copy = installer.index('cp "$STAGE/$path" "$path"', stage_gate)
+    deploy = installer.index("$DC $COMPOSE_ARGS $PROFILE_ARGS up $UP_ARGS", install_copy)
+    assert stage_gate < install_copy < deploy
+    assert 'UP_ARGS="$UP_ARGS --no-build"' in installer
+    sums = workflow.split("Installer artifact and checksums", 1)[1].split("done > dist/SHA256SUMS", 1)[0]
+    assert "docker-compose.gcp-vm.yml" in sums
+    assert "dist/testlookup-gcp-vm-v1" in workflow
 
 
 def _write_installer_bootstrap_stubs(directory: Path) -> Path:
     """Provide deterministic gh and Bash boundaries for the documented command.
 
     The gh API stub returns post-`--jq` output: v0.2.0 is a standard eligible
-    release, while v0.3.0 is the first release with signed demo capability.
+    release, v0.3.0 is the first signed demo release, and v0.4.0 is the first
+    release with authenticated GCP single-VM capability.
     """
     bin_dir = directory / "bin"
     bin_dir.mkdir(parents=True)
@@ -1169,6 +1265,9 @@ case "$1:$2" in
       *) exit 90 ;;
     esac
     case "$*" in
+      *'testlookup-gcp-vm-v1'*)
+        [ "$GH_SCENARIO" = no_gcp_candidates ] || printf '%s\n' v0.4.0
+        ;;
       *'testlookup-public-demo-v1'*)
         [ "$GH_SCENARIO" = no_demo_candidates ] || printf '%s\n' v0.3.0
         ;;
@@ -1180,11 +1279,12 @@ case "$1:$2" in
   api:repos/*/releases/tags/*)
     tag=${2##*/}
     case "$tag" in
+      v0.4.0) printf '%s\n' "$tag" ;;
       v0.3.0)
-        case "$*" in *'testlookup-public-demo-v1'*) printf '%s\n' "$tag" ;; esac
+        case "$*" in *'testlookup-gcp-vm-v1'*) : ;; *) printf '%s\n' "$tag" ;; esac
         ;;
       v0.2.0)
-        case "$*" in *'testlookup-public-demo-v1'*) : ;; *) printf '%s\n' "$tag" ;; esac
+        case "$*" in *'testlookup-public-demo-v1'*|*'testlookup-gcp-vm-v1'*) : ;; *) printf '%s\n' "$tag" ;; esac
         ;;
       v0.1.0) : ;; # Existing, but removed by --jq because both assets are absent.
       *) exit 1 ;;
@@ -1201,7 +1301,9 @@ case "$1:$2" in
     mkdir -p "$destination"
     cat > "$destination/install.sh" <<'INSTALLER'
 printf 'bash\tTL_REF=%s\tTESTLOOKUP_VERSION=%s\tTL_PROFILE=%s\t%s\n' \
-  "${TL_REF:-}" "${TESTLOOKUP_VERSION:-}" "${TL_PROFILE:-}" "$*" >> "$GH_LOG"
+  "${TL_REF:-}" "${TESTLOOKUP_VERSION:-}" "${TL_PROFILE:-}" \
+  "TL_GCP_VM=${TL_GCP_VM:-} TL_NO_UP=${TL_NO_UP:-} $*" >> "$GH_LOG"
+mkdir -p "${TL_DIR:-testlookup}"
 INSTALLER
     : > "$destination/testlookup-offline-${tag#v}.intoto.jsonl"
     if [ "$tag" = v0.3.0 ]; then
@@ -1226,6 +1328,29 @@ DEMO_OVERLAY
         digest=$(sha256sum "$destination/$path" | cut -d' ' -f1)
         printf '%s  %s\n' "$digest" "$path" >> "$destination/SHA256SUMS"
       done
+    fi
+    if [ "$tag" = v0.4.0 ]; then
+      cat > "$destination/docker-compose.gcp-vm.yml" <<'GCP_COMPOSE'
+name: testlookup
+services:
+  backend:
+    image: !reset null
+    build: !reset null
+GCP_COMPOSE
+      printf '%s\n' testlookup-gcp-vm-v1 > "$destination/testlookup-gcp-vm-v1"
+      cat > "$destination/release-manifest.json" <<'GCP_MANIFEST'
+{
+  "schema_version": 2
+}
+GCP_MANIFEST
+      : > "$destination/SHA256SUMS"
+      for path in docker-compose.gcp-vm.yml testlookup-gcp-vm-v1; do
+        digest=$(sha256sum "$destination/$path" | cut -d' ' -f1)
+        printf '%s  %s\n' "$digest" "$path" >> "$destination/SHA256SUMS"
+      done
+      if [ "$GH_SCENARIO" = gcp_checksum_failure ]; then
+        printf '%s\n' '# tampered' >> "$destination/docker-compose.gcp-vm.yml"
+      fi
     fi
     ;;
   release:verify-asset)
@@ -1271,6 +1396,8 @@ def _run_documented_installer_bootstrap(
         "TL_BOOTSTRAP_SOURCE": str(_INSTALL_BOOTSTRAP),
     })
     env.pop("TL_PROFILE", None)
+    env.pop("TL_GCP_VM", None)
+    env.pop("TL_NO_UP", None)
     if demo:
         env["TL_DEMO"] = "1"
     else:
@@ -1353,6 +1480,52 @@ def test_demo_bootstrap_rejects_requested_pre_demo_release_before_download(tmp_p
 
 
 @_BASH_BOOTSTRAP_ONLY
+def test_gcp_bootstrap_skips_older_installers_and_stages_capable_release(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "gcp_capable", doc=_GCP_GUIDE
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert 'index("testlookup-gcp-vm-v1")' in commands
+    assert "gh\trelease download v0.4.0" in commands
+    assert "release download v0.3.0" not in commands and "release download v0.2.0" not in commands
+    command_lines = commands.splitlines()
+    for asset in ("SHA256SUMS", "release-manifest.json", "docker-compose.gcp-vm.yml", "testlookup-gcp-vm-v1"):
+        assert any(
+            "gh\trelease verify-asset v0.4.0" in line and f"/{asset} --repo" in line
+            for line in command_lines
+        )
+        assert any("gh\tattestation verify" in line and f"/{asset} " in line for line in command_lines)
+    assert "bash\tTL_REF=v0.4.0\tTESTLOOKUP_VERSION=v0.4.0" in commands
+    assert "TL_GCP_VM=1 TL_NO_UP=1" in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_gcp_bootstrap_rejects_requested_pre_gcp_release_before_download(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "explicit", "v0.3.0", doc=_GCP_GUIDE
+    )
+
+    assert completed.returncode != 0
+    assert "authenticated GCP single-VM assets and checksums" in completed.stderr
+    assert "gh\tapi repos/test-intelligence/testlookup/releases/tags/v0.3.0" in commands
+    assert "release download" not in commands
+    assert "bash\t" not in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
+def test_gcp_bootstrap_stops_before_installer_on_checksum_mismatch(tmp_path: Path) -> None:
+    completed, commands = _run_documented_installer_bootstrap(
+        tmp_path, "gcp_checksum_failure", doc=_GCP_GUIDE
+    )
+
+    assert completed.returncode != 0
+    assert "authenticated checksum mismatch for GCP asset docker-compose.gcp-vm.yml" in completed.stderr
+    assert "release verify-asset v0.4.0" in commands
+    assert "bash\t" not in commands
+
+
+@_BASH_BOOTSTRAP_ONLY
 def test_installer_bootstrap_rejects_unsupported_gh_before_release_selection(tmp_path: Path) -> None:
     completed, commands = _run_documented_installer_bootstrap(tmp_path, "unsupported_gh")
 
@@ -1415,11 +1588,15 @@ def test_the_air_gap_guide_authenticates_the_bundle_before_extraction() -> None:
     must authenticate the tarball before any archive member can be trusted."""
     guide = (ROOT / "user-guide" / "air-gapped-install.md").read_text(encoding="utf-8")
     transfer = guide.split("## 4. Transfer and verify", 1)[1].split("\n---", 1)[0]
-    [command] = _attestation_verify_commands(transfer)
-    assert "--bundle testlookup-offline-X.Y.Z.intoto.jsonl" in command
-    assert command.endswith("--custom-trusted-root /path/to/trusted_root.jsonl &&")
+    commands = _attestation_verify_commands(transfer)
+    assert len(commands) == 2
+    assert commands[0].startswith("gh attestation verify testlookup-offline-X.Y.Z.tar.gz")
+    assert commands[1].startswith("gh attestation verify release-manifest.json")
+    for command in commands:
+        assert "--bundle testlookup-offline-X.Y.Z.intoto.jsonl" in command
+        assert command.endswith("--custom-trusted-root /path/to/trusted_root.jsonl &&")
     block = transfer.split("```bash\n", 1)[1].split("\n```", 1)[0]
-    assert block.split(" &&\n")[1:] == [
+    assert block.split(" &&\n")[-4:] == [
         "sha256sum -c testlookup-offline-X.Y.Z.tar.gz.sha256",
         "tar xzf testlookup-offline-X.Y.Z.tar.gz",
         "cd testlookup-offline-X.Y.Z",
@@ -1457,6 +1634,8 @@ def test_a_release_bundle_run_attaches_signed_provenance() -> None:
         "dist/install.sh",
         "dist/SHA256SUMS",
         "dist/release-manifest.json",
+        "dist/docker-compose.gcp-vm.yml",
+        "dist/testlookup-gcp-vm-v1",
         "dist/docker-compose.demo-images.yml",
         "dist/testlookup-public-demo-v1",
     ]
@@ -1467,6 +1646,8 @@ def test_a_release_bundle_run_attaches_signed_provenance() -> None:
     assert "dist/*.intoto.jsonl" in upload["with"]["path"]
     assert "dist/install.sh" in upload["with"]["path"]
     assert "dist/release-manifest.json" in upload["with"]["path"]
+    assert "dist/docker-compose.gcp-vm.yml" in upload["with"]["path"]
+    assert "dist/testlookup-gcp-vm-v1" in upload["with"]["path"]
     assert "dist/docker-compose.demo-images.yml" in upload["with"]["path"]
     assert "dist/testlookup-public-demo-v1" in upload["with"]["path"]
     installer = next(i for i, s in enumerate(steps) if "git show HEAD:install.sh > dist/install.sh" in s.get("run", ""))
@@ -1510,6 +1691,45 @@ def test_the_online_manifest_contains_only_ci_attested_release_digests() -> None
     assert publish.count("sha256sum") == 2
 
 
+def test_official_airgap_mongodb_keeps_the_release_digest_to_deployment() -> None:
+    """The licence-excluded MongoDB archive stays operator-supplied, but its
+    source and private deployment identities must remain bound to the release."""
+    steps = _workflow(OFFLINE_BUNDLE)["jobs"]["build-bundle"]["steps"]
+    plan = next(s["run"] for s in steps if s.get("name") == "Show the bundle plan")
+    build = next(s["run"] for s in steps if s.get("name") == "Build the offline bundle")
+    check = next(s["run"] for s in steps if s.get("name") == "Check the bundle carries the release's images")
+    builder = (ROOT / "scripts" / "release" / "offline-bundle.sh").read_text(encoding="utf-8")
+    importer = (ROOT / "scripts" / "release" / "import-bundle.sh").read_text(encoding="utf-8")
+    compose = (ROOT / "docker-compose.airgap.yml").read_text(encoding="utf-8")
+    mongo = (ROOT / "k8s" / "overlays" / "openshift-artifactory" / "infra-mongo.yaml").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--release-manifest verified-images/release-manifest.json" in plan
+    assert "--release-manifest verified-images/release-manifest.json" in build
+    assert "cmp verified-images/release-manifest.json bundled-release-manifest.json" in check
+    assert 'if ! mongo_source_ref="$(jq -er' in check
+    assert 'if ! mongo_bundle_ref="$(tar -xzOf' in check
+    assert '"$mongo_bundle_ref" = "$mongo_source_ref"' in check
+    assert "--expected-source-sha \"$GIT_SHA\"" in builder
+    assert "--require-schema-version 2" in builder
+    assert '"external_prerequisite_images": [$EXTERNAL_IMAGE_JSON]' in builder
+    assert "Official bundle contains release-manifest.json but no external-images.list" in importer
+    assert 'destination_ref="${REGISTRY}/${catalogue_name}@${digest}"' in importer
+    assert "if ! observed_source_digest=" in importer
+    assert "if ! skopeo copy --all --preserve-digests" in importer
+    assert "if ! sha256sum -c external-${component}.oci.tar.sha256" in importer
+    assert "if ! skopeo inspect --raw docker://${destination_ref}" in importer
+    assert "TESTLOOKUP_MONGO_IMAGE=${MONGO_IMAGE}" in importer
+    assert 's|newTag: \\"7\\"|digest: ${mongo_destination_digest}|' in importer
+    assert 'OUTPUT_ROOT="${BUNDLE_DIR}.generated"' in importer
+    assert "Generated output must be outside the checksummed bundle tree" in importer
+    assert "for source_tree in base components overlay" in importer
+    assert 'cp -r "$REPO_ROOT/k8s/components/backup"' in builder
+    assert "image: ${TESTLOOKUP_MONGO_IMAGE:?" in compose
+    assert "image: MONGO_SOURCE_IMAGE_PLACEHOLDER" in mongo
+
+
 def test_every_osv_acceptance_says_why_and_expires() -> None:
     """Scorecard Vulnerabilities runs osv-scanner, which honours an
     osv-scanner.toml beside a lockfile. Each accepted finding must say why and
@@ -1540,3 +1760,30 @@ def test_every_osv_acceptance_says_why_and_expires() -> None:
     # The chromadb acceptances rest on this guard; it must exist while they do.
     if ids & {"PYSEC-2026-311", "PYSEC-2026-3813", "PYSEC-2026-3814", "PYSEC-2026-3815"}:
         assert (ROOT / "backend" / "tests" / "regression" / "test_chromadb_server_code_is_never_used.py").is_file()
+
+
+def _holds_credentials(job: dict) -> bool:
+    """A job that can write packages or attestations, mint an OIDC token, or read a deploy secret."""
+    permissions = job.get("permissions") or {}
+    writes = isinstance(permissions, dict) and any(
+        permissions.get(name) == "write" for name in ("packages", "id-token", "attestations", "contents")
+    )
+    return writes or "secrets.KUBE_CONFIG" in yaml.safe_dump(job)
+
+
+def test_credentialed_jobs_do_not_leave_the_checkout_token_on_disk() -> None:
+    """``actions/checkout`` stores its token in ``.git/config`` unless told not to.
+
+    In the job that holds the registry write token and the job that holds the cluster credentials, every
+    later step (and anything a build context copies) could read it. Neither job pushes to git, so both
+    check out with ``persist-credentials: false``. A new credentialed job must do the same.
+    """
+    jobs = _jobs()
+    credentialed = {name: job for name, job in jobs.items() if _holds_credentials(job)}
+    assert {"build-images", "deploy-dev"} <= set(credentialed), sorted(credentialed)
+    for name, job in credentialed.items():
+        checkouts = [step for step in job["steps"] if "actions/checkout@" in str(step.get("uses"))]
+        for step in checkouts:
+            assert (step.get("with") or {}).get("persist-credentials") is False, (
+                f"{name}: a job that holds credentials checks out with persist-credentials: false"
+            )

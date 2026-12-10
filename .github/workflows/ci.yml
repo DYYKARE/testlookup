@@ -214,7 +214,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -237,7 +237,8 @@ jobs:
           e2e-runner/upgrade_test.py e2e-runner/test_release_campaign.py e2e-runner/test_pilot_readiness.py
           e2e-runner/test_fixture_probe.py e2e-runner/test_bootstrap_admin.py
           e2e-runner/test_monitored_ephemeral.py e2e-runner/test_infrastructure_image_mirror.py
-          e2e-runner/test_release_image_copies_spec_imports.py
+          e2e-runner/test_release_image_copies_spec_imports.py e2e-runner/test_worker_barrier.py
+          e2e-runner/test_fixture_server.py
       - name: Build the reporter loaded by the Playwright fixture config
         working-directory: client/js
         run: |
@@ -274,7 +275,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js 26
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # jsdom 30 needs Node ^22.22.2 || ^24.15 || >=26; mermaid 12 needs >=22.12.
           node-version: "26"
@@ -321,7 +322,7 @@ jobs:
       # Node 22 to match the frontend job: jsdom 30 pulls undici 8, which
       # needs >= 22.19.
       - name: Set up Node.js 26
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -369,7 +370,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js 26
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -418,7 +419,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js 26
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -1412,7 +1413,7 @@ jobs:
       # its undici 8 dependency; on Node 20 vitest workers crash at startup with
       # "webidl.util.markAsUncloneable is not a function". Run this job on 22.
       - name: Set up Node.js 26
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -1795,7 +1796,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js 20
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # package.json declares engines node >= 18. This job deliberately tests an
           # old Node, the nearest to that floor that setup-node and npm still serve
@@ -2097,6 +2098,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # This job holds the registry write token and never pushes to git: do not leave
+        # the checkout token in .git/config for later steps (and build contexts) to read.
+        with:
+          persist-credentials: false
 
       - name: Resolve and validate manifest version
         id: manifest-version
@@ -2330,6 +2335,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # This job holds the cluster credentials and never pushes to git: do not leave
+        # the checkout token in .git/config for later steps (and build contexts) to read.
+        with:
+          persist-credentials: false
 
       - name: Set up kubectl
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0

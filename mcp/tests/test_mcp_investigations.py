@@ -27,7 +27,7 @@ class TestInvestigationRegistration:
 
     def test_registered_in_server(self):
         content = (MCP_DIR / "server.py").read_text(encoding="utf-8")
-        assert "investigations.register(mcp)" in content
+        assert "investigations.register(marked_tools)" in content
 
     def test_tools_declared(self):
         content = (MCP_DIR / "tools" / "investigations.py").read_text(encoding="utf-8")

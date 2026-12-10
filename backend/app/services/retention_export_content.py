@@ -246,13 +246,13 @@ _REDACT_MAX_DEPTH = 10
 def redact_tree(value: Any, *, _depth: int = 0) -> Any:
     """Key + pattern redaction of a whole JSON-like tree, with NO truncation.
 
-    The rules are ``redaction_service``'s own (``SENSITIVE_KEYS`` by exact key,
+    The rules are ``redaction_service``'s own (``is_sensitive_key`` by key name,
     normalised like ``redact_dict``; ``redact_text`` on every string), applied
     to EVERY list item: ``redact_dict`` keeps only the first 100 items of a
     list, which would silently cut a ``full`` copy. Past the depth cap the
     subtree is replaced (fail closed), as ``redact_dict`` does.
     """
-    from app.services.redaction_service import REDACTED, SENSITIVE_KEYS, redact_text
+    from app.services.redaction_service import REDACTED, is_sensitive_key, redact_text
 
     if _depth >= _REDACT_MAX_DEPTH:
         return REDACTED
@@ -260,7 +260,7 @@ def redact_tree(value: Any, *, _depth: int = 0) -> Any:
         out: dict[str, Any] = {}
         for key, nested in value.items():
             name = str(key)
-            if name.lower().replace("-", "_") in SENSITIVE_KEYS:
+            if is_sensitive_key(name):
                 out[name] = REDACTED
             else:
                 out[name] = redact_tree(nested, _depth=_depth + 1)

@@ -14,6 +14,7 @@ APP_SETTINGS = {
     "AI_MAX_RETRIES": "0",
     "JIRA_ENABLED": "true",
     "JIRA_DOMAIN": "release-fixture:8443",
+    "INTEGRATION_PRIVATE_ORIGIN_ALLOWLIST_JIRA": "https://release-fixture:8443",
     "JIRA_EMAIL": "release-bot@example.test",
     "JIRA_API_TOKEN": "synthetic-release-fixture-token",
     "JIRA_DEFAULT_PROJECT_KEY": "QA",

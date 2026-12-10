@@ -19,8 +19,16 @@ logger = logging.getLogger(__name__)
 INVITATION_LIFETIME = timedelta(days=7)
 PASSWORD_RESET_LIFETIME = timedelta(minutes=60)
 
-#: Self-service reset requests per mailbox per hour (ADM-02): one address cannot be flooded.
+#: Self-service reset requests per mailbox per hour from one client address (ADM-02).
 FORGOT_PER_EMAIL_PER_HOUR = 3
+#: The same, from every address together: the most mail one mailbox is sent in an hour.
+#: Larger than the per-address limit, so that requests made from elsewhere do not use
+#: up the owner's own.
+FORGOT_PER_EMAIL_TOTAL_PER_HOUR = 10
+#: Unused self-service links that stay valid together. A new request used to spend
+#: every older link, so anyone who knew an address could cancel the link its owner
+#: had just been sent.
+FORGOT_LIVE_LINKS = 3
 
 INVITE_PATH = "/accept-invite"
 RESET_PATH = "/reset-password/confirm"

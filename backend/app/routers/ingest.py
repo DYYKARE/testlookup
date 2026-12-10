@@ -23,7 +23,13 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import ensure_ingest_role, get_api_key_context, get_db, resolve_project_scope
+from app.core.deps import (
+    ensure_ingest_role,
+    ensure_ingest_role_in_project,
+    get_api_key_context,
+    get_db,
+    resolve_project_scope,
+)
 from app.models.postgres import IngestionSource, User
 from app.services.activity.service import ActorRef, record as record_activity
 from app.services.run_tombstone_service import run_is_tombstoned
@@ -275,6 +281,8 @@ async def ingest_batch(
     # could POST test data into ANY project and pollute another tenant's
     # run history / trigger their AI pipeline.
     await resolve_project_scope(db, current_user, str(target_project_id))
+    # ...and holds the ingest role in it: the lower of the instance and project roles decides.
+    await ensure_ingest_role_in_project(db, current_user, target_project_id)
 
     # Re-audit M4. Admission gates, after authorisation on purpose: charging
     # the per-project bucket BEFORE the scope check would let any caller burn
@@ -623,6 +631,8 @@ async def ingest_file(
     # Tenant isolation: non-admin users can only ingest into projects they
     # are members of (raises 403 otherwise).
     await resolve_project_scope(db, current_user, str(target_project_id))
+    # ...and holds the ingest role in it: the lower of the instance and project roles decides.
+    await ensure_ingest_role_in_project(db, current_user, target_project_id)
 
     # Re-audit M4. Admission gates, after authorisation on purpose: charging
     # the per-project bucket BEFORE the scope check would let any caller burn
@@ -844,6 +854,7 @@ async def _authorized_receipt(task_id: str, db: AsyncSession, auth):
     if bound_project_id is not None and bound_project_id != row.project_id:
         raise HTTPException(403, detail="This API key is restricted to a different project")
     await resolve_project_scope(db, current_user, str(row.project_id))
+    await ensure_ingest_role_in_project(db, current_user, row.project_id)
     return row
 
 

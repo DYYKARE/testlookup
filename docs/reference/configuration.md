@@ -69,6 +69,7 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `AGENT_INVOKE_STREAM_TICKET_SECONDS` | `int` | `60` |
 | `WS_MAX_CONNECTIONS_PER_PROJECT` | `int` | `500` |
 | `WS_MAX_TOTAL_CONNECTIONS` | `int` | `5000` |
+| `WS_MAX_PENDING_CONNECTIONS` | `int` | `500` |
 | `WS_BROADCAST_TIMEOUT` | `float` | `5.0` |
 | `INGEST_RATE_LIMIT_PER_MINUTE` | `int` | `200` |
 | `INGEST_EVENT_RATE_LIMIT_PER_MINUTE` | `int` | `20000` |
@@ -195,6 +196,7 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `JWT_ALGORITHM` | `str` | `'HS256'` |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | `int` | `30` |
 | `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | `int` | `7` |
+| `SESSION_ABSOLUTE_LIFETIME_HOURS` | `int` | `Field(default=0, ge=0, le=24 * 365)` |
 | `AUTH_REVOCATION_FAIL_OPEN` | `bool` | `False` |
 | `REGISTRATION_ENABLED` | `bool` | `False` |
 | `DEMO_MODE` | `bool` | `False` |
@@ -251,6 +253,7 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `ML_MODEL_DIR` | `str` | `'models'` |
 | `ML_MODEL_SYNC_ENABLED` | `bool` | `True` |
 | `ML_MODEL_STORE_PREFIX` | `str` | `'ml-models/'` |
+| `ML_MODEL_ALLOW_UNSIGNED` | `bool` | `False` |
 | `ML_MIN_TRAINING_SAMPLES` | `int` | `200` |
 | `ML_RETRAIN_ENABLED` | `bool` | `True` |
 | `ML_ACCURACY_THRESHOLD` | `float` | `0.8` |
@@ -298,9 +301,15 @@ Source declarations only; no `.env` or running secrets are read. Compose/Helm/Ku
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `Optional[str]` | `None` |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | `str` | `''` |
 | `OTEL_LOGS_ROLE` | `Literal['api', 'worker', 'worker-children', 'beat']` | `'api'` |
+| `API_KEY_MAX_LIFETIME_DAYS` | `int` | `Field(default=0, ge=0, le=3650)` |
+| `API_KEY_REQUIRE_SCOPES` | `bool` | `False` |
+| `GOVERNANCE_REQUIRES_INTERACTIVE_SESSION` | `bool` | `False` |
+| `QUARANTINE_APPROVER_MUST_DIFFER` | `bool` | `False` |
+| `KNOWLEDGE_URL_ALLOWLIST_REQUIRED` | `bool` | `False` |
 | `METRICS_ENABLED` | `bool` | `True` |
 | `METRICS_TOKEN` | `str` | `''` |
 | `METRICS_TOKEN_FILE` | `str` | `''` |
 | `API_DOCS_ENABLED` | `bool` | `True` |
+| `SECURITY_BASELINE` | `Literal['off', 'strict']` | `'off'` |
 | `LOG_LEVEL` | `str` | `'INFO'` |
 | `LOG_FORMAT` | `Literal['json', 'text']` | `'json'` |

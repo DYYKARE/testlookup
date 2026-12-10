@@ -162,6 +162,50 @@ KNOWN_LOCAL_FAILURES: dict[str, str] = {
         "p95 latency budget fails only under the full suite's load; passes in "
         "isolation and in CI"
     ),
+    # 2026-12-06: twelve tests that fail on a Windows checkout whatever the
+    # branch (PR #569 touched none of these files). Each fails the same way when
+    # its file runs alone on a quiet machine, and CI's Linux backend job passes
+    # all of them (run 47603502859). Entered as tests, not files: the four
+    # files hold 65 other tests that pass locally and still count.
+    **{
+        f"tests/regression/test_installer_checks_release_checksums.py::{name}": (
+            "install.sh under Git Bash reports a checksum mismatch for the "
+            "fixture's docker-compose.demo-images.yml; passes on Linux CI"
+        )
+        for name in (
+            "test_a_custom_registry_keeps_the_authenticated_digests",
+            "test_a_manifest_without_trusted_provenance_stops_before_installing_or_running",
+            "test_a_release_install_checks_every_file_then_runs",
+            "test_a_release_uses_only_authenticated_digest_refs_for_every_release_service",
+            "test_a_signed_tag_only_tunnel_overlay_stops_before_installing",
+            "test_an_incomplete_signed_image_set_stops_before_installing_or_running",
+            "test_the_default_install_is_the_latest_release_checked_and_pinned",
+            # 2026-12-07: four more in the same file, added on main with the
+            # signed GCP release (1b37017c7). Same failure alone on Windows;
+            # main CI passed them on Linux (run 47903949042).
+            "test_an_ordinary_signed_release_keeps_legacy_manifest_and_checksum_compatibility",
+            "test_gcp_merge_failure_preserves_an_existing_install",
+            "test_gcp_release_rejects_a_pre_schema_two_manifest",
+            "test_gcp_release_requires_and_stages_the_complete_digest_merge",
+        )
+    },
+    "tests/regression/test_fixer_repository_acquisition.py::"
+    "test_archive_preserves_symlink_that_stays_inside_final_root": (
+        "the symlink archive case raises tarfile.StreamError on Windows; "
+        "passes on Linux CI"
+    ),
+    "tests/regression/test_fixer_repository_acquisition.py::"
+    "test_patch_staging_and_git_configuration_are_isolated": (
+        "asserts POSIX mode 0o600; Windows reports 0o666"
+    ),
+    "tests/regression/test_db_pool_metrics.py::"
+    "test_real_multiprocess_totals_keep_worst_process_pressure_and_reap_dead_children": (
+        "the dead child's gauge is not reaped on Windows (checked_out stays 2)"
+    ),
+    "tests/regression/test_fleet_metrics_topology.py::"
+    "test_worker_parent_clears_only_stale_metric_files": (
+        "the stale metric file is not removed on Windows"
+    ),
 }
 
 # Reference files whose local regeneration always differs from CI's. (A route

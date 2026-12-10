@@ -167,9 +167,9 @@ def test_ownership_rules_show_pattern_team_and_service(mcp_request):
     text = mcp_request(_answer(rules), "list_ownership_rules", {"project_id": PROJECT})
 
     assert "?" not in text
-    assert "priority 10 · suite_name `checkout-*` → team **Payments**" in text
-    assert "Service: payments-api" in text and "Contact: #payments" in text
-    assert "path `tests/legacy/**` → team **Platform** (inactive)" in text
+    assert "priority 10 · suite_name <test-output>checkout-*</test-output> → team **Payments**" in text
+    assert "Service: payments-api" in text and "Contact: <test-output>#payments</test-output>" in text
+    assert "path <test-output>tests/legacy/**</test-output> → team **Platform** (inactive)" in text
 
 
 # ── TL-QA-16: "open" defects include the ones in progress ────────────────────

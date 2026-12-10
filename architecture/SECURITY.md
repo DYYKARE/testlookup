@@ -27,8 +27,9 @@
 - **Account lockout** — *shipped 2026-08-05.* N consecutive failed password
   **or** second-factor attempts lock the account for a cooldown. State lives on
   `users` (`failed_login_attempts`, `locked_until`), not in the rate limiter:
-  `main.rate_limit_auth` keeps counters in worker memory and is a per-worker,
-  per-IP ceiling, which cannot express "this account has failed N times across
+  `main.rate_limit_auth` is a per-IP ceiling (its counters are in Redis in
+  production and staging, `RATE_LIMIT_SHARED_STORAGE`, and in worker memory
+  otherwise), which cannot express "this account has failed N times across
   the fleet". Postgres can, is already read on the login path, survives a
   restart, and — unlike a Redis-backed counter — has no fail-open/fail-closed
   dilemma to resolve. It cannot throttle attempts against usernames that do
@@ -271,9 +272,14 @@ The project is the tenancy boundary, enforced at more than one layer:
 - **Queries** — data access is project-scoped in SQL (and fingerprint lookups
   are scoped per project — a global fingerprint index would leak cross-tenant
   test existence).
-- **Vector stores & caches** — ChromaDB collections are created per project;
-  the semantic analysis cache is per-project too (see
-  [AI_QUALITY.md](./AI_QUALITY.md)). Content-addressable caches being
+- **Vector stores & caches** — the semantic analysis cache has a ChromaDB
+  collection per project (see [AI_QUALITY.md](./AI_QUALITY.md)). Two
+  collections are shared by every project: `test_case_search` (semantic
+  search) and `agent_memory_vectors` (agent memory). Each entry carries its
+  `project_id`, every query filters on it, and what a query returns is read
+  again from PostgreSQL with the project in the `WHERE` clause, so a row of
+  another project is not returned even if the vector filter were wrong.
+  Isolation there is by filter, not by a separate store. Content-addressable caches being
   tenant-scoped is an explicit convention: same error text from two customers
   must not share a cache entry.
 - **Rate limiting** — ingest budgets are charged per project, with the project
@@ -388,9 +394,15 @@ it is not. A `PUT` that tries to disable offline mode while the environment
 pins it is refused with **409**, not silently recorded.
 
 For customer-supplied URLs that *are* fetched when integrations are enabled
-(knowledge sources), fetching is restricted by a **domain allowlist**
-(`_validate_url_domain`). Note its scope honestly: it constrains *which hosts*
-may be fetched; combining it with network-level egress policy is the
+(knowledge sources), fetching can be restricted by a **domain allowlist**
+(`_validate_url_domain`). Note its scope honestly. The list is empty on a new
+install and an empty list admits every host, so it restricts nothing until an
+administrator fills it (`PUT /api/v1/knowledge-sources/governance/domain-allowlist`).
+The control that keeps a fetch away from internal addresses is the public-only
+HTTP transport, which applies whatever the list says. The allowlist covers
+knowledge URL sources only: outbound webhooks, Slack and Teams webhooks, OIDC
+endpoints and per-project GitHub or GitLab bases have no allowlist and rely on
+that transport. Combining both with network-level egress policy is the
 recommended posture for hardened deployments.
 
 ## 6. Audit & data hygiene
@@ -595,15 +607,15 @@ Two consequences worth stating plainly:
   accepts unenforced revocation can set `AUTH_REVOCATION_FAIL_OPEN=true`
   and restart; it is environment-only (no in-app toggle), defaults to
   false, and logs an ERROR on every use.
-- **The write path is still best-effort.** `revoke_jti` /
-  `revoke_all_user_tokens` cannot record anything while Redis is down, so
-  a logout or password change issued *during* an outage is not persisted
-  and that token becomes usable again once Redis recovers. They log at
-  ERROR with a metric rather than raising, because `/auth/logout` and
-  `/auth/change-password` must still commit their Postgres work
-  (refresh-family revocation, which is durable). Refresh-token
-  revocation therefore remains the durable half of the mechanism; the
-  access-token half is bounded by `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`.
+- **The write path depends on the environment.** `revoke_jti` /
+  `revoke_all_user_tokens` write to PostgreSQL first and to Redis as a
+  cache. With `APP_ENV` `production` or `staging`, a failed PostgreSQL
+  write raises and the handler answers 503, so a sign-out or password
+  change is never reported as done when it was not recorded. In
+  `development` the failure is logged at ERROR and the call goes on, so a
+  revocation issued during an outage is lost. Refresh-token revocation is
+  in PostgreSQL in every environment; an access token is otherwise bounded
+  by `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` (30 by default).
 
 ## 8. Mapping these properties to control families
 

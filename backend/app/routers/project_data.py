@@ -20,7 +20,8 @@ counted and hashed into a â‰¤ 1 MiB-in-RAM spool, then ONE object) and ``POST â€
 two ``{data_job_id}`` routes answer the SAME 404 for an unknown job, another admin's upload, an export job and
 an under-role caller (``require_project_data_job_access``).
 
-The GETs write nothing (no expiry, no "downloaded" stamp: the janitor is the only expiry path). Every
+The GETs change no job (no expiry, no "downloaded" stamp: the janitor is the only expiry path); a download
+adds one audit row. Every
 route uses the request session; the worker opens its own. Every refusal is ``{code, message}``.
 """
 from __future__ import annotations
@@ -348,10 +349,12 @@ def _download_name(slug: Optional[str], finished_at: Optional[datetime], *, hist
 async def download_project_export(
     data_job_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
     job: ProjectDataJob = Depends(require_project_data_job_access()),
 ) -> StreamingResponse:
     """Stream a succeeded, unexpired export (``Content-Length`` = the stored size). 409 not an export / not
-    ready / failed, 410 expired, 502 when storage cannot give the first byte. Writes NOTHING."""
+    ready / failed, 410 expired, 502 when storage cannot give the first byte. Writes one audit row (who
+    took the archive) before the first byte; the job itself is not changed."""
     from app.db.storage import get_storage_provider
     from app.services.retention_export_service import stream_archive
 
@@ -390,6 +393,10 @@ async def download_project_export(
     }
     if job.bytes is not None:
         headers["Content-Length"] = str(int(job.bytes))
+    from app.services.download_audit import VIA_SESSION, export_download_row  # noqa: PLC0415
+
+    db.add(export_download_row(job, actor=current_user, via=VIA_SESSION))
+    await db.commit()
     _slog.info("project_export_downloaded", job_id=str(job.id), bytes=job.bytes)
     return StreamingResponse(_body(), media_type="application/zip", headers=headers)
 

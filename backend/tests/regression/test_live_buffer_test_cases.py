@@ -34,8 +34,10 @@ What this file pins:
   * Non-``test_result`` events (heartbeats/logs) excluded.
   * Pagination slices the deduped set; ``total`` is the deduped count.
   * Redis-down / malformed JSON degrade to ``None``/skip (never 500).
-  * ``list_run_test_cases`` only fires the fallback when the DB has
-    zero rows, and does so via a Redis read (no Celery dispatch).
+  * ``list_run_test_cases`` replaces the list with the buffer only when
+    the DB has zero rows, and does so via a Redis read (no Celery
+    dispatch). With stored rows it adds the buffered tests that are not
+    stored yet (``test_run_tests_listing_includes_unprojected_rows.py``).
 """
 from __future__ import annotations
 
@@ -273,18 +275,23 @@ async def test_pagination_slices_deduped_set():
 
 
 @pytest.mark.asyncio
-async def test_list_run_test_cases_uses_buffer_only_when_db_empty():
-    """When Postgres returns rows, the live buffer must NOT be consulted —
-    the DB path is authoritative once real rows land."""
+async def test_list_run_test_cases_keeps_stored_rows_when_nothing_is_buffered():
+    """When Postgres returns rows and the buffer holds nothing more, the
+    stored result is returned as it is. (Until 2026-12 the buffer was not read
+    at all once a row was stored, which hid a half-projected run's remaining
+    tests: ``test_run_tests_listing_includes_unprojected_rows.py``.)"""
     import app.services.runs_service as rs
 
     db_rows = ([{"test_name": "real"}], 1, 1)
     with patch.object(rs, "paginate_query", new=AsyncMock(return_value=db_rows)), \
-         patch.object(rs, "_live_buffer_test_cases", new=AsyncMock()) as buf:
+         patch.object(rs, "_live_buffer_rows", new=AsyncMock(return_value=None)) as buf, \
+         patch.object(rs, "_live_buffer_test_cases", new=AsyncMock()) as replaced:
         out = await rs.list_run_test_cases(AsyncMock(), RUN_ID, 1, 50)
 
     assert out == db_rows
-    buf.assert_not_called()
+    buf.assert_awaited_once_with(RUN_ID, None, None)
+    # The whole-list replacement is only for a run with no stored row.
+    replaced.assert_not_called()
 
 
 @pytest.mark.asyncio

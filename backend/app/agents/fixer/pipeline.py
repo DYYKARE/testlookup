@@ -368,6 +368,10 @@ def unsafe_diff_path(path: str) -> Optional[str]:
         return "empty path"
     if "\\" in path:
         return "contains a backslash"
+    if '"' in path or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path):
+        # git ends a header path at a tab and un-escapes a quoted one, so the
+        # text the globs would match is not the file git would write.
+        return "contains a quote or a control character"
     if path.startswith("/"):
         return "absolute path"
     segments = path.split("/")
@@ -380,13 +384,85 @@ def unsafe_diff_path(path: str) -> Optional[str]:
     return None
 
 
+#: Extended-header lines ``git apply`` acts on without any ``---``/``+++`` line:
+#: a rename or copy moves a file, a mode line can turn one into a symlink, and
+#: a binary section writes arbitrary bytes. None of them is a text change to a
+#: test file, and :func:`diff_touched_paths` cannot see the paths they name.
+_HEADER_ONLY_PREFIXES = (
+    "rename from ", "rename to ", "copy from ", "copy to ",
+    "similarity index ", "dissimilarity index ",
+    "old mode ", "new mode ",
+    "GIT binary patch", "Binary files ",
+)
+#: The only file modes a new or deleted test file may carry (never 120000, a symlink).
+_PLAIN_FILE_MODES = frozenset({"100644", "100755"})
+_GIT_HEADER_RE = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
+
+
+def unsupported_patch_constructs(patch: str) -> list[str]:
+    """What in ``patch`` the sandbox's ``git apply`` would act on but the
+    test-glob check and the pull-request writer would not see. Empty when the
+    patch is plain text hunks only.
+
+    The check, the sandbox and the pull request must agree on what a patch
+    changes. They read it three ways (``---``/``+++`` lines; real ``git
+    apply``; a per-file hunk applier), so anything only one of them honours is
+    refused here rather than interpreted: rename / copy / mode-change / binary
+    sections, a ``diff --git`` header whose two paths differ, are quoted, or
+    are not followed by that file's own ``---``/``+++`` pair.
+    """
+    problems: list[str] = []
+    open_header: Optional[str] = None  # a ``diff --git`` path still waiting for its ``+++`` line
+    sources: set[str] = set()
+
+    def _close() -> None:
+        if open_header is not None:
+            problems.append(f"section without a text change: {open_header[:200]}")
+
+    for line in (patch or "").splitlines():
+        if line.startswith("diff --git"):
+            _close()
+            sources = set()
+            m = _GIT_HEADER_RE.match(line)
+            if m is None or m.group(1) != m.group(2):
+                problems.append(f"unsupported diff header: {line[:200]}")
+                open_header = None
+            else:
+                open_header = m.group(1)
+            continue
+        if line.startswith(_HEADER_ONLY_PREFIXES):
+            problems.append(f"unsupported section ({line.split(' ', 2)[0].lower()}): {line[:200]}")
+            continue
+        if line.startswith(("new file mode ", "deleted file mode ")):
+            if line.rsplit(" ", 1)[-1] not in _PLAIN_FILE_MODES:
+                problems.append(f"unsupported file mode: {line[:200]}")
+            continue
+        if open_header is None:
+            continue
+        if line.startswith("--- "):
+            name = line[4:].strip()
+            sources.add(name[2:] if name.startswith("a/") else name)
+        elif line.startswith("+++ "):
+            name = line[4:].strip()
+            target = name[2:] if name.startswith("b/") else name
+            if {target, *sources} - {open_header, "/dev/null"}:
+                problems.append(f"header and file lines disagree: {open_header[:200]}")
+            open_header = None
+    _close()
+    return problems
+
+
 def patch_touches_only_test_globs(
     patch: str, test_globs: list[str],
 ) -> tuple[bool, list[str]]:
     """Return ``(all_test_code, offending_paths)``. A patch that touches ANY
     path not matching a test glob — or that touches nothing — is rejected.
     So is any path :func:`unsafe_diff_path` refuses, before the globs are
-    consulted."""
+    consulted, and any patch :func:`unsupported_patch_constructs` flags (the
+    offending entries then describe the construct, not a path)."""
+    unsupported = unsupported_patch_constructs(patch)
+    if unsupported:
+        return False, unsupported
     paths = diff_touched_paths(patch)
     if not paths:
         return False, []
@@ -547,6 +623,9 @@ async def open_draft_pr(
                 "branch; the patch itself was not run, so no pull request is opened"
             ),
         }
+    unsupported = unsupported_patch_constructs(patch)
+    if unsupported:
+        return {"error": f"patch refused ({unsupported[0][:300]})"}
     file_diffs = split_per_file_diffs(patch)
     checked_paths = set(diff_touched_paths(patch))
     for path in file_diffs:
@@ -619,7 +698,7 @@ async def open_draft_pr(
                 put = await client.put(
                     contents_url, headers=headers,
                     json={
-                        "message": f"fix(flaky): stabilise {candidate.test_name or path}",
+                        "message": f"fix(flaky): stabilise {plain_test_label(candidate.test_name or path)}",
                         "content": base64.b64encode(new_text.encode("utf-8")).decode("ascii"),
                         "sha": meta.get("sha"),
                         "branch": branch,
@@ -632,7 +711,7 @@ async def open_draft_pr(
                 candidate, validation, reasoning, ledger_deep_link, runner_type=runner_type,
             )
             title = (
-                f"Attempt to fix flaky test {candidate.test_name or candidate.test_fingerprint} "
+                f"Attempt to fix flaky test {plain_test_label(candidate.test_name or candidate.test_fingerprint)} "
                 f"— validated {validation.get('passed', 0)}/{validation.get('reruns', 0)} reruns"
             )
             pr = await client.post(
@@ -669,13 +748,29 @@ def _what_was_run(runner_type: str, reruns: int, passed: int) -> str:
         )
     if runner_type == "docker":
         return (
-            f"The patch was applied to a fresh clone of the default branch and the test "
+            f"The patch was applied to a fresh archive of the default branch and the test "
             f"was rerun {reruns} times, each in a new throwaway container ({passed} passed)."
         )
     return (
         f"The `{runner_type or 'unknown'}` runner reran the test {reruns} times with the "
         f"patch applied ({passed} passed)."
     )
+
+
+_LABEL_CONTROL = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
+
+
+def plain_test_label(name: object, *, limit: int = 200) -> str:
+    """An uploaded test name made safe to place in a commit message or a pull request.
+
+    The name comes from a CI upload. On one line; a backtick cannot close the
+    code span the body puts it in; and ``@`` and ``#`` are followed by a
+    zero-width space, so the text cannot mention a person or a team or link an
+    issue in the repository the pull request is opened on.
+    """
+    text = _LABEL_CONTROL.sub(" ", str(name or "")).strip()
+    text = text.replace("`", "'").replace("@", "@\u200b").replace("#", "#\u200b")
+    return text[:limit] or "(unnamed test)"
 
 
 def _pr_body(
@@ -690,7 +785,7 @@ def _pr_body(
         result = "validated ✅" if passed == reruns and reruns else "partial"
     return (
         f"### TestLookup Fixer — flaky-test stabilisation\n\n"
-        f"**Test:** `{candidate.test_name or candidate.test_fingerprint}`\n\n"
+        f"**Test:** `{plain_test_label(candidate.test_name or candidate.test_fingerprint)}`\n\n"
         f"**Reasoning:** {reasoning or 'Test-code-only stabilisation of a flaky test.'}\n\n"
         f"**Validation:**\n\n"
         f"| runner | reruns | passed | result |\n|---|---|---|---|\n"

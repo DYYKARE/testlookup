@@ -77,6 +77,15 @@ def sync_redis_from_url(url: str) -> redis.Redis:
     return redis.Redis.from_url(url, **_single_attempt_options(SyncRetry))
 
 
+def one_off_redis() -> aioredis.Redis:
+    """An application-Redis client with its own connection, for ONE read outside the shared pool.
+
+    The caller closes it (``await client.aclose()``). For code that runs on a worker's short-lived event loop and
+    must not bind the process-wide pool to it (the personal-data export's read of the recent searches).
+    """
+    return aioredis.Redis.from_url(settings.REDIS_URL, decode_responses=True, **_single_attempt_options(AsyncRetry))
+
+
 async def close_redis() -> None:
     global _pool, _client, _broker_pool, _broker_client
     if _broker_client is not None:

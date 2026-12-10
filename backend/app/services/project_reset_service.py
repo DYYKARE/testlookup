@@ -36,7 +36,9 @@ recorded in the audit row; ``documents`` is ``None`` when no store was given
 Postgres transaction rolls back (nothing in Postgres is deleted), the documents
 already deleted stay deleted, and the admin's retry completes the reset — the
 same position as the nightly purge's execute order. The runs' object-store
-files and search-index entries are not visited (F-W32-1).
+files and search-index entries are removed by a background task after the
+commit (``project_reset_stores``); the audit row records how many prefixes
+were queued and which uploader-supplied ones were left alone.
 """
 from __future__ import annotations
 
@@ -243,7 +245,23 @@ async def reset_project(
                 db, mongo, project_id=project_id
             )
 
+    # What the runs hold outside PostgreSQL and MongoDB (uploaded originals,
+    # search-index entries), noted while the run rows still exist; a
+    # background task removes it after the commit (project_reset_stores).
+    stores_pending: dict[str, list[str]] = {"run_ids": [], "prefixes": [], "refused": []}
     if counts["test_runs"]:
+        from app.services import project_reset_stores
+
+        stores_pending = await project_reset_stores.collect(db, project_id)
+
+    if counts["test_runs"]:
+        from app.services.release_override_record import (
+            CAUSE_PROJECT_RESET,
+            record_overrides_before_run_delete,
+        )
+
+        # The decisions cascade with the runs; what a person overrode is kept.
+        await record_overrides_before_run_delete(db, cause=CAUSE_PROJECT_RESET, project_id=project_id)
         await db.execute(delete(TestRun).where(TestRun.project_id == project_id))
 
     if mode == "full":
@@ -274,6 +292,10 @@ async def reset_project(
             "counts": counts,
             # W32 F-7: per-collection Mongo deletes; None = no store given.
             "documents": documents,
+            # Object prefixes queued for deletion after the commit, and the
+            # uploader-supplied ones left alone because they lie outside the project.
+            "object_prefixes_queued": len(stores_pending["prefixes"]),
+            "object_prefixes_refused": stores_pending["refused"][:50],
         },
     )
     db.add(audit_row)
@@ -312,4 +334,10 @@ async def reset_project(
         documents_total=sum(documents.values()) if documents is not None else None,
         actor_id=str(actor_id) if actor_id else None,
     )
-    return {"mode": mode, "deleted": counts, "documents": documents}
+    return {
+        "mode": mode,
+        "deleted": counts,
+        "documents": documents,
+        # Not part of the response: the route hands it to the background task.
+        "stores_pending": stores_pending,
+    }

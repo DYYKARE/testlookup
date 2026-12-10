@@ -63,8 +63,92 @@ def _is_unsafe_path(name: str) -> bool:
         return True
     if name.startswith("//") or name.startswith("\\\\"):  # UNC
         return True
-    norm = posixpath.normpath(name)
+    # A backslash is a separator to the tools that write it (older Windows
+    # archivers), so ``..\\..\\x`` is traversal as much as ``../../x`` is.
+    norm = posixpath.normpath(name.replace("\\", "/"))
     return norm == ".." or norm.startswith("../") or "/../" in norm or norm.startswith("/")
+
+
+_EOCD_SIGNATURE = b"PK\x05\x06"
+_EOCD64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+_EOCD64_SIGNATURE = b"PK\x06\x06"
+_CENTRAL_ENTRY_SIGNATURE = b"PK\x01\x02"
+_EOCD_SIZE = 22
+_CENTRAL_ENTRY_SIZE = 46
+_MAX_COMMENT = 0xFFFF
+
+
+def _refuse_oversized_directory(fileobj: IO[bytes], max_entries: int) -> None:
+    """Refuse an archive whose central directory lists more than ``max_entries``.
+
+    ``zipfile.ZipFile()`` builds an object for every entry before a caller can
+    count them: an upload of 47 MB that lists a million entries cost several
+    seconds and some 450 MB before it was refused. This walks the directory's
+    fixed-size headers itself, reads nothing else, and stops one past the limit.
+
+    The count the archive declares is not trusted; the entries are counted. An
+    archive this cannot make sense of is left to ``zipfile``, which reads the
+    same bytes and reports ``bad_zip``. The position of ``fileobj`` is restored.
+    """
+    start = fileobj.tell()
+    try:
+        size = fileobj.seek(0, io.SEEK_END)
+        tail_start = max(0, size - (_EOCD_SIZE + _MAX_COMMENT))
+        fileobj.seek(tail_start)
+        tail = fileobj.read(size - tail_start)
+        at = tail.rfind(_EOCD_SIGNATURE)
+        if at < 0 or len(tail) - at < _EOCD_SIZE:
+            return
+        directory_end = tail_start + at
+        directory_size = int.from_bytes(tail[at + 12 : at + 16], "little")
+        if directory_end >= 20:
+            fileobj.seek(directory_end - 20)
+            locator = fileobj.read(20)
+            if locator[:4] == _EOCD64_LOCATOR_SIGNATURE:
+                # ZIP64: the real sizes are in the record the locator sits behind.
+                record_at = tail.rfind(_EOCD64_SIGNATURE, 0, at)
+                if record_at >= 0 and at - record_at >= 56:
+                    directory_end = tail_start + record_at
+                    directory_size = int.from_bytes(tail[record_at + 40 : record_at + 48], "little")
+                else:
+                    return
+        position = directory_end - directory_size
+        if position < 0:
+            return
+        entries = 0
+        while position + _CENTRAL_ENTRY_SIZE <= directory_end:
+            fileobj.seek(position)
+            header = fileobj.read(_CENTRAL_ENTRY_SIZE)
+            if len(header) < _CENTRAL_ENTRY_SIZE or header[:4] != _CENTRAL_ENTRY_SIGNATURE:
+                return
+            entries += 1
+            if entries > max_entries:
+                raise UnsafeZipError(
+                    "too_many_entries",
+                    f"Archive has more than {max_entries} entries; the limit is {max_entries}.",
+                )
+            position += (
+                _CENTRAL_ENTRY_SIZE
+                + int.from_bytes(header[28:30], "little")
+                + int.from_bytes(header[30:32], "little")
+                + int.from_bytes(header[32:34], "little")
+            )
+    except (OSError, ValueError):
+        return
+    finally:
+        fileobj.seek(start)
+
+
+#: What reading a damaged or unsupported member raises. Reported as ``bad_zip``:
+#: the bare exception reached the uploader as a parse error with a ``ZipInfo`` in it.
+_UNREADABLE_MEMBER = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
+
+
+def _readable_member(zf: zipfile.ZipFile, zi: zipfile.ZipInfo) -> IO[bytes]:
+    try:
+        return zf.open(zi)
+    except _UNREADABLE_MEMBER as exc:
+        raise UnsafeZipError("bad_zip", "An entry of the archive could not be read.") from exc
 
 
 def safe_extract_zip(
@@ -84,9 +168,11 @@ def safe_extract_zip(
 
     Raises ``UnsafeZipError`` on any limit/safety violation.
     """
+    source = io.BytesIO(raw)
+    _refuse_oversized_directory(source, max_entries)
     try:
-        zf = zipfile.ZipFile(io.BytesIO(raw))
-    except zipfile.BadZipFile as exc:
+        zf = zipfile.ZipFile(source)
+    except (zipfile.BadZipFile, OSError, EOFError) as exc:
         raise UnsafeZipError("bad_zip", "The file is not a valid ZIP archive.") from exc
 
     infos = zf.infolist()
@@ -116,12 +202,18 @@ def safe_extract_zip(
         if stat.S_IFMT(mode) and not stat.S_ISREG(mode):
             raise UnsafeZipError("unsafe_path", f"Non-regular (symlink?) entry: {name!r}")
 
+        if zi.flag_bits & 0x1:
+            raise UnsafeZipError("bad_zip", "The archive has an encrypted entry.")
+
         entry_total = 0
         buf = bytearray()
         first = True
-        with zf.open(zi) as src:
+        with _readable_member(zf, zi) as src:
             while True:
-                chunk = src.read(_READ_CHUNK)
+                try:
+                    chunk = src.read(_READ_CHUNK)
+                except _UNREADABLE_MEMBER as exc:
+                    raise UnsafeZipError("bad_zip", "An entry of the archive could not be read.") from exc
                 if not chunk:
                     break
                 if first:
@@ -186,6 +278,7 @@ def scan_zip(
     The messages carry entry POSITIONS, never entry names: an archive is
     attacker-controlled, and a name may end up in a job's error sentence.
     """
+    _refuse_oversized_directory(fileobj, max_entries)
     try:
         zf = zipfile.ZipFile(fileobj)
     except (zipfile.BadZipFile, OSError, EOFError) as exc:

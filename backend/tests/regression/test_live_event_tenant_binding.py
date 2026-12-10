@@ -39,6 +39,7 @@ RUN = "run-123"
 def wired(monkeypatch):
     """Stub only the transport and the store; leave every check real."""
     published: list[tuple[str, dict]] = []
+    archived: list[dict] = []
 
     async def _publish(run_id, event):
         published.append((run_id, event))
@@ -58,7 +59,8 @@ def wired(monkeypatch):
     monkeypatch.setattr("app.services.ws_event_ingest.ingest_one", _admit)
 
     class _Coll:
-        async def insert_one(self, _doc):
+        async def insert_one(self, doc):
+            archived.append(dict(doc))
             return None
 
     monkeypatch.setattr(
@@ -141,7 +143,10 @@ def wired(monkeypatch):
     monkeypatch.setattr(settings, "WEBHOOK_SECRET", "the-real-secret")
 
     return SimpleNamespace(
-        published=published, remembered=remembered, key_cache=key_cache
+        published=published,
+        archived=archived,
+        remembered=remembered,
+        key_cache=key_cache,
     )
 
 
@@ -193,6 +198,27 @@ async def test_the_legacy_shared_secret_works_when_re_enabled(wired):
 
 
 @pytest.mark.asyncio
+async def test_legacy_audit_identity_is_quarantined(wired):
+    await _call(
+        x_webhook_secret="the-real-secret",
+        event={
+            "type": "test_result",
+            "project_id": PROJECT_B,
+            "session_id": "attacker-chosen-session",
+            "test_name": "t",
+            "status": "PASSED",
+        },
+    )
+
+    archived = wired.archived[-1]
+    assert "project_id" not in archived
+    assert "session_id" not in archived
+    assert archived["claimed_project_id"] == PROJECT_B
+    assert archived["claimed_session_id"] == "attacker-chosen-session"
+    assert archived["retention_scope"] == "legacy_unscoped"
+
+
+@pytest.mark.asyncio
 async def test_deployments_can_refuse_the_shared_secret_outright(wired, monkeypatch):
     """The switch that closes the cross-tenant path for good."""
     monkeypatch.setattr(settings, "LIVE_EVENTS_REQUIRE_PROJECT_KEY", True)
@@ -220,7 +246,12 @@ async def test_an_api_key_cannot_name_another_project(wired, monkeypatch):
 
     await _call(
         x_api_key="k",
-        event={"type": "run_start", "project_id": PROJECT_B, "build_number": "1"},
+        event={
+            "type": "run_start",
+            "project_id": PROJECT_B,
+            "session_id": "attacker-chosen-session",
+            "build_number": "1",
+        },
     )
 
     _run_id, published = wired.published[0]
@@ -230,6 +261,10 @@ async def test_an_api_key_cannot_name_another_project(wired, monkeypatch):
     )
     assert wired.remembered[(PROJECT_A, RUN)] == PROJECT_A
     assert (PROJECT_B, RUN) not in wired.remembered
+    archived = wired.archived[-1]
+    assert archived["project_id"] == PROJECT_A
+    assert archived["session_id"] == "session-1"
+    assert archived["retention_scope"] == "project_session"
 
 
 @pytest.mark.asyncio

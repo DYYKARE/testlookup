@@ -412,7 +412,7 @@ def test_the_run_compare_routes_and_report_tasks_ask_for_the_ai_diff_and_the_oth
     from app.tools import chat_read_tools
     from app.worker import tasks
 
-    asking = [run_compare.compare_two_runs, run_compare.compare_latest_suite_runs,
+    asking = [run_compare._compare_selected_runs, run_compare.compare_latest_suite_runs,
               tasks.generate_run_compare_report.run, tasks.precompute_suite_comparisons_for_run.run]
     for func in asking:
         calls = _compare_calls(func)

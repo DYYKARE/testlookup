@@ -14,7 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.agent_principals import is_agent
 from app.core.config import settings
-from app.core.deps import get_current_active_user, oauth2_scheme, require_interactive_session
+from app.core.deps import (
+    _api_key_bound_project,
+    get_accessible_project_ids,
+    get_current_active_user,
+    oauth2_scheme,
+    require_interactive_session,
+)
 from app.core.security import (
     AuthenticationAssurance,
     MFA_CHALLENGE_TOKEN_TYPE,
@@ -22,6 +28,8 @@ from app.core.security import (
     JWTError,
     decode_token,
     get_password_hash,
+    session_is_past_its_lifetime,
+    session_started_at,
     verify_password,
 )
 from app.core.token_revocation import RevocationUnavailable, revoke_all_user_tokens, revoke_jti
@@ -98,6 +106,24 @@ async def auth_options() -> dict:
 # ── Invitations (W17b ADM-01) ────────────────────────────────────────────────
 # Public, unauthenticated: the invitee has no account yet. Both routes are in
 # ``_AUTH_RATE_LIMITS`` and answer one generic 400 for every bad token.
+
+
+def _record_identity_event(
+    db: AsyncSession, event_type: IdentityEventType, user_id: _uuid.UUID, request: Request | None,
+    *, detail: dict | None = None,
+) -> None:
+    """Stage one ``identity_events`` row for a local sign-in or password action; the caller commits.
+
+    The person is both subject and actor. No name is stored (``actor_name`` stays empty), only the
+    id and, when the handler has the request, the client address.
+    """
+    from app.models.postgres import IdentityEvent
+
+    client = getattr(request, "client", None) if request is not None else None
+    db.add(IdentityEvent(
+        event_type=event_type, user_id=user_id, actor_id=user_id, detail=detail,
+        ip_address=getattr(client, "host", None), success=True,
+    ))
 
 
 async def _redeemable_invitation(db: AsyncSession, raw_token: str, *, for_update: bool):
@@ -248,6 +274,10 @@ async def accept_invitation(
         db, user.id, authentication_assurance=AuthenticationAssurance.PASSWORD
     )
     await mfa_service.register_successful_login(db, user)
+    _record_identity_event(
+        db, IdentityEventType.INVITATION_ACCEPTED, user.id, None,
+        detail={"invitation_id": str(invitation.id), "projects": granted},
+    )
     await db.commit()
     await invalidate_membership_cache(user.id)
     logger.info("Invitation accepted: user_id=%s projects=%d", user.id, granted)
@@ -342,6 +372,10 @@ async def reset_password(payload: RedeemResetLinkRequest, db: AsyncSession = Dep
     except RevocationUnavailable as exc:
         await db.rollback()
         raise HTTPException(status_code=503, detail="Token revocation store unavailable; password reset was not applied") from exc
+    _record_identity_event(
+        db, IdentityEventType.PASSWORD_RESET_REDEEMED, user.id, None,
+        detail={"admin_issued": token.issued_by_user_id is not None},
+    )
     await db.commit()
     logger.info("Password reset via link: user_id=%s admin_issued=%s", user.id, token.issued_by_user_id is not None)
     return None
@@ -387,6 +421,8 @@ async def register(payload: UserCreate, db: AsyncSession = Depends(get_db)):
         must_change_password=True,
     )
     db.add(user)
+    await db.flush()
+    _record_identity_event(db, IdentityEventType.USER_REGISTERED, user.id, None, detail={"role": UserRole.VIEWER.value})
     await db.commit()
     await db.refresh(user)
     logger.info("New user self-registered: user_id=%s (role=VIEWER, must_change_password=True)", user.id)
@@ -630,6 +666,7 @@ async def login(
         db, user.id, authentication_assurance=AuthenticationAssurance.PASSWORD
     )
     await mfa_service.register_successful_login(db, user)
+    _record_identity_event(db, IdentityEventType.LOGIN_SUCCESS, user.id, request, detail={"method": "password"})
     await db.commit()
     logger.info("User logged in: user_id=%s (must_change_password=%s)", user.id, user.must_change_password)
 
@@ -918,6 +955,7 @@ async def first_time_reset(
     except RevocationUnavailable as exc:
         await db.rollback()
         raise HTTPException(status_code=503, detail="Token revocation store unavailable; password reset was not applied") from exc
+    _record_identity_event(db, IdentityEventType.PASSWORD_CHANGED, current_user.id, None, detail={"first_time": True})
     await db.commit()
     logger.info("First-time password reset completed: user_id=%s", current_user.id)
     return None
@@ -963,6 +1001,18 @@ async def refresh_tokens(
         uid = _uuid.UUID(user_id)
     except ValueError:
         raise credentials_exception
+
+    # A session that has been refreshed past SESSION_ABSOLUTE_LIFETIME_HOURS
+    # (off unless set) ends here: the person signs in again, which for an SSO
+    # account means the identity provider is asked again.
+    started_at = session_started_at(data)
+    if session_is_past_its_lifetime(started_at):
+        logger.info("Refresh rejected — session lifetime reached: user_id=%s", uid)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has reached its maximum length. Sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     result = await db.execute(select(User).where(User.id == uid).with_for_update())
     user = result.scalar_one_or_none()
@@ -1032,6 +1082,7 @@ async def refresh_tokens(
             uid,
             jti,
             authentication_assurance=authentication_assurance,
+            session_started_at=started_at,
         )
     except RefreshTokenError as exc:
         await db.commit()  # persist any family revocation from replay detection
@@ -1157,6 +1208,7 @@ async def logout(
                 status_code=503,
                 detail="Token revocation store unavailable; you were not signed out. Try again.",
             ) from exc
+        _record_identity_event(db, IdentityEventType.LOGOUT_ALL, current_user.id, None)
         await db.commit()
         logger.info("User logged out everywhere: user_id=%s", current_user.id)
         return None
@@ -1178,6 +1230,7 @@ async def logout(
         raise HTTPException(status_code=503, detail="Token revocation store unavailable; logout was not applied") from exc
 
     await _revoke_refresh_family(db, current_user.id, reason="logout")
+    _record_identity_event(db, IdentityEventType.LOGOUT, current_user.id, None)
     await db.commit()
 
     logger.info("User logged out: user_id=%s", current_user.id)
@@ -1192,23 +1245,27 @@ async def list_users(
 ):
     """Return active users for assignee dropdowns (bounded).
 
-    Only the people the caller works with: users who share a project with
-    them, and themselves. An admin sees everyone.
+    Only the people the caller works with: users in projects the credential
+    can access, and themselves. An unrestricted admin sees everyone; a
+    project-bound API key sees only members of its bound project.
     """
     # It returned every active user to anyone signed in, emails included,
     # members of other tenants' projects too (the UX redesign's browser E2E
     # pass, 2026-10-08).
     stmt = select(User).where(User.is_active == True)  # noqa: E712
-    if getattr(current_user.role, "value", current_user.role) != UserRole.ADMIN.value:
+    accessible_projects = await get_accessible_project_ids(db, current_user)
+    if accessible_projects is not None:
         from app.models.postgres import ProjectMember  # noqa: PLC0415
 
-        my_projects = select(ProjectMember.project_id).where(
-            ProjectMember.user_id == current_user.id
-        )
         co_members = select(ProjectMember.user_id).where(
-            ProjectMember.project_id.in_(my_projects)
+            ProjectMember.project_id.in_(accessible_projects)
         )
-        stmt = stmt.where(or_(User.id == current_user.id, User.id.in_(co_members)))
+        # The owner of a project key can be an instance admin without being a
+        # member. Do not widen that credential's directory with the owner row.
+        if _api_key_bound_project(current_user) is not None:
+            stmt = stmt.where(User.id.in_(co_members))
+        else:
+            stmt = stmt.where(or_(User.id == current_user.id, User.id.in_(co_members)))
     result = await db.execute(stmt.order_by(User.full_name).limit(limit))
     return result.scalars().all()
 
@@ -1257,6 +1314,7 @@ async def change_password(
     except RevocationUnavailable as exc:
         await db.rollback()
         raise HTTPException(status_code=503, detail="Token revocation store unavailable; password change was not applied") from exc
+    _record_identity_event(db, IdentityEventType.PASSWORD_CHANGED, current_user.id, request, detail={"first_time": False})
     await db.commit()
     logger.info("Password changed: user_id=%s", current_user.id)
     return None

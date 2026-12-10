@@ -10,7 +10,7 @@ List available client SDKs
 
 Return metadata for all available SDK downloads.
 
-Source: [backend/app/routers/sdk.py:137](../../../backend/app/routers/sdk.py#L137).
+Source: [backend/app/routers/sdk.py:202](../../../backend/app/routers/sdk.py#L202).
 
 Dependency chain: .
 
@@ -56,7 +56,7 @@ W17 DEV-02: the newest staged CLI wheel (name, version, download path), or
 ``available: false`` when this deployment was built without one (the guide
 then shows the from-a-clone install).
 
-Source: [backend/app/routers/sdk.py:180](../../../backend/app/routers/sdk.py#L180).
+Source: [backend/app/routers/sdk.py:245](../../../backend/app/routers/sdk.py#L245).
 
 Dependency chain: .
 
@@ -89,8 +89,8 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 Handler return expressions (source excerpts, not an inferred wire schema):
 
 ```python
-JSONResponse(content={'available': False, 'version': None, 'filename': None, 'download_url': None})
-JSONResponse(content={'available': True, 'version': version, 'filename': name, 'download_url': f'/api/v1/sdk/cli/{name}'})
+JSONResponse(content={'available': False, 'version': None, 'filename': None, 'download_url': None, 'sha256': None})
+JSONResponse(content={'available': True, 'version': version, 'filename': name, 'download_url': f'/api/v1/sdk/cli/{name}', 'sha256': digest})
 ```
 
 Contract limit: at least one response has an unstructured schema. Read the linked handler/serializer for emitted fields; the empty schema is not a promise of an empty JSON object.
@@ -104,7 +104,7 @@ W17 DEV-02: one staged CLI wheel, by its exact file name (pip needs it).
 Only a name from the staged list is served: anything else -- another
 package, a path, ``..`` -- is a 404, never a file read.
 
-Source: [backend/app/routers/sdk.py:194](../../../backend/app/routers/sdk.py#L194).
+Source: [backend/app/routers/sdk.py:266](../../../backend/app/routers/sdk.py#L266).
 
 Dependency chain: .
 
@@ -164,7 +164,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 Handler return expressions (source excerpts, not an inferred wire schema):
 
 ```python
-FileResponse(path=path, filename=name, media_type=_SDK_CONFIGS['cli']['media_type'])
+FileResponse(path=path, filename=name, media_type=_SDK_CONFIGS['cli']['media_type'], headers={'X-Checksum-Sha256': digest})
 ```
 
 Contract limit: at least one response has an unstructured schema. Read the linked handler/serializer for emitted fields; the empty schema is not a promise of an empty JSON object.
@@ -180,7 +180,7 @@ Download the SDK for the specified language.
   otherwise falls back to a ZIP archive of the source directory
 - **go / js** — returns a ZIP archive of the SDK directory
 
-Source: [backend/app/routers/sdk.py:208](../../../backend/app/routers/sdk.py#L208).
+Source: [backend/app/routers/sdk.py:284](../../../backend/app/routers/sdk.py#L284).
 
 Dependency chain: .
 

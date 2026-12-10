@@ -168,11 +168,9 @@ patches:
   # ConfigMap keeps the password-less URLs (the cloud overlays use them); here
   # an `env` entry from testlookup-secrets wins over the ConfigMap's `envFrom`
   # value. The deploy script generates the password and writes these three
-  # keys (ensure_redis_credentials in deploy-openshift-artifactory.sh). The
-  # keys are optional for the same reason as in infra-redis.yaml: a Secret
-  # without them (an offline-bundle install not yet upgraded) keeps the
-  # ConfigMap's URLs, which match a Valkey that has no password either. One
-  # patch per container name: the API, the five workers, beat.
+  # required keys (ensure_redis_credentials in deploy-openshift-artifactory.sh).
+  # A missing key prevents a client from falling back to the unauthenticated
+  # base URL. One patch per container name: the API, five workers, and beat.
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment
@@ -189,19 +187,19 @@ patches:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: REDIS_URL
-                        optional: true
+                        optional: false
                   - name: CELERY_BROKER_URL
                     valueFrom:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: CELERY_BROKER_URL
-                        optional: true
+                        optional: false
                   - name: CELERY_RESULT_BACKEND
                     valueFrom:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: CELERY_RESULT_BACKEND
-                        optional: true
+                        optional: false
     target:
       kind: Deployment
       name: testlookup-backend
@@ -221,19 +219,19 @@ patches:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: REDIS_URL
-                        optional: true
+                        optional: false
                   - name: CELERY_BROKER_URL
                     valueFrom:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: CELERY_BROKER_URL
-                        optional: true
+                        optional: false
                   - name: CELERY_RESULT_BACKEND
                     valueFrom:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: CELERY_RESULT_BACKEND
-                        optional: true
+                        optional: false
     target:
       kind: Deployment
       name: testlookup-worker-.*
@@ -253,19 +251,19 @@ patches:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: REDIS_URL
-                        optional: true
+                        optional: false
                   - name: CELERY_BROKER_URL
                     valueFrom:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: CELERY_BROKER_URL
-                        optional: true
+                        optional: false
                   - name: CELERY_RESULT_BACKEND
                     valueFrom:
                       secretKeyRef:
                         name: testlookup-secrets
                         key: CELERY_RESULT_BACKEND
-                        optional: true
+                        optional: false
     target:
       kind: Deployment
       name: testlookup-beat
@@ -373,8 +371,10 @@ images:
   - name: valkey/valkey
     newName: ARTIFACTORY_REGISTRY_PLACEHOLDER/valkey/valkey
     newTag: 8.1-alpine
-  # MongoDB (SSPL-1.0) is an external prerequisite: it is not in the offline
-  # bundle; mirror-images.sh / the deploy script copy it from upstream.
+  # MongoDB (SSPL-1.0) is an external prerequisite. The source manifest uses a
+  # fail-closed placeholder; the connected deploy restores `mongo:7` only long
+  # enough for its verified-release path to replace this entry with the signed
+  # destination digest. The offline importer writes that digest directly.
   - name: mongo
     newName: ARTIFACTORY_REGISTRY_PLACEHOLDER/mongo
     newTag: "7"

@@ -259,8 +259,8 @@ def test_a_release_id_reads_the_stored_gate_decision(monkeypatch):
 
     assert calls == [(f"/api/v1/releases/{RELEASE_ID}/gate", None)]
     assert "Release Gate: **NO_GO**" in text
-    assert "- checkout::test_pay is FAILED" in text
-    assert "- CRITICAL defect open: Card declined" in text
+    assert "- <test-output>checkout::test_pay is FAILED</test-output>" in text
+    assert "- <test-output>CRITICAL defect open: Card declined</test-output>" in text
     assert "| Tests with evidence | 118 of 120 |" in text
     assert "decided 2026-10-12T09:30:00+00:00" in text
 
@@ -334,7 +334,7 @@ def test_an_amber_project_with_a_no_go_release_leads_with_the_release(monkeypatc
     assert ("/api/v1/releases", {"project_id": "proj-1", "status": "in_progress"}) in calls
     first_heading = next(line for line in text.splitlines() if line.startswith("#"))
     assert first_heading == "## 🔴 Active release 2026.11: **NO_GO**, 5 blockers"
-    assert "- CRITICAL defect open: Card declined" in text
+    assert "- <test-output>CRITICAL defect open: Card declined</test-output>" in text
     assert "### 🟡 Project readiness (last 30 days): **AMBER** (policy band: orange)" in text
     recommendation = text.split("### Recommendation")[1]
     assert "**No-Go**" in recommendation and "2026.11" in recommendation
