@@ -22,6 +22,12 @@ def _about(warnings: list[str], word: str) -> list[str]:
     return [w for w in warnings if word in w]
 
 
+def _origins_named(warning: str) -> list[str]:
+    """The origins a plain-HTTP warning lists, as exact strings."""
+    listed = warning.split("(", 1)[1].split(")", 1)[0]
+    return [origin.strip() for origin in listed.split(",")]
+
+
 @pytest.mark.parametrize("name", ["POSTGRES_PASSWORD", "MINIO_SECRET_KEY", "REDIS_PASSWORD"])
 @pytest.mark.parametrize("weak", ["minioadmin", "Password", "testlookup", "s3cr3t-12ch"])
 def test_a_weak_store_password_is_a_warning(production, name: str, weak: str) -> None:  # noqa: F811
@@ -50,14 +56,16 @@ def test_a_generated_password_draws_no_warning(production) -> None:  # noqa: F81
 def test_a_plain_http_public_address_is_a_warning(production, origin: str) -> None:  # noqa: F811
     production.setattr(settings, "PUBLIC_BASE_URL", origin)
     found = _about(settings.validate_production_secrets(), "plain HTTP")
-    assert len(found) == 1 and found[0].startswith("WARNING") and origin in found[0]
+    assert len(found) == 1 and found[0].startswith("WARNING")
+    assert _origins_named(found[0]) == [origin]
     assert settings.critical_security_failures() == []
 
 
 def test_a_plain_http_allowed_origin_is_a_warning(production) -> None:  # noqa: F811
     production.setattr(settings, "CORS_ORIGINS_RAW", "https://tl.example.com,http://tl.example.com")
     found = _about(settings.validate_production_secrets(), "plain HTTP")
-    assert len(found) == 1 and "http://tl.example.com" in found[0] and "https://tl.example.com" not in found[0]
+    assert len(found) == 1
+    assert _origins_named(found[0]) == ["http://tl.example.com"]
 
 
 @pytest.mark.parametrize("origin", ["https://testlookup.example.com", "http://localhost:3000", "http://127.0.0.1", ""])
