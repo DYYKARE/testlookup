@@ -7924,7 +7924,12 @@ def run_retention_purges(self, project_id: str | None = None) -> dict:
                 from app.services.agent_memory_service import run_scheduled_expiry
 
                 try:
-                    memory = await run_scheduled_expiry()
+                    from app.db.postgres import AsyncSessionLocal
+
+                    # The service stages; this task owns the session and the commit.
+                    async with AsyncSessionLocal() as memory_db:
+                        memory = await run_scheduled_expiry(memory_db)
+                        await memory_db.commit()
                 except Exception as exc:  # noqa: BLE001 - preserve the independent project sweep
                     memory = {"status": "failed"}
                     _slog.warning("agent_memory_expiry_sweep_failed", error_type=type(exc).__name__)

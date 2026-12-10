@@ -1136,12 +1136,12 @@ EXPIRED_TEXT_GRACE_DAYS = 30
 _EXPIRY_SWEEP_BATCH = 2000
 
 
-async def run_scheduled_expiry(*, now: datetime | None = None) -> dict[str, int]:
+async def run_scheduled_expiry(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
     """Expire memory on schedule, for every project, whatever its retention policy.
 
     Expiry used to run only inside a project's retention purge, which is off
     unless a policy enables it, and it never removed anything: an entry past
-    its date was marked and kept whole. Each run of this, on its own session:
+    its date was marked and kept whole. Each run of this:
 
     1. removes the vector copies of the active entries whose date has passed,
        and marks those entries expired;
@@ -1149,11 +1149,10 @@ async def run_scheduled_expiry(*, now: datetime | None = None) -> dict[str, int]
        entries that expired more than :data:`EXPIRED_TEXT_GRACE_DAYS` ago, and
        removes their vectors again in case the first attempt failed.
 
-    Bounded per run; the next run continues. Commits its own work.
+    Bounded per run; the next run continues. Stages only: the caller owns the
+    session and the commit.
     """
     from sqlalchemy import null
-
-    from app.db.postgres import AsyncSessionLocal
 
     current = now or datetime.now(timezone.utc)
     text_cutoff = current - timedelta(days=EXPIRED_TEXT_GRACE_DAYS)
@@ -1171,54 +1170,52 @@ async def run_scheduled_expiry(*, now: datetime | None = None) -> dict[str, int]
         for project_id, entry_ids in by_project.items():
             counts["vectors_deleted"] += await purge_memory_vectors(project_id, entry_ids)
 
-    async with AsyncSessionLocal() as db:
-        due = [
-            (row[0], row[1])
-            for row in (
-                await db.execute(
-                    select(AgentMemoryEntry.project_id, AgentMemoryEntry.id)
-                    .where(
-                        AgentMemoryEntry.lifecycle_status == _ACTIVE_MEMORY_STATUS,
-                        AgentMemoryEntry.expires_at.is_not(None),
-                        AgentMemoryEntry.expires_at <= current,
-                    )
-                    .limit(_EXPIRY_SWEEP_BATCH)
+    due = [
+        (row[0], row[1])
+        for row in (
+            await db.execute(
+                select(AgentMemoryEntry.project_id, AgentMemoryEntry.id)
+                .where(
+                    AgentMemoryEntry.lifecycle_status == _ACTIVE_MEMORY_STATUS,
+                    AgentMemoryEntry.expires_at.is_not(None),
+                    AgentMemoryEntry.expires_at <= current,
                 )
-            ).all()
-        ]
-        if due:
-            await _vectors(due)
-            result = await db.execute(
-                update(AgentMemoryEntry)
-                .where(AgentMemoryEntry.id.in_([entry_id for _, entry_id in due]))
-                .values(lifecycle_status="expired")
+                .limit(_EXPIRY_SWEEP_BATCH)
             )
-            counts["expired"] = int(getattr(result, "rowcount", 0) or 0)
+        ).all()
+    ]
+    if due:
+        await _vectors(due)
+        result = await db.execute(
+            update(AgentMemoryEntry)
+            .where(AgentMemoryEntry.id.in_([entry_id for _, entry_id in due]))
+            .values(lifecycle_status="expired")
+        )
+        counts["expired"] = int(getattr(result, "rowcount", 0) or 0)
 
-        stale = [
-            (row[0], row[1])
-            for row in (
-                await db.execute(
-                    select(AgentMemoryEntry.project_id, AgentMemoryEntry.id)
-                    .where(
-                        AgentMemoryEntry.lifecycle_status == "expired",
-                        AgentMemoryEntry.expires_at.is_not(None),
-                        AgentMemoryEntry.expires_at <= text_cutoff,
-                        has_text,
-                    )
-                    .limit(_EXPIRY_SWEEP_BATCH)
+    stale = [
+        (row[0], row[1])
+        for row in (
+            await db.execute(
+                select(AgentMemoryEntry.project_id, AgentMemoryEntry.id)
+                .where(
+                    AgentMemoryEntry.lifecycle_status == "expired",
+                    AgentMemoryEntry.expires_at.is_not(None),
+                    AgentMemoryEntry.expires_at <= text_cutoff,
+                    has_text,
                 )
-            ).all()
-        ]
-        if stale:
-            await _vectors(stale)
-            result = await db.execute(
-                update(AgentMemoryEntry)
-                .where(AgentMemoryEntry.id.in_([entry_id for _, entry_id in stale]))
-                .values(error_signature=None, root_cause_summary=None, payload=null())
+                .limit(_EXPIRY_SWEEP_BATCH)
             )
-            counts["text_cleared"] = int(getattr(result, "rowcount", 0) or 0)
-        await db.commit()
+        ).all()
+    ]
+    if stale:
+        await _vectors(stale)
+        result = await db.execute(
+            update(AgentMemoryEntry)
+            .where(AgentMemoryEntry.id.in_([entry_id for _, entry_id in stale]))
+            .values(error_signature=None, root_cause_summary=None, payload=null())
+        )
+        counts["text_cleared"] = int(getattr(result, "rowcount", 0) or 0)
     return counts
 
 
