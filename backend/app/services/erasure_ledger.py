@@ -165,8 +165,14 @@ async def _report() -> int:
     return 1 if waiting else 0
 
 
-if __name__ == "__main__":  # pragma: no cover - a thin command-line wrapper
+def main() -> int:
+    """The command-line entry point: print the comparison; status 1 while an account is waiting."""
     import asyncio
+
+    return asyncio.run(_report())
+
+
+if __name__ == "__main__":  # pragma: no cover - a thin command-line wrapper
     import sys
 
-    sys.exit(asyncio.run(_report()))
+    sys.exit(main())
