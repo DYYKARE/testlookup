@@ -279,3 +279,4 @@ Alembic revisions extracted without executing migrations. An inventory is not ev
 | [backend/migrations/versions/0269_drop_folder_watcher_off.py](../../backend/migrations/versions/0269_drop_folder_watcher_off.py) | `'0269'` | `'0268'` | Disable drop-folder polling where nobody explicitly configured its flag. |
 | [backend/migrations/versions/0270_notification_webhook_text.py](../../backend/migrations/versions/0270_notification_webhook_text.py) | `'0270'` | `'0269'` | Make room for sealed personal webhook URLs. |
 | [backend/migrations/versions/0271_refresh_token_sessions.py](../../backend/migrations/versions/0271_refresh_token_sessions.py) | `'0271'` | `'0270'` | Give refresh tokens a session they belong to. |
+| [backend/migrations/versions/0272_project_discard_raw_uploads.py](../../backend/migrations/versions/0272_project_discard_raw_uploads.py) | `'0272'` | `'0271'` | A per-project switch to keep no copy of the uploaded report file. |
