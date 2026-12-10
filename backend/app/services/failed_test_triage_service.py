@@ -64,17 +64,15 @@ async def _actor_can_triage(
 ) -> bool:
     """The actor can update this failure's triage iff they are:
 
-    * The current assignee, OR
     * Instance ADMIN (break-glass), OR
-    * A QA_LEAD / ADMIN on the project.
+    * a member of the project who is the current assignee, OR
+    * a QA_LEAD / ADMIN on the project and on the instance.
 
     A project-bound API key never passes outside its own project, not even as
     the assignee, whatever its owner's role (re-audit N20).
     """
     if _api_key_bound_project(actor_user) not in (None, project_id):
         raise TriageError(403, "This API key is restricted to a different project")
-    if tc.assigned_to_user_id == actor_user.id:
-        return True
     if actor_user.role == UserRole.ADMIN.value:
         return True
     role_row = (
@@ -85,7 +83,17 @@ async def _actor_can_triage(
             )
         )
     ).scalar_one_or_none()
-    return role_row in _MANAGER_ROLES
+    if role_row is None:
+        # Not a member. Being the assignee is not enough: the assignment is
+        # left on the row when a person is removed from a project.
+        return False
+    if tc.assigned_to_user_id == actor_user.id:
+        return True
+    from app.core.deps import holds_role_for_project_write  # noqa: PLC0415
+
+    # The lower of the instance role and the project role decides, and a
+    # scoped API key needs ``project:admin``, as on every other QA-lead write.
+    return await holds_role_for_project_write(db, actor_user, project_id, UserRole.QA_LEAD)
 
 
 async def update_triage_status(
@@ -118,15 +126,6 @@ async def update_triage_status(
     if tc is None:
         raise TriageError(404, "Test case not found")
 
-    # Triage workflow is for FAILED/BROKEN. PASSED/SKIPPED carry the
-    # default PENDING_REVIEW for column not-null, but updating their
-    # state via this endpoint is a contract violation.
-    status_value = tc.status.value if hasattr(tc.status, "value") else tc.status
-    if status_value not in (TestStatus.FAILED.value, TestStatus.BROKEN.value):
-        raise TriageError(
-            422, f"Cannot triage — test case status is {status_value!r}",
-        )
-
     project_id = (
         await db.execute(
             select(TestRun.project_id).where(TestRun.id == tc.test_run_id)
@@ -140,6 +139,17 @@ async def update_triage_status(
             403,
             "Only the assigned user or a QA_LEAD/ADMIN on the project "
             "can update triage status",
+        )
+
+    # Checked after the caller is authorised, so that someone outside the
+    # project does not learn a test's status from the refusal.
+    # Triage workflow is for FAILED/BROKEN. PASSED/SKIPPED carry the
+    # default PENDING_REVIEW for column not-null, but updating their
+    # state via this endpoint is a contract violation.
+    status_value = tc.status.value if hasattr(tc.status, "value") else tc.status
+    if status_value not in (TestStatus.FAILED.value, TestStatus.BROKEN.value):
+        raise TriageError(
+            422, f"Cannot triage — test case status is {status_value!r}",
         )
 
     # No-op short-circuit: setting the same value isn't an error, but

@@ -420,11 +420,14 @@ async def probe_smtp() -> ProbeResult:
     try:
         import aiosmtplib
 
+        from app.services.notification.email_service import smtp_tls_options
+
         # The sender's TLS rule: implicit TLS, else STARTTLS (port 587).
         use_tls = bool(cfg.get("tls", True))
         smtp = aiosmtplib.SMTP(
             hostname=host, port=int(cfg.get("port") or settings.SMTP_PORT),
             use_tls=use_tls, start_tls=not use_tls,
+            **smtp_tls_options(),
         )
         await smtp.connect()
         if cfg.get("user") and cfg.get("password"):

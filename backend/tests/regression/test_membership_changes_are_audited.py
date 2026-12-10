@@ -48,6 +48,13 @@ class _Result:
     def scalar_one_or_none(self):
         return self._scalar
 
+    def scalars(self):
+        # A removal also lists the keys the person bound to the project: none here.
+        return self
+
+    def all(self):
+        return []
+
 
 def _actor():
     """An ADMIN actor: `update_project_member_role` runs `_enforce_grant_ceiling`

@@ -45,6 +45,7 @@
 #
 # AIR-GAP NAMING CONTRACT — after import, every image lives under ONE registry:
 #   infra:  <registry>/<ref>            e.g. myreg.corp/postgres:16-alpine
+#   external release prerequisite:      myreg.corp/mongo@sha256:<signed digest>
 #   app:    <registry>/testlookup/<n>   e.g. myreg.corp/testlookup/backend:0.1.0
 # This is exactly what k8s/overlays/openshift-artifactory/kustomization.yaml
 # and openshiftsetup/mirror-images.sh already expect — do not change it

@@ -26,8 +26,10 @@ Backwards-compatible: every existing import path (``Base``, ``get_db``,
 ``init_db``, ``close_db``, ``engine``, ``AsyncSessionLocal``) keeps its
 original signature.
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, Iterator
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
@@ -250,18 +252,64 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module 'app.db.postgres' has no attribute {name!r}")
 
 
+# Sessions ``get_db`` has open for the HTTP request being served, so that
+# ``CommitBeforeResponseMiddleware`` can commit them before the response is
+# sent. ``None`` outside a request (a direct caller, a WebSocket, a test that
+# builds its own app): ``get_db`` then behaves exactly as it always has.
+_REQUEST_SESSIONS: ContextVar[list[AsyncSession] | None] = ContextVar(
+    "request_db_sessions", default=None
+)
+
+
+@contextmanager
+def track_request_sessions() -> Iterator[None]:
+    """Collect the sessions ``get_db`` opens while one request is served."""
+    token = _REQUEST_SESSIONS.set([])
+    try:
+        yield
+    finally:
+        _REQUEST_SESSIONS.reset(token)
+
+
+async def _commit_and_emit(session: AsyncSession) -> None:
+    await session.commit()
+    from app.services.test_management_metrics_service import (
+        emit_staged_test_management_metrics,
+    )
+
+    await emit_staged_test_management_metrics(session)
+
+
+async def commit_request_sessions() -> None:
+    """Commit what the current request has written, before its response leaves.
+
+    See ``app/middleware/commit_before_response.py``. A session that already
+    needs a rollback is skipped: committing it can only raise, and a handler
+    that swallowed the database error and returned its own response keeps that
+    response, as before. Any other commit failure propagates, so the client
+    gets a 500 instead of a success for a write that was lost.
+    """
+    for session in list(_REQUEST_SESSIONS.get() or ()):
+        if session.is_active:
+            await _commit_and_emit(session)
+
+
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency that provides a database session."""
+    """FastAPI dependency that provides a database session.
+
+    Commits at exit. FastAPI runs that exit after the response has been sent,
+    so for an HTTP request ``CommitBeforeResponseMiddleware`` commits the
+    session first, just before the response starts; the commit here then only
+    carries what a streamed body or a background task wrote afterwards.
+    """
     session_factory = get_session_factory()
     async with session_factory() as session:
+        tracked = _REQUEST_SESSIONS.get()
+        if tracked is not None:
+            tracked.append(session)
         try:
             yield session
-            await session.commit()
-            from app.services.test_management_metrics_service import (
-                emit_staged_test_management_metrics,
-            )
-
-            await emit_staged_test_management_metrics(session)
+            await _commit_and_emit(session)
         except Exception:
             await session.rollback()
             from app.services.test_management_metrics_service import (
@@ -271,6 +319,8 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             discard_staged_test_management_metrics(session)
             raise
         finally:
+            if tracked is not None and session in tracked:
+                tracked.remove(session)
             await session.close()
 
 

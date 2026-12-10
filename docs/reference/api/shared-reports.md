@@ -80,7 +80,7 @@ Download Shared Report Pdf
 
 Download the shared PDF report (no auth required — token-based).
 
-Source: [backend/app/routers/shared_reports.py:130](../../../backend/app/routers/shared_reports.py#L130).
+Source: [backend/app/routers/shared_reports.py:132](../../../backend/app/routers/shared_reports.py#L132).
 
 Dependency chain: `get_db`.
 

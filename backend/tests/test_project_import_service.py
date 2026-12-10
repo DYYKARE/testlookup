@@ -1268,9 +1268,28 @@ async def test_a_failure_after_the_ledger_cleans_every_store_by_it(history_world
         await _imported_history(history_world, build_history_archive(World()))
     assert ei.value.code == "documents_unwritable" and "(RuntimeError)" in ei.value.message
     [(_, ledger, _d, _p)] = history_world.order
-    deletes = [json.loads(w[2]) for w in history_world.mongo.writes if w[0] == "delete_many"]
+    deletes = [
+        (write[1], json.loads(write[2]))
+        for write in history_world.mongo.writes
+        if write[0] == "delete_many"
+    ]
     named = set(ledger["run_ids"]) | set(ledger["pipeline_ids"])
-    assert deletes and all(set(ids) <= named for flt in deletes for cond in flt.values() for ids in [cond["$in"]])
+    assert deletes
+    for _, selector in deletes:
+        [id_filter] = [value for value in selector.values() if isinstance(value, dict)]
+        assert set(id_filter["$in"]) <= named
+    assert [selector for collection, selector in deletes if collection == "live_execution_events"] == [
+        {
+            "project_id": ledger["project_id"],
+            "retention_scope": "project_session",
+            "session_id": {"$in": ledger["run_ids"]},
+        },
+        {
+            "project_id": ledger["project_id"],
+            "retention_scope": "legacy_unscoped",
+            "run_id": {"$in": ledger["run_ids"]},
+        },
+    ]
     assert history_world.mongo.docs.get("raw_allure_json") == []          # the batch already written is gone
 
 

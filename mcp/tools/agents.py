@@ -26,6 +26,7 @@ from typing import Any
 
 import client as api  # type: ignore[import]
 import review_notice  # type: ignore[import]
+import untrusted  # type: ignore[import]
 
 #: Agents that can be invoked on their own. Mirrors the backend registry; see the module docstring.
 INVOKABLE_AGENT_IDS: frozenset[str] = frozenset({
@@ -169,13 +170,14 @@ def render_invocation(data: Any) -> str:
     if data.get("next_retry_at"):
         lines.append(f"**Next retry:** {data['next_retry_at']}")
     if data.get("error"):
-        lines.append(f"**Error:** {str(data['error'])[:300]}")
+        lines.append(f"**Error:** {untrusted.inline(data['error'], limit=300)}")
     if data.get("input_kind") == "inline":
         # W23c: the stored inline input, as the server redacted it before storage.
         lines.append(f"**Input:** inline (sha256 {str(data.get('input_sha256') or '?')[:12]})")
         stored = data.get("input")
         if isinstance(stored, dict):
-            rendered_input = json.dumps(stored, indent=2, default=str)
+            # Uploaded text inside a fenced block: a backtick in it must not close the fence.
+            rendered_input = untrusted.neutralise(json.dumps(stored, indent=2, default=str))
             if len(rendered_input) > _MAX_OUTPUT_CHARS:
                 rendered_input = rendered_input[: _MAX_OUTPUT_CHARS - 1] + "…"
             lines += ["", "### Stored input (redacted)", "```json", rendered_input, "```"]
@@ -187,7 +189,7 @@ def render_invocation(data: Any) -> str:
         lines += ["", "### Frozen configuration", "```json", rendered_snapshot, "```"]
     output = data.get("output")
     if output is not None:
-        text = json.dumps(output, indent=2, default=str)
+        text = untrusted.neutralise(json.dumps(output, indent=2, default=str))
         if len(text) > _MAX_OUTPUT_CHARS:
             text = text[: _MAX_OUTPUT_CHARS - 1] + "…"
         lines += ["", "### Output", "```json", text, "```"]

@@ -30,6 +30,7 @@ import {
 import { parseQuarantinePolicy } from '@/services/quarantinePolicyService'
 import { extractErrorMessage } from '@/services/apiErrors'
 import { formatDay } from '@/utils/formatters'
+import { isSafeExternalUrl } from '@/utils/safeUrl'
 import {
   QUARANTINE_VIEW_STATUSES,
   overCapText,
@@ -328,16 +329,21 @@ function QuarantineRow({
               // conflict badge fires when Jira reports Done-category while
               // the signature still failed recently.
               <span className="inline-flex items-center gap-1">
-                <a
-                  href={row.defect_jira_url ?? undefined}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={`Linked Jira issue ${row.defect_jira_key}`}
-                  className="inline-flex items-center gap-0.5 text-[var(--color-accent)] hover:underline"
-                >
-                  {row.defect_jira_key}
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
+                {isSafeExternalUrl(row.defect_jira_url) ? (
+                  <a
+                    href={row.defect_jira_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`Linked Jira issue ${row.defect_jira_key}`}
+                    className="inline-flex items-center gap-0.5 text-[var(--color-accent)] hover:underline"
+                  >
+                    {row.defect_jira_key}
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                ) : (
+                  // A stored address that is not a plain web address is not linked.
+                  <span title={`Linked Jira issue ${row.defect_jira_key}`}>{row.defect_jira_key}</span>
+                )}
                 {row.defect_external_status && (
                   <span
                     className="text-2xs px-1.5 py-0.5 rounded border border-[var(--color-border)] text-[var(--color-text-muted)]"

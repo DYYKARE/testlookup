@@ -86,9 +86,11 @@ How a maintainer cuts a release. Users upgrading an install want
    `release-manifest.json` with the exact backend, frontend and MCP digests
    authenticated against CI, `docker-compose.demo-images.yml` with the resolved
    cloudflared digest, `testlookup-public-demo-v1` as the explicit demo
-   capability, and `testlookup-offline-X.Y.Z.intoto.jsonl`, the signed SLSA
-   build provenance of those seven files. Review the tunnel digest in the
-   generated overlay, then attach all eight assets to the
+   capability, `docker-compose.gcp-vm.yml` and `testlookup-gcp-vm-v1` for the
+   authenticated GCP single-VM installer, and
+   `testlookup-offline-X.Y.Z.intoto.jsonl`, the signed SLSA build provenance
+   of those nine files. Review the tunnel digest in the generated overlay,
+   then attach all ten assets to the
    **draft** GitHub release: releases are immutable once published, so a file
    left off cannot be added later.
    OpenSSF Scorecard's Signed-Releases check reads the `.intoto.jsonl` asset,
@@ -104,11 +106,12 @@ How a maintainer cuts a release. Users upgrading an install want
    (add `--bundle testlookup-offline-X.Y.Z.intoto.jsonl` to check against the
    attached file instead of asking GitHub). The same command checks the
    `.sha256` file, `install.sh`, `SHA256SUMS`, `release-manifest.json`, the demo
-   image overlay and the demo capability marker. The
-   documented bootstrap authenticates `install.sh` before execution. The online
-   installer verifies the last two data files with the attached provenance
-   bundle, then verifies every manifest digest against CI before it starts
-   Compose.
+   image overlay, the demo capability marker, the GCP override, and the GCP
+   capability marker. The documented bootstrap authenticates `install.sh`
+   before execution. In GCP mode, it also verifies the signed checksums,
+   manifest, GCP override, and capability marker before invoking the installer.
+   The installer uses the attached provenance and verifies every manifest
+   digest against CI before starting Compose.
    `make offline-bundle` builds the images from source, so use it for
    testing, not for a release. Under Podman it also names the app images
    `localhost/testlookup/...`, which a Docker host cannot import.

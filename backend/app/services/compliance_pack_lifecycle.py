@@ -85,6 +85,38 @@ def retire_early(
     return stamped
 
 
+#: ``settings_audit_log.action`` values for the end of a pack's life. The table is never purged and does not
+#: cascade with the project, so these rows outlive the pack they describe.
+PACK_AUDIT_RETIRED = "pack_retired"
+PACK_AUDIT_DELETED = "pack_deleted"
+PACK_AUDIT_PURGED = "pack_purged"
+
+
+def pack_audit_row(pack: Any, action: str, *, actor: Any = None, reason: Optional[str] = None):
+    """A tombstone for a compliance pack: who ended it, why, and which pack it was.
+
+    A pack is signed audit evidence. Retiring or deleting one used to leave only a process log line, so once
+    the row was gone nothing durable said the pack had existed, what its manifest digest was, or who removed it.
+    The row carries the identifiers a reviewer needs to match an exported copy against: project, release,
+    manifest digest and signing key. Stages nothing itself; the caller adds it to the transaction that makes
+    the change, so the two commit together or not at all.
+    """
+    from app.models.postgres import SettingsAuditLog  # noqa: PLC0415
+
+    def _field(name: str) -> str:
+        value = getattr(pack, name, None)
+        return f"{name}={value}" if value is not None else f"{name}="
+
+    return SettingsAuditLog(
+        setting_key=f"compliance_pack:{getattr(pack, 'id', '')}",
+        action=action,
+        actor_id=getattr(actor, "id", None),
+        actor_name=(getattr(actor, "username", None) or getattr(actor, "email", None)) if actor else None,
+        changed_fields=[_field(name) for name in ("project_id", "release_id", "manifest_sha256", "signing_key_id")],
+        reason=(reason or None) and reason[:2000],
+    )
+
+
 async def get_pack_for_write(db, pack_id: uuid.UUID):
     """Load a pack for a mutating operation. Read-only; caller owns the session."""
     return (

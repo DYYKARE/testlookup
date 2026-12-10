@@ -1219,7 +1219,27 @@ async def main(reset: bool = False, wipe_only: bool = False) -> None:
     print("=" * 62)
 
 
+def _refuse_in_production_without_opt_in() -> None:
+    """Stop before touching a production database unless demo seeding was asked for.
+
+    The script creates sign-in accounts with known passwords and sample
+    projects. The release images carry it, so one mistaken command on a real
+    install would add those accounts. ``TL_ALLOW_DEMO_SEED=true`` is the opt-in;
+    the release stack's ``demo`` profile sets it.
+    """
+    environment = (os.environ.get("APP_ENV") or "development").strip().lower()
+    allowed = (os.environ.get("TL_ALLOW_DEMO_SEED") or "").strip().lower() in ("1", "true", "yes")
+    if environment in ("production", "staging") and not allowed:
+        print(
+            f"Refusing: APP_ENV={environment}. This script creates demo accounts with known "
+            "passwords. Set TL_ALLOW_DEMO_SEED=true to seed a demo install on purpose.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+
+
 if __name__ == "__main__":
+    _refuse_in_production_without_opt_in()
     parser = argparse.ArgumentParser(description="Seed TestLookup dev database")
     parser.add_argument("--reset", action="store_true", help="Wipe existing seed data and re-seed")
     parser.add_argument("--wipe-only", action="store_true", help="Wipe seed data without re-seeding")

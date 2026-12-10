@@ -90,10 +90,14 @@ def test_epoch_seconds_as_a_string_or_a_number_are_exact():
     assert v.parse_evidence_time(1760954405) == v.EvidenceTime(expected, zone_assumed=False)
 
 
-def test_the_redactor_really_turns_an_epoch_string_into_a_phone_marker_which_is_untimed():
-    redacted = redact_text("1760954405.000")
-    assert redacted.startswith("[REDACTED_PHONE]")
-    assert v.parse_evidence_time(redacted) is None
+def test_an_epoch_string_survives_the_redactor_and_an_older_phone_marker_is_untimed():
+    # The redactor used to read ten bare digits as a phone number, so an epoch time was stored as
+    # "[REDACTED_PHONE].000". It keeps a bare digit run now; evidence stored before that still holds
+    # the marker, which stays untimed.
+    kept = redact_text("1760954405.000")
+    assert kept == "1760954405.000"
+    assert v.parse_evidence_time(kept) is not None
+    assert v.parse_evidence_time("[REDACTED_PHONE].000") is None
     assert v.parse_evidence_time("[REDACTED_PHONE]") is None
 
 

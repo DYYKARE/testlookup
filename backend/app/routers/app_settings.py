@@ -139,6 +139,17 @@ async def get_smtp_config(
     )
 
 
+@router.get("/security-posture")
+async def read_security_posture(
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
+) -> dict:
+    """The graded security-configuration report (ADMIN). Names settings, never their values."""
+    from app.core import security_posture
+    from app.core.config import settings as _settings
+
+    return security_posture.report(_settings)
+
+
 @router.put("/smtp", response_model=SmtpConfigRead)
 async def update_smtp_config(
     payload: SmtpConfigUpdate,
@@ -221,7 +232,7 @@ async def test_smtp_config(
     msg["From"] = cfg.get("from_address", "noreply@example.com")
     msg["To"] = current_user.email
 
-    from app.services.notification.email_service import smtp_host
+    from app.services.notification.email_service import smtp_host, smtp_tls_options
 
     # The relay every real send dials (code review + QA of H10). The button
     # fell back to localhost instead, so with no stored host it tested -- and,
@@ -252,6 +263,7 @@ async def test_smtp_config(
             password=cfg.get(_SMTP_SECRET_FIELD) or None,
             use_tls=bool(cfg.get("tls", True)),
             start_tls=not bool(cfg.get("tls", True)),
+            **smtp_tls_options(),
         )
         logger.info("SMTP test email sent for user_id=%s", current_user.id)
         return SmtpTestResult(success=True, message=f"Test email sent to {current_user.email}")

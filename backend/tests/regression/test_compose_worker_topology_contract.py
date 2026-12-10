@@ -20,8 +20,8 @@ TOPOLOGIES = (
     pytest.param(("docker-compose.release.yml",), id="release"),
     pytest.param(("docker-compose.dev-lite.yml",), id="dev-lite"),
     pytest.param(
-        ("docker-compose.yml", "docker-compose.gcp-vm.yml"),
-        id="gcp-base-plus-override",
+        ("docker-compose.release.yml", "docker-compose.gcp-vm.yml"),
+        id="gcp-release-plus-override",
     ),
     pytest.param(
         ("docker-compose.release.yml", "docker-compose.airgap.yml"),
@@ -71,8 +71,8 @@ def test_supported_compose_topology_aligns_shards_with_effective_environment(
     (
         pytest.param(("docker-compose.release.yml",), id="release"),
         pytest.param(
-            ("docker-compose.yml", "docker-compose.gcp-vm.yml"),
-            id="gcp-base-plus-override",
+            ("docker-compose.release.yml", "docker-compose.gcp-vm.yml"),
+            id="gcp-release-plus-override",
         ),
         pytest.param(
             ("docker-compose.release.yml", "docker-compose.airgap.yml"),
@@ -96,26 +96,21 @@ def test_production_topologies_isolate_agent_children(compose_files):
     )
 
 
-def test_gcp_single_vm_override_runs_the_registry_images():
-    # The owner-specific deploy-staging.yml workflow left the public repo
-    # (OSS release); the single-VM override itself is a documented mode
-    # (docs/operations/deploy-single-vm.md) and keeps its image contract.
+def test_gcp_single_vm_override_cannot_replace_authenticated_images():
+    # install.sh owns image selection through docker-compose.images.yml. The
+    # routing/profile overlay must not reintroduce tags or local build inputs.
     override = load_compose_topology((ROOT / "docker-compose.gcp-vm.yml",))
     services = override["services"]
-    backend_image = (
-        "gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/"
-        "testlookup-backend:${IMAGE_TAG:?IMAGE_TAG must be set}"
-    )
-    for service in ("db-migrate", "backend", "worker", "worker-children", "beat", "seed-init"):
-        assert services[service]["image"] == backend_image
-    assert services["frontend"]["image"] == (
-        "gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/"
-        "testlookup-frontend:${IMAGE_TAG:?IMAGE_TAG must be set}"
-    )
-    assert services["mcp"]["image"] == (
-        "gcr.io/${GCP_PROJECT_ID:?GCP_PROJECT_ID must be set}/"
-        "testlookup-mcp:${IMAGE_TAG:?IMAGE_TAG must be set}"
-    )
+    expected = {
+        "postgres", "mongo", "redis", "minio",
+        "db-budget-check", "minio-setup", "db-migrate", "backend", "frontend",
+        "worker", "worker-children", "beat", "seed-init", "mcp", "ollama", "chromadb",
+    }
+    assert expected == set(services)
+    assert all(service.get("image") is None and service.get("build") is None for service in services.values())
+    assert services["worker"]["profiles"] == ["async"]
+    assert services["worker-children"]["profiles"] == ["async"]
+    assert services["beat"]["profiles"] == ["async"]
 
 
 def test_negative_shard_count_fails_closed(tmp_path):

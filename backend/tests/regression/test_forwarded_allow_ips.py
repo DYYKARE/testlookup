@@ -487,7 +487,7 @@ SELF_CONTAINED_PRODUCTION_COMPOSE = ("docker-compose.release.yml",)
 PRODUCTION_COMPOSE_OVERRIDES = {
     "docker-compose.airgap.yml": "docker-compose.release.yml",
     "docker-compose.demo.yml": "docker-compose.release.yml",
-    "docker-compose.gcp-vm.yml": "docker-compose.yml",
+    "docker-compose.gcp-vm.yml": "docker-compose.release.yml",
 }
 
 #: Compose files with no production frontend, so no proxy to trust.
@@ -577,37 +577,27 @@ def test_every_self_contained_production_compose_declares_the_boundary(name):
     assert "TRUSTED_PROXY_IPS" in _declared_env_keys(_compose_backend(name))
 
 
-def test_the_gcp_vm_override_declares_it_because_it_bypasses_gunicorn():
-    """It sets its own `command:`, so gunicorn_conf.py is never loaded.
-
-    Its base is the DEV compose, which has no reason to declare a proxy trust
-    boundary, and it swaps in the production frontend — so this override is the
-    only place the setting can live.
-    """
-    service = _compose_backend("docker-compose.gcp-vm.yml")
-    command = str(service.get("command", ""))
-    assert "uvicorn" in command and "gunicorn" not in command, (
-        "docker-compose.gcp-vm.yml now runs gunicorn, so gunicorn_conf.py "
-        "supplies the default and this test should be revisited"
-    )
-    value = [
-        str(item)
+def test_the_gcp_vm_override_inherits_the_release_proxy_boundary():
+    """GCP changes routing only and cannot replace the release backend."""
+    override = load_compose_file(ROOT / "docker-compose.gcp-vm.yml")["services"]
+    assert override["backend"].get("build") is None
+    assert not _declared_env_keys(override["backend"])
+    assert "command" not in override["backend"]
+    service = _compose_backend("docker-compose.release.yml")
+    assert "gunicorn" in str(service.get("command", ""))
+    value = next(
+        str(item).partition(":-")[2].rstrip("}")
         for item in service["environment"]
         if str(item).startswith("TRUSTED_PROXY_IPS=")
-    ]
-    assert value, (
-        "the GCP VM backend runs uvicorn directly behind the production nginx "
-        "and declares no TRUSTED_PROXY_IPS, so it reports the proxy as every "
-        "caller — the exact defect H2 reported, in a topology the fix missed"
     )
-    default = value[0].partition(":-")[2].rstrip("}")
+    default = value
     assert _is_a_real_trust_boundary(default)
 
 
-@pytest.mark.parametrize("name", ["docker-compose.airgap.yml", "docker-compose.demo.yml"])
+@pytest.mark.parametrize("name", ["docker-compose.airgap.yml", "docker-compose.demo.yml", "docker-compose.gcp-vm.yml"])
 def test_an_override_does_not_drop_the_boundary_its_base_declares(name):
-    """airgap and demo layer on release; redefining the backend env would drop it."""
-    service = _compose_backend(name)
+    """Production overrides layer on release; redefining backend env can drop it."""
+    service = load_compose_file(ROOT / name).get("services", {}).get("backend", {})
     keys = _declared_env_keys(service)
     assert not keys or "TRUSTED_PROXY_IPS" in keys, (
         f"{name} now sets backend environment keys without "

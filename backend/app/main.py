@@ -25,8 +25,10 @@ from app.bootstrap import (
 from app.core.config import settings
 from app.core.demo_mode import install_demo_mode
 from app.core.request_path import routed_path
+from app.middleware.commit_before_response import CommitBeforeResponseMiddleware
 from app.middleware.request_hardening import (
     RequestBodyLimitMiddleware,
+    ResponseSecurityHeadersMiddleware,
     StrictTransportSecurityMiddleware,
 )
 from app.core.http_client import close_http_client
@@ -179,6 +181,19 @@ async def lifespan(app: FastAPI):
     if development_refusal:
         raise RuntimeError(development_refusal)
 
+    # The graded configuration report: its counts in the log on every start,
+    # and a refusal only when the operator asked for the strict baseline.
+    from app.core import security_posture
+
+    posture = security_posture.report(settings)
+    logger.info("security_posture", baseline=posture["baseline"], **posture["summary"])
+    refused = security_posture.strict_refusals(settings)
+    if refused:
+        raise RuntimeError(
+            "Refusing to start: SECURITY_BASELINE=strict and "
+            + "; ".join(f"{c.id}: {c.summary}" for c in refused)
+        )
+
     if settings.APP_ENV == "production":
         capacity = await verify_server_connection_budget()
         logger.info("PostgreSQL fleet connection budget verified", **capacity)
@@ -257,8 +272,11 @@ app = FastAPI(
     # Swagger instead. A page you can only reach by not linking to it is not
     # reachable documentation.
     # API_DOCS_ENABLED=false turns the three reference routes off.
-    docs_url="/api-docs" if settings.API_DOCS_ENABLED else None,
-    redoc_url="/api-docs/redoc" if settings.API_DOCS_ENABLED else None,
+    # The two HTML pages are served by app/routers/api_docs.py (mounted below)
+    # from assets shipped in the image. FastAPI's own pages load Swagger UI and
+    # ReDoc from a public CDN, on the origin that holds the session tokens.
+    docs_url=None,
+    redoc_url=None,
     # Under the /api-docs prefix on purpose. The ingress routes /api/,
     # /webhooks/, /ws/, /health/ and /api-docs to this service (never /metrics);
     # everything else falls through to the SPA. A bare /openapi.json therefore
@@ -269,6 +287,11 @@ app = FastAPI(
     openapi_url="/api-docs/openapi.json" if settings.API_DOCS_ENABLED else None,
     lifespan=lifespan,
 )
+
+if settings.API_DOCS_ENABLED:
+    from app.routers import api_docs as _api_docs
+
+    app.include_router(_api_docs.router)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
@@ -293,6 +316,10 @@ app.add_exception_handler(VaultReferenceError, _vault_reference_error_handler)
 # Last resort: a JSON body with the request id for analytics routes, Starlette's
 # plain "Internal Server Error" everywhere else. Never a trace.
 app.add_exception_handler(Exception, unhandled_exception_handler)
+# Commit before the response is sent. Registered FIRST of all on purpose: the
+# first middleware registered is the innermost, and this one has to run in the
+# endpoint's own task. See app/middleware/commit_before_response.py.
+app.add_middleware(CommitBeforeResponseMiddleware)
 # The body-size limit for every content type. Registered BEFORE
 # configure_middlewares on purpose: add_middleware makes each new middleware
 # the outermost, so the first one registered is the innermost. Its 413 then
@@ -510,6 +537,11 @@ async def rate_limit_auth(request: Request, call_next):
 # runs before it: a refused write never spends an auth rate-limit token. Inert
 # unless settings.DEMO_MODE is true. See app/core/demo_mode.py.
 install_demo_mode(app)
+
+# The browser security headers on every answer. Registered just before HSTS,
+# so it sits directly inside it: outside every middleware that can answer on
+# its own (a 429, a refusal and a CORS preflight carry the headers too).
+app.add_middleware(ResponseSecurityHeadersMiddleware)
 
 # Strict-Transport-Security on https responses. Second to last: outside every
 # middleware that can answer on its own (the rate limiter's 429, the demo

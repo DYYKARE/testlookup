@@ -1,4 +1,4 @@
-import { getData } from './http'
+import { getData, postData } from './http'
 import type { AIAnalysisDiffBrief } from '@/types/aiHistory'
 
 export interface RunCompareSummary {
@@ -125,5 +125,9 @@ export const runCompareService = {
   compareLatestSuite: (suiteName: string, projectId?: string | null) =>
     getData<RunCompareResponse>('/api/v1/runs/compare/latest', {
       params: { suite_name: suiteName, ...(projectId ? { project_id: projectId } : {}) },
+    }),
+  generateReport: (left: string, right: string, suiteName?: string | null) =>
+    postData<RunCompareResponse>('/api/v1/runs/compare/report', undefined, {
+      params: { left, right, ...(suiteName ? { suite_name: suiteName } : {}) },
     }),
 }

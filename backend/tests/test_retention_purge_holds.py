@@ -25,6 +25,9 @@ from app.services import retention_hold_service as holds
 from app.services import retention_service as svc
 from tests.test_retention_purge import PROJECT_ID, _FakeDB, _FakeMongo, _FakeStorage, _policy_row
 
+HELD_SESSION_ID = uuid.UUID("dddddddd-0000-0000-0000-000000000001")
+FREE_SESSION_ID = uuid.UUID("dddddddd-0000-0000-0000-000000000002")
+
 
 class _CaptureDB(_FakeDB):
     """``_FakeDB`` that also keeps every statement as (kind, table, postgres SQL)."""
@@ -70,7 +73,10 @@ def _world(now, **kwargs):
         policy=_policy_row(),
         run_rows=[(run_id, f"uploads/{PROJECT_ID}/{run_id}/", now - timedelta(days=400))],
         tc_rows=[(tc_id, run_id)],
-        live_slugs=["slug-held", "slug-free"],
+        live_slugs=[
+            (HELD_SESSION_ID, str(HELD_SESSION_ID)),
+            (FREE_SESSION_ID, str(FREE_SESSION_ID)),
+        ],
         events=events,
         **kwargs,
     )
@@ -257,13 +263,13 @@ async def test_a_project_hold_empties_the_ai_plan_and_is_always_honoured(stub_re
     assert "held_run_ids" not in stub_reads["calls"], "the project arm already excludes everything"
 
 
-async def test_held_runs_join_the_ai_exclusions_and_their_slugs_are_dropped(stub_reads, monkeypatch):
-    from app.services.stream_service import canonical_test_run_uuid
-
+async def test_held_runs_join_the_ai_exclusions_and_their_sessions_are_dropped(stub_reads, monkeypatch):
     now = datetime.now(timezone.utc)
-    held_slug_run = canonical_test_run_uuid("slug-held")
     other = uuid.uuid4()
-    stub_reads.update(live=[_ref("run", "Run matter", held_slug_run)], held_ids={held_slug_run, other})
+    stub_reads.update(
+        live=[_ref("run", "Run matter", HELD_SESSION_ID)],
+        held_ids={HELD_SESSION_ID, other},
+    )
     seen: dict = {}
 
     async def _plan(db, mongo, *, project_id, caps, exclude_run_ids=()):
@@ -273,10 +279,17 @@ async def test_held_runs_join_the_ai_exclusions_and_their_slugs_are_dropped(stub
     monkeypatch.setattr(ai_history_retention, "plan_over_cap", _plan)
     db, mongo, storage, _ = _world(now)
     await svc.run_purge(db, project_id=PROJECT_ID, mode="execute", now=now, mongo=mongo, storage=storage)
-    assert {held_slug_run, other} <= set(seen["exclude"])
+    assert {HELD_SESSION_ID, other} <= set(seen["exclude"])
     assert uuid.UUID("aaaaaaaa-0000-0000-0000-000000000001") in seen["exclude"], "the purged runs stay excluded"
     (live_filter,) = mongo.collections["live_execution_events"].delete_filters
-    assert "slug-held" not in live_filter["run_id"]["$in"] and "slug-free" in live_filter["run_id"]["$in"]
+    assert live_filter == {
+        "project_id": str(PROJECT_ID),
+        "retention_scope": "project_session",
+        "session_id": {"$in": sorted([
+            "aaaaaaaa-0000-0000-0000-000000000001",
+            str(FREE_SESSION_ID),
+        ])},
+    }
 
 
 @pytest.mark.parametrize("mode", ["preview", "execute"])

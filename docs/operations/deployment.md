@@ -15,7 +15,7 @@ The manifests in this repository describe supported topologies. They are not evi
 | Compose: release images, no clone | `install.sh` downloads `docker-compose.release.yml` and pulls prebuilt images | In Compose | A single host running published images | [Compose](deploy-compose.md#release-images-without-a-clone) |
 | Compose: air-gapped | `docker-compose.release.yml` + `docker-compose.airgap.yml` | In Compose | Hosts with no internet access | [Compose](deploy-compose.md#air-gapped-override), [air-gapped install](../../user-guide/air-gapped-install.md) |
 | Compose: monitoring add-on | `docker-compose.monitoring.yml` layered on the stack | n/a | Prometheus, Grafana and Jaeger next to Compose | [Compose](deploy-compose.md#monitoring-add-on) |
-| Single VM (GCP) | `docker-compose.yml` + `docker-compose.gcp-vm.yml` | In Compose on the VM | A small team on one cloud VM | [Single VM](deploy-single-vm.md) |
+| Single VM (GCP) | Authenticated installer: `docker-compose.release.yml` + `docker-compose.gcp-vm.yml` + generated digest override | In Compose on the VM | A small team on one cloud VM | [Single VM](deploy-single-vm.md) |
 | Public read-only demo | `docker-compose.release.yml` + `docker-compose.demo.yml` via `scripts/demo/demo.sh` | In Compose on the VM, rebuilt nightly | A public demo anyone can explore, behind a Cloudflare tunnel | [Public demo](public-demo.md) |
 | Cloud Run templates | `infra/cloudrun/*` | Managed services you provide | Serverless API/UI/MCP with managed data | [Single VM and Cloud Run](deploy-single-vm.md#cloud-run-templates) |
 | Kubernetes: generic overlays | `k8s/base` + `k8s/overlays/{dev,staging,prod,self-hosted}` | Provided by you (managed or in-cluster) | Any conformant cluster | [Kubernetes](deploy-kubernetes.md) |
@@ -60,7 +60,7 @@ The backend refuses to start with `APP_ENV=production` or `staging` when `APP_SE
 | Mode | Where secrets live | Keys you must set |
 |---|---|---|
 | Compose (all variants) | `.env` next to the compose file. `make quickstart` generates it with `scripts/gen-dev-env.sh` (development mode); `install.sh` uses `scripts/gen-dev-env.sh --release` (production mode) | `POSTGRES_PASSWORD`, `MONGO_PASSWORD`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` (Compose refuses to start without them), `FLOWER_PASSWORD` (source-built stack), `APP_SECRET_KEY`, `JWT_SECRET_KEY`, `WEBHOOK_SECRET`; `REDIS_PASSWORD` turns on broker authentication; `INITIAL_ADMIN_PASSWORD` for the first admin of a release install; `GF_SECURITY_ADMIN_PASSWORD` for the monitoring add-on |
-| Single VM (GCP) | `.env` copied from `.env.gcp-vm.example` | The Compose keys above plus `GCP_PROJECT_ID` and `IMAGE_TAG` (required by `docker-compose.gcp-vm.yml`) |
+| Single VM (GCP) | Installer-generated `.env` (mode `0600`) | The release Compose keys above; `COMPOSE_FILE` must retain all three authenticated files and `COMPOSE_PROFILES` must include `async` |
 | Kubernetes, all overlays | Secret `testlookup-secrets` in the target namespace | `APP_SECRET_KEY`, `JWT_SECRET_KEY`, `DATABASE_URL`, `POSTGRES_PASSWORD`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MONGO_URI`, `WEBHOOK_SECRET`; optional provider and integration tokens. See [Kubernetes secrets](deploy-kubernetes.md#secret-testlookup-secrets) |
 | OpenShift + Artifactory | Created by `deploy-openshift-artifactory.sh` on first install | Generated; you supply only the Artifactory credentials in `artifactory.env` |
 | EKS via Terraform | AWS Secrets Manager (written by Terraform) | Synced into `testlookup-secrets` before deploy |

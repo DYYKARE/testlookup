@@ -9,7 +9,6 @@ meaning — the total the framework reported for the test.
 """
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, TypedDict
@@ -138,8 +137,27 @@ MAX_PHASE_MS = 24 * 60 * 60 * 1000
 #: ``test_cases.worker_id`` is VARCHAR(64).
 WORKER_ID_MAX_CHARS = 64
 
-# A trailing zone word after the clock, as TestNG writes it ("2026-10-14T10:00:01 UTC", "... IST").
-_ZONE_WORD = re.compile(r"\s+([A-Za-z]{1,5})$")
+#: No report clock is longer than this ("2026-10-14T10:00:01.123456789+05:30 AEDT" is 41 characters). A longer
+#: attribute is not a timestamp, and it is refused before any scanning so that parse cost cannot grow with it.
+MAX_REPORT_TIME_CHARS = 64
+_ASCII_LETTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+
+def _split_zone_word(text: str) -> tuple[str, Optional[str]]:
+    """``(clock, zone_word)`` for a trailing zone word as TestNG writes it ("2026-10-14T10:00:01 UTC", "... IST").
+
+    A zone word is 1-5 ASCII letters after whitespace at the very end. Linear in ``len(text)``: one scan from the
+    right, no regular expression (a ``\\s+...$`` search backtracks quadratically on a long run of spaces).
+    """
+    end = len(text)
+    start = end
+    while start > 0 and text[start - 1] in _ASCII_LETTERS and end - start < 6:
+        start -= 1
+    if not 1 <= end - start <= 5 or start == 0 or not text[start - 1].isspace():
+        return text, None
+    return text[:start].rstrip(), text[start:]
+
+
 _UTC_WORDS = frozenset({"UTC", "GMT", "UT", "Z"})
 # The same plausibility window ``_from_epoch_ms`` applies: 2000-01-01 .. 2100-01-01 (UTC).
 _EARLIEST = datetime(2000, 1, 1, tzinfo=timezone.utc)
@@ -166,11 +184,12 @@ def parse_report_time(value: Any) -> tuple[Optional[datetime], bool]:
         return None, False
     if text.isdigit():
         return to_utc(text), False
+    if len(text) > MAX_REPORT_TIME_CHARS:
+        return None, False
     assumed = False
-    zone = _ZONE_WORD.search(text)
-    if zone:
-        text = text[: zone.start()]
-        if zone.group(1).upper() in _UTC_WORDS:
+    text, zone_word = _split_zone_word(text)
+    if zone_word is not None:
+        if zone_word.upper() in _UTC_WORDS:
             text += "+00:00"
         else:
             assumed = True

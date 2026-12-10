@@ -8,6 +8,7 @@ Claude Desktop / IDE clients can show the timeline inline.
 from __future__ import annotations
 
 import client as api  # type: ignore[import]
+import untrusted
 
 # D-156 (review F6): the per-test engines that answer (backend
 # analysis_agent._ANSWERING_ENGINES). "hint", "human_corrected" and "unknown"
@@ -133,14 +134,16 @@ def register(mcp) -> None:  # noqa: ANN001
                     lines.append(f"- **Decisions ({len(decisions)}):**")
                     for d in decisions[:10]:  # cap for readability
                         alts = d.get("alternatives") or []
-                        alt_note = f" (rejected: {', '.join(alts)})" if alts else ""
+                        alt_note = (
+                            f" (rejected: {', '.join(untrusted.short(alt) for alt in alts)})" if alts else ""
+                        )
                         tc_note = ""
                         if d.get("test_case_id"):
                             tc_note = f" [test `{d['test_case_id'][:8]}`]"
                         lines.append(
-                            f"  - `{d.get('decision_point', '?')}` → "
-                            f"**{d.get('chosen', '?')}**{alt_note}{tc_note} "
-                            f"— {d.get('rationale') or ''}"
+                            f"  - {untrusted.short(d.get('decision_point'), missing='?')} → "
+                            f"**{untrusted.short(d.get('chosen'), missing='?')}**{alt_note}{tc_note} "
+                            f"— {untrusted.inline(d.get('rationale'), limit=600, missing='')}"
                         )
                     if len(decisions) > 10:
                         lines.append(f"  - …and {len(decisions) - 10} more decisions")
@@ -154,12 +157,12 @@ def register(mcp) -> None:  # noqa: ANN001
                 lines.append("\n### Tests that fell back\n")
                 for t in fallback_tests[:15]:
                     lines.append(
-                        f"- `{t.get('test_name') or t.get('test_case_id', '?')[:16]}`: "
-                        f"**{t.get('fallback_from')}** → "
-                        f"**{t.get('analysis_mode')}** — "
-                        f"{t.get('fallback_reason') or 'unspecified'}"
+                        f"- {untrusted.inline(t.get('test_name'), limit=200, missing=str(t.get('test_case_id', '?'))[:16])}: "
+                        f"**{untrusted.short(t.get('fallback_from'))}** → "
+                        f"**{untrusted.short(t.get('analysis_mode'))}** — "
+                        f"{untrusted.inline(t.get('fallback_reason'), limit=300, missing='unspecified')}"
                     )
                 if len(fallback_tests) > 15:
                     lines.append(f"- …and {len(fallback_tests) - 15} more")
 
-        return "\n".join(lines)
+        return "\n".join(untrusted.with_notice(lines))

@@ -302,13 +302,35 @@ async def start_enrollment(
     verify against, but ``users.mfa_enabled`` stays false until a code proves
     the authenticator actually holds it. An abandoned enrollment therefore
     changes nothing about how the account authenticates.
+    
+    A signed-in caller must also send the account password; the forced path
+    (``enrollment_token``) follows a password check and needs none.
     """
-    user, _forced = await _resolve_enrolling_user(db, payload.enrollment_token, session_user)
+    user, forced = await _resolve_enrolling_user(db, payload.enrollment_token, session_user)
     if user.mfa_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="MFA is already enabled. Disable it first to enroll a new device.",
         )
+    if not forced:
+        # Voluntary enrollment used to need only the access token. Whoever held a
+        # stolen token could bind their own authenticator, which signs the owner
+        # out everywhere and then asks them for a code they do not have. The
+        # password is checked here, where the seed is issued: without the seed
+        # nobody can pass ``/enroll/confirm``. Same rules as ``/disable``: a wrong
+        # password counts toward the account lockout.
+        await _lock_account_row(db, user)
+        _assert_not_locked(user)
+        if not payload.password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Enter your password to set up two-factor authentication.",
+            )
+        if not verify_password(payload.password, user.hashed_password):
+            await _count_failed_attempt(db, user, request, reason="mfa_enroll_password")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Password is incorrect"
+            )
 
     secret, uri = await mfa_service.start_enrollment(db, user)
     await log_identity_event(

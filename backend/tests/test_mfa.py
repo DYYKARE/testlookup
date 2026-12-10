@@ -1458,7 +1458,7 @@ class TestEnrollmentFlow:
         resp = await client.post(
             "/api/v1/auth/mfa/enroll/start",
             headers={"Authorization": f"Bearer {tok}"},
-            json={},
+            json={"password": PASSWORD},
         )
         assert resp.status_code == 200
         await db.refresh(user)
@@ -1472,7 +1472,7 @@ class TestEnrollmentFlow:
         user = await make_user(db, username="enr-bad")
         tok = (await login(client, user=user)).json()["access_token"]
         headers = {"Authorization": f"Bearer {tok}"}
-        await client.post("/api/v1/auth/mfa/enroll/start", headers=headers, json={})
+        await client.post("/api/v1/auth/mfa/enroll/start", headers=headers, json={"password": PASSWORD})
 
         resp = await client.post(
             "/api/v1/auth/mfa/enroll/confirm", headers=headers, json={"code": "000000"}
@@ -1487,7 +1487,7 @@ class TestEnrollmentFlow:
         original = (await login(client, user=user)).json()
         headers = {"Authorization": f"Bearer {original['access_token']}"}
 
-        start = await client.post("/api/v1/auth/mfa/enroll/start", headers=headers, json={})
+        start = await client.post("/api/v1/auth/mfa/enroll/start", headers=headers, json={"password": PASSWORD})
         secret = start.json()["secret"]
         confirm = await client.post(
             "/api/v1/auth/mfa/enroll/confirm",
@@ -1533,7 +1533,7 @@ class TestEnrollmentFlow:
         user = await make_user(db, username="enr-audit")
         tok = (await login(client, user=user)).json()["access_token"]
         headers = {"Authorization": f"Bearer {tok}"}
-        start = await client.post("/api/v1/auth/mfa/enroll/start", headers=headers, json={})
+        start = await client.post("/api/v1/auth/mfa/enroll/start", headers=headers, json={"password": PASSWORD})
         await client.post(
             "/api/v1/auth/mfa/enroll/confirm",
             headers=headers,
@@ -1566,7 +1566,7 @@ class TestEnrollmentFlow:
         resp = await client.post(
             "/api/v1/auth/mfa/enroll/start",
             headers={"Authorization": f"Bearer {tok}"},
-            json={},
+            json={"password": PASSWORD},
         )
         assert resp.status_code == 409
 
@@ -1913,3 +1913,56 @@ class TestWiringInvariants:
         assert security.MFA_CHALLENGE_TOKEN_TYPE != "access"
         assert security.MFA_ENROLLMENT_TOKEN_TYPE != "access"
         assert security.MFA_CHALLENGE_TOKEN_TYPE != security.MFA_ENROLLMENT_TOKEN_TYPE
+
+
+# ── Voluntary enrollment needs the password, not only the access token ───────
+
+
+class TestVoluntaryEnrollmentRequiresPassword:
+    """An access token alone must not bind a new authenticator to the account.
+
+    Before this guard a stolen access token could call ``/enroll/start`` and
+    ``/enroll/confirm``: every session of the owner was revoked and their next
+    sign-in asked for a code only the thief could produce.
+    """
+
+    async def test_no_password_is_refused_and_no_seed_is_issued(self, db, client):
+        user = await make_user(db, username="enr-nopw")
+        tok = (await login(client, user=user)).json()["access_token"]
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        resp = await client.post("/api/v1/auth/mfa/enroll/start", headers=headers, json={})
+
+        assert resp.status_code == 400
+        assert "secret" not in resp.text and "otpauth" not in resp.text
+        await db.refresh(user)
+        assert user.mfa_enabled is False
+        assert (await mfa_service.load_totp_secret(db, user)).secret is None
+
+    async def test_wrong_password_is_refused_and_counts_toward_lockout(self, db, client):
+        user = await make_user(db, username="enr-wrongpw")
+        tok = (await login(client, user=user)).json()["access_token"]
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        resp = await client.post(
+            "/api/v1/auth/mfa/enroll/start", headers=headers, json={"password": "not-the-password"}
+        )
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Password is incorrect"
+        await db.refresh(user)
+        assert (await mfa_service.load_totp_secret(db, user)).secret is None
+        assert (user.failed_login_attempts or 0) >= 1
+
+    async def test_right_password_starts_enrollment(self, db, client):
+        user = await make_user(db, username="enr-rightpw")
+        tok = (await login(client, user=user)).json()["access_token"]
+
+        resp = await client.post(
+            "/api/v1/auth/mfa/enroll/start",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={"password": PASSWORD},
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["secret"]

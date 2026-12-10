@@ -13,6 +13,7 @@ from app.core.deps import (
     _api_key_bound_project,
     _enforce_api_key_project_binding,
     get_current_active_user,
+    governance_by_a_person,
     require_project_access,
     require_role,
 )
@@ -426,7 +427,7 @@ async def update_policy(
     return policy
 
 
-@router.post("/{policy_id}/publish", response_model=ReleaseGatePolicyResponse)
+@router.post("/{policy_id}/publish", response_model=ReleaseGatePolicyResponse, dependencies=[Depends(governance_by_a_person)])
 async def publish_policy(
     policy_id: uuid.UUID,
     # N20: _enforce_policy_binding below confines a project-bound key.
@@ -503,7 +504,7 @@ async def publish_policy(
     return policy
 
 
-@router.post("/{policy_id}/deactivate", response_model=ReleaseGatePolicyResponse)
+@router.post("/{policy_id}/deactivate", response_model=ReleaseGatePolicyResponse, dependencies=[Depends(governance_by_a_person)])
 async def deactivate_policy(
     policy_id: uuid.UUID,
     # N20: _enforce_policy_binding below confines a project-bound key.
@@ -539,7 +540,7 @@ async def deactivate_policy(
     return policy
 
 
-@router.delete("/{policy_id}", status_code=204)
+@router.delete("/{policy_id}", status_code=204, dependencies=[Depends(governance_by_a_person)])
 async def delete_policy(
     policy_id: uuid.UUID,
     # N20: _enforce_policy_binding below confines a project-bound key.

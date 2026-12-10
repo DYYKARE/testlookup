@@ -2,12 +2,13 @@
 # Install from an immutable release without cloning the repository.
 # After editing this file, update the Git blob ID in README.md,
 # GETTING_STARTED.md, docs/operations/deploy-compose.md and
-# docs/operations/public-demo.md.
+# docs/operations/public-demo.md and docs/operations/deploy-single-vm.md.
 set -euo pipefail
 
 export GH_HOST=github.com
 TL_REPOSITORY="test-intelligence/testlookup"
 TL_DEMO="${TL_DEMO:-0}"
+TL_GCP_VM="${TL_GCP_VM:-0}"
 case "$TL_DEMO" in
   0 | 1) ;;
   *)
@@ -15,6 +16,17 @@ case "$TL_DEMO" in
     exit 1
     ;;
 esac
+case "$TL_GCP_VM" in
+  0 | 1) ;;
+  *)
+    printf 'error: TL_GCP_VM must be 0 or 1.\n' >&2
+    exit 1
+    ;;
+esac
+[ "$TL_DEMO" != 1 ] || [ "$TL_GCP_VM" != 1 ] || {
+  printf 'error: TL_DEMO and TL_GCP_VM are separate deployment modes.\n' >&2
+  exit 1
+}
 
 require_gh_capabilities() {
   command -v gh >/dev/null 2>&1 || {
@@ -58,8 +70,26 @@ TL_DEMO_RELEASE_FILTER='
     )
   | .tag_name
 '
+TL_GCP_RELEASE_FILTER='
+  .tag_name as $tag
+  | ([.assets[].name]) as $assets
+  | select(
+      .draft == false
+      and .prerelease == false
+      and .immutable == true
+      and ($tag | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+      and (($assets | index("install.sh")) != null)
+      and (($assets | index("testlookup-offline-\($tag | ltrimstr("v")).intoto.jsonl")) != null)
+      and (($assets | index("SHA256SUMS")) != null)
+      and (($assets | index("release-manifest.json")) != null)
+      and (($assets | index("docker-compose.gcp-vm.yml")) != null)
+      and (($assets | index("testlookup-gcp-vm-v1")) != null)
+    )
+  | .tag_name
+'
 TL_RELEASE_FILTER="$TL_STANDARD_RELEASE_FILTER"
 [ "$TL_DEMO" = 0 ] || TL_RELEASE_FILTER="$TL_DEMO_RELEASE_FILTER"
+[ "$TL_GCP_VM" = 0 ] || TL_RELEASE_FILTER="$TL_GCP_RELEASE_FILTER"
 
 require_gh_capabilities
 if [ -n "${TL_INSTALLER_VERSION:-}" ]; then
@@ -75,6 +105,8 @@ if [ -n "${TL_INSTALLER_VERSION:-}" ]; then
   [ "$TL_SELECTED" = "$TL_INSTALLER_VERSION" ] || {
     if [ "$TL_DEMO" = 1 ]; then
       printf 'error: %s is not an eligible immutable release with authenticated public-demo-v1 assets and checksums.\n' "$TL_INSTALLER_VERSION" >&2
+    elif [ "$TL_GCP_VM" = 1 ]; then
+      printf 'error: %s is not an eligible immutable release with authenticated GCP single-VM assets and checksums.\n' "$TL_INSTALLER_VERSION" >&2
     else
       printf 'error: %s is not an eligible immutable installer release with install.sh and its version-matched provenance bundle.\n' "$TL_INSTALLER_VERSION" >&2
     fi
@@ -90,6 +122,8 @@ else
   [ -n "$TL_INSTALLER_VERSION" ] || {
     if [ "$TL_DEMO" = 1 ]; then
       printf 'error: no eligible immutable TestLookup release carries authenticated public-demo-v1 assets and checksums.\n' >&2
+    elif [ "$TL_GCP_VM" = 1 ]; then
+      printf 'error: no eligible immutable TestLookup release carries authenticated GCP single-VM assets and checksums.\n' >&2
     else
       printf 'error: no eligible immutable TestLookup release includes install.sh and its version-matched provenance bundle; use a source clone until one is published.\n' >&2
     fi
@@ -105,6 +139,14 @@ if [ "$TL_DEMO" = 1 ]; then
     --pattern SHA256SUMS
     --pattern docker-compose.demo-images.yml
     --pattern testlookup-public-demo-v1
+  )
+fi
+if [ "$TL_GCP_VM" = 1 ]; then
+  TL_DOWNLOAD_PATTERNS+=(
+    --pattern SHA256SUMS
+    --pattern release-manifest.json
+    --pattern docker-compose.gcp-vm.yml
+    --pattern testlookup-gcp-vm-v1
   )
 fi
 gh release download "$TL_INSTALLER_VERSION" --repo "$TL_REPOSITORY" \
@@ -199,5 +241,54 @@ if [ "$TL_DEMO" = 1 ]; then
   }
 fi
 
-TL_REF="$TL_INSTALLER_VERSION" TESTLOOKUP_VERSION="$TL_INSTALLER_VERSION" \
-  bash "$TL_BOOTSTRAP/install.sh"
+if [ "$TL_GCP_VM" = 1 ]; then
+  for asset in SHA256SUMS release-manifest.json docker-compose.gcp-vm.yml testlookup-gcp-vm-v1; do
+    verify_release_asset "$asset"
+    verify_attestation "$asset"
+  done
+  [ "$(tr -d '\r\n' < "$TL_BOOTSTRAP/testlookup-gcp-vm-v1")" = testlookup-gcp-vm-v1 ] || {
+    printf 'error: the release GCP single-VM capability marker is invalid.\n' >&2
+    exit 1
+  }
+  awk '
+    $1 == "\"schema_version\":" {
+      count += 1
+      value = $2
+      sub(/,$/, "", value)
+    }
+    END {
+      if (count != 1 || value != 2) exit 1
+      print value
+    }
+  ' "$TL_BOOTSTRAP/release-manifest.json" >/dev/null || {
+    printf 'error: the authenticated GCP release manifest is not schema version 2.\n' >&2
+    exit 1
+  }
+  for path in docker-compose.gcp-vm.yml testlookup-gcp-vm-v1; do
+    TL_SUM="$(tr -d '\r' < "$TL_BOOTSTRAP/SHA256SUMS" | awk -v p="$path" '
+      $2 == p || $2 == ("*" p) { count += 1; digest = $1 }
+      END {
+        if (count != 1 || length(digest) != 64 || digest ~ /[^0-9a-f]/) exit 1
+        print digest
+      }
+    ')" || {
+      printf 'error: the authenticated checksums do not uniquely cover required GCP asset %s.\n' "$path" >&2
+      exit 1
+    }
+    TL_GOT="$(sha256sum "$TL_BOOTSTRAP/$path" | cut -d' ' -f1)"
+    [ "$TL_GOT" = "$TL_SUM" ] || {
+      printf 'error: authenticated checksum mismatch for GCP asset %s.\n' "$path" >&2
+      exit 1
+    }
+  done
+fi
+
+if [ "$TL_GCP_VM" = 1 ]; then
+  # Even a capability-marked installer stages and validates the complete merge
+  # before the operator starts it with the documented --no-build command.
+  TL_REF="$TL_INSTALLER_VERSION" TESTLOOKUP_VERSION="$TL_INSTALLER_VERSION" \
+    TL_GCP_VM=1 TL_NO_UP=1 bash "$TL_BOOTSTRAP/install.sh"
+else
+  TL_REF="$TL_INSTALLER_VERSION" TESTLOOKUP_VERSION="$TL_INSTALLER_VERSION" \
+    bash "$TL_BOOTSTRAP/install.sh"
+fi

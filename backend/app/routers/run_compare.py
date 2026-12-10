@@ -1,14 +1,14 @@
 """
 Two-run compare API — Tier 2 item 8.
 
-Single endpoint: ``GET /api/v1/runs/compare?left={uuid}&right={uuid}``.
-Both runs must be accessible to the caller; the handler enforces
-tenant isolation on each side independently.
+The read endpoints compare accessible runs and attach only existing report
+state. Report generation is an explicit write command with project permission
+and API-key scope checks.
 """
 from __future__ import annotations
 
-import uuid
 import asyncio
+import uuid
 from typing import Optional
 
 import structlog
@@ -17,17 +17,20 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
-from app.core.permissions import rank_index
 from app.core.deps import (
-    _normalize_user_role,
+    _refuse_scoped_key_without_write_scope,
     get_current_active_user,
     get_db,
+    holds_role_for_project_write,
+    require_permission,
     resolve_project_scope,
 )
+from app.core.permissions import Permission, permission_refusal_detail
 from app.models.postgres import TestRun, User, UserRole
 from app.models.run_advisory_schemas import RunAdvisoryResponse
 from app.models.schemas import RunCompareResponse
 from app.services import run_advisory_service, run_compare_ai_service, run_compare_service
+from app.services.activity.service import ActorRef, record as record_activity
 
 router = APIRouter(prefix="/api/v1/runs", tags=["Run Compare"])
 logger = structlog.get_logger("routers.run_compare")
@@ -75,8 +78,8 @@ async def compare_two_runs(
     include_ai_report: bool = Query(
         True,
         description=(
-            "Attach the cached AI comparison report; on a miss, generate one "
-            "(QA_ENGINEER and above only, otherwise ai_report is null)"
+            "Attach an existing cached or queued AI comparison report; on a "
+            "cache miss, ai_report is null. This GET never starts generation."
         ),
     ),
     db: AsyncSession = Depends(get_db),
@@ -95,70 +98,21 @@ async def compare_two_runs(
         left: UUID of the baseline ("before") run.
         right: UUID of the target ("after") run.
     """
-    if left == right:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="left and right must be different run ids",
-        )
-
-    # Look up both runs' project ids and enforce scope before we do
-    # the full compare — avoids leaking "run X belongs to project Y"
-    # to callers who can't see either side.
-    left_proj_row = await db.execute(
-        select(TestRun.project_id).where(TestRun.id == left)
+    result, right_project = await _compare_selected_runs(
+        db,
+        current_user=current_user,
+        left=left,
+        right=right,
+        suite_name=suite_name,
     )
-    left_project = left_proj_row.scalar_one_or_none()
-    if left_project is None:
-        raise HTTPException(status_code=404, detail="Left run not found")
-    await resolve_project_scope(db, current_user, str(left_project))
-
-    right_proj_row = await db.execute(
-        select(TestRun.project_id).where(TestRun.id == right)
-    )
-    right_project = right_proj_row.scalar_one_or_none()
-    if right_project is None:
-        raise HTTPException(status_code=404, detail="Right run not found")
-    await resolve_project_scope(db, current_user, str(right_project))
-
-    selection = None
-    if suite_name:
-        selection = {
-            "mode": "explicit",
-            "scope": "suite",
-            "suite_name": suite_name,
-            "selection_reason": "User explicitly selected two historical runs.",
-            "project_id": right_project,
-            "branch": None,
-            "branch_mismatch": False,
-            "release_name": None,
-        }
-
-    try:
-        result = await run_compare_service.compare_runs(
-            db,
-            left,
-            right,
-            suite_name=suite_name,
-            selection=selection,
-            # AIH-03: the AI analysis diff of the two runs (left = baseline);
-            # "different_projects" when they are not comparable.
-            include_ai_analysis=True,
-        )
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    if suite_name:
-        result["selection"]["branch"] = result["right"]["branch"]
-        result["selection"]["branch_mismatch"] = result["left"]["branch"] != result["right"]["branch"]
 
     if include_ai_report:
-        result["ai_report"] = await _resolve_ai_report(
+        result["ai_report"] = await _cached_ai_report(
             db,
-            result=result,
             project_id=right_project,
             left_run_id=left,
             right_run_id=right,
             suite_name=suite_name,
-            current_user=current_user,
         )
     return result
 
@@ -170,8 +124,8 @@ async def compare_latest_suite_runs(
     include_ai_report: bool = Query(
         True,
         description=(
-            "Attach the cached AI comparison report; on a miss, generate one "
-            "(QA_ENGINEER and above only, otherwise ai_report is null)"
+            "Attach an existing cached or queued AI comparison report; on a "
+            "cache miss, ai_report is null. This GET never starts generation."
         ),
     ),
     db: AsyncSession = Depends(get_db),
@@ -226,28 +180,135 @@ async def compare_latest_suite_runs(
         raise HTTPException(status_code=404, detail=str(exc))
 
     if include_ai_report:
-        result["ai_report"] = await _resolve_ai_report(
+        result["ai_report"] = await _cached_ai_report(
             db,
-            result=result,
             project_id=effective_project_id,
             left_run_id=previous.id,
             right_run_id=latest.id,
             suite_name=suite_name,
-            current_user=current_user,
         )
     return result
 
 
-def _may_generate_report(user: User) -> bool:
-    """QA_ENGINEER and above, by global role, like every other LLM-triggering route."""
+@router.post("/compare/report", response_model=RunCompareResponse)
+async def generate_run_compare_report(
+    left: uuid.UUID,
+    right: uuid.UUID,
+    suite_name: Optional[str] = Query(None, description="Optional suite scope; matched case-insensitively"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.ANALYSIS_TRIGGER)),
+):
+    """Explicitly generate or retrieve the AI comparison report for two runs.
+
+    A signed-in user needs effective ``analysis.trigger`` permission in the
+    target project. A scoped API key additionally needs ``project:write`` (or
+    ``project:admin``); legacy empty-scope keys keep their full-access behavior.
+    Existing cached or queued reports are returned without starting duplicate
+    work.
+    """
+    result, project_id = await _compare_selected_runs(
+        db,
+        current_user=current_user,
+        left=left,
+        right=right,
+        suite_name=suite_name,
+    )
+    result["ai_report"] = await _generate_ai_report(
+        db,
+        result=result,
+        project_id=project_id,
+        left_run_id=left,
+        right_run_id=right,
+        suite_name=suite_name,
+        current_user=current_user,
+    )
+    return result
+
+
+async def _compare_selected_runs(
+    db: AsyncSession,
+    *,
+    current_user: User,
+    left: uuid.UUID,
+    right: uuid.UUID,
+    suite_name: Optional[str],
+) -> tuple[dict, uuid.UUID]:
+    """Build one explicit comparison after independently authorizing both runs."""
+    if left == right:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="left and right must be different run ids",
+        )
+
+    # Resolve and authorize both ids before loading comparison details. This
+    # avoids leaking project membership and is shared by the read and command.
+    left_proj_row = await db.execute(
+        select(TestRun.project_id).where(TestRun.id == left)
+    )
+    left_project = left_proj_row.scalar_one_or_none()
+    if left_project is None:
+        raise HTTPException(status_code=404, detail="Left run not found")
+    await resolve_project_scope(db, current_user, str(left_project))
+
+    right_proj_row = await db.execute(
+        select(TestRun.project_id).where(TestRun.id == right)
+    )
+    right_project = right_proj_row.scalar_one_or_none()
+    if right_project is None:
+        raise HTTPException(status_code=404, detail="Right run not found")
+    await resolve_project_scope(db, current_user, str(right_project))
+
+    selection = None
+    if suite_name:
+        selection = {
+            "mode": "explicit",
+            "scope": "suite",
+            "suite_name": suite_name,
+            "selection_reason": "User explicitly selected two historical runs.",
+            "project_id": right_project,
+            "branch": None,
+            "branch_mismatch": False,
+            "release_name": None,
+        }
+
     try:
-        idx = rank_index(_normalize_user_role(user.role))
-    except ValueError:
-        return False
-    return idx >= rank_index(UserRole.QA_ENGINEER)
+        result = await run_compare_service.compare_runs(
+            db,
+            left,
+            right,
+            suite_name=suite_name,
+            selection=selection,
+            # AIH-03: the AI analysis diff of the two runs (left = baseline);
+            # "different_projects" when they are not comparable.
+            include_ai_analysis=True,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    if suite_name:
+        result["selection"]["branch"] = result["right"]["branch"]
+        result["selection"]["branch_mismatch"] = result["left"]["branch"] != result["right"]["branch"]
+    return result, right_project
 
 
-async def _resolve_ai_report(
+async def _cached_ai_report(
+    db: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    left_run_id: uuid.UUID,
+    right_run_id: uuid.UUID,
+    suite_name: Optional[str],
+) -> Optional[dict]:
+    """Read the current report state without creating or changing it."""
+    return await run_compare_ai_service.get_cached_report(
+        db,
+        project_id=project_id,
+        left_run_id=left_run_id,
+        right_run_id=right_run_id,
+        suite_name=suite_name,
+    )
+
+
+async def _generate_ai_report(
     db: AsyncSession,
     *,
     result: dict,
@@ -256,16 +317,27 @@ async def _resolve_ai_report(
     right_run_id: uuid.UUID,
     suite_name: Optional[str],
     current_user: User,
-) -> Optional[dict]:
-    """The cached report for every role; on a miss, a new one only for QA_ENGINEER+.
+) -> dict:
+    """Generate only after the command's credential and project checks pass.
 
     Generating a report is a paid model call charged to the project and a saved
-    ``run_comparison_reports`` row. Every other route that starts AI requires
-    QA_ENGINEER (``require_role``; ``canTriggerLlm`` in the SPA), so a VIEWER or
-    TESTER on a miss gets ``None`` and nothing is generated, queued or enqueued
-    (D-0003). They see the report once a QA engineer has opened the comparison.
+    ``run_comparison_reports`` row. A scoped API key needs explicit write scope;
+    every credential needs effective ``analysis.trigger`` in this project.
     """
-    cached = await run_compare_ai_service.get_cached_report(
+    _refuse_scoped_key_without_write_scope(current_user)
+    if not await holds_role_for_project_write(
+        db,
+        current_user,
+        project_id,
+        UserRole.QA_ENGINEER,
+        Permission.ANALYSIS_TRIGGER,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=permission_refusal_detail(Permission.ANALYSIS_TRIGGER, in_project=True),
+        )
+
+    cached = await _cached_ai_report(
         db,
         project_id=project_id,
         left_run_id=left_run_id,
@@ -274,10 +346,19 @@ async def _resolve_ai_report(
     )
     if cached:
         return cached
-    if not _may_generate_report(current_user):
-        return None
 
     user_id = current_user.id
+    await record_activity(
+        None,
+        project_id=project_id,
+        event_type="analysis.triggered",
+        actor=ActorRef.from_user(current_user),
+        entity_id=right_run_id,
+        entity_label=f"run {str(right_run_id)[:8]}",
+        target_type="run",
+        target_id=str(left_run_id),
+        context={"kind": "run_comparison"},
+    )
     try:
         return await asyncio.wait_for(
             run_compare_ai_service.generate_and_save_report(

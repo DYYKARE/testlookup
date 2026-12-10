@@ -97,6 +97,33 @@ def _is_placeholder_secret(value: str) -> bool:
     )
 
 
+#: The shortest datastore password that draws no startup warning.
+MIN_DATASTORE_PASSWORD_LENGTH = 16
+
+_WELL_KNOWN_DATASTORE_PASSWORDS = frozenset({
+    "changeme", "change-me", "password", "passw0rd", "admin", "root", "secret",
+    "postgres", "redis", "mongo", "mongodb", "minio", "minioadmin", "testlookup",
+})
+
+
+def _is_weak_datastore_password(value: str) -> bool:
+    return len(value) < MIN_DATASTORE_PASSWORD_LENGTH or value.strip().lower() in _WELL_KNOWN_DATASTORE_PASSWORDS
+
+
+def _is_plain_http_beyond_this_machine(origin: str) -> bool:
+    """``http://`` with a host other than this machine (localhost, a loopback address)."""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(origin.strip())
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    if parts.scheme.lower() != "http" or not host:
+        return False
+    return not (host == "localhost" or host.endswith(".localhost") or host.startswith("127.") or host == "::1")
+
+
 def _uri_password(uri: str) -> Optional[str]:
     """The password embedded in a connection URI, or None when there is none.
 
@@ -289,6 +316,8 @@ class Settings(BaseSettings):
     # WebSocket limits
     WS_MAX_CONNECTIONS_PER_PROJECT: int = 500
     WS_MAX_TOTAL_CONNECTIONS: int = 5000
+    # Sockets that were accepted and have not signed in yet (they have 5 seconds to).
+    WS_MAX_PENDING_CONNECTIONS: int = 500
     WS_BROADCAST_TIMEOUT: float = 5.0           # seconds before dropping a dead connection
 
     # ── Live-stream ingestion gate ──────
@@ -535,7 +564,10 @@ class Settings(BaseSettings):
     # a host named here -- an on-prem Slack-compatible server such as
     # Mattermost, or a test double -- is reached through the shared client
     # instead. Any webhook may then target it (user, team or global), so name
-    # a chat server only, never an internal API. Empty: none.
+    # a chat server only, never an internal API. Offline (AI_OFFLINE_MODE), a
+    # webhook set per user or per team may reach a private or loopback host
+    # ONLY when it is named here; the deployment's own webhooks need no entry.
+    # Empty: none.
     WEBHOOK_PRIVATE_ALLOWED_HOSTS: str = ""
     # Private-network or loopback hosts an OUTBOUND webhook subscription may
     # target (comma-separated, EXACT host names, case and a trailing dot aside,
@@ -683,6 +715,13 @@ class Settings(BaseSettings):
     # Clients keep a session going with the refresh token. It was 720.
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # The longest a sign-in may be kept alive by refreshing, in hours. 0 (the
+    # default) keeps the earlier behaviour: a session lasts for as long as it
+    # is refreshed at least every JWT_REFRESH_TOKEN_EXPIRE_DAYS. With a value,
+    # a refresh later than that many hours after the sign-in is refused and
+    # the person signs in again; an SSO account goes back to its identity
+    # provider, which is what ends the session of someone disabled there.
+    SESSION_ABSOLUTE_LIFETIME_HOURS: int = Field(default=0, ge=0, le=24 * 365)
     # Escape hatch for the fail-CLOSED token-revocation check. Default False:
     # when the revocation store (Redis) is unreachable, authenticated requests
     # get 503 rather than being honoured unchecked. Setting this True restores
@@ -872,6 +911,10 @@ class Settings(BaseSettings):
     # keeps serving. A single-host install with one shared ML_MODEL_DIR may set false.
     ML_MODEL_SYNC_ENABLED: bool = True
     ML_MODEL_STORE_PREFIX: str = "ml-models/"
+    # A model file is a pickle, so one comes down from the object store only with a signature made
+    # with APP_SECRET_KEY (services/ml/model_store.py). True also admits a model that has NO signature
+    # object: for the upgrade window, until the next training run publishes a signed one.
+    ML_MODEL_ALLOW_UNSIGNED: bool = False
     ML_MIN_TRAINING_SAMPLES: int = 200               # minimum labeled samples before ML activates
     ML_RETRAIN_ENABLED: bool = True                  # enable nightly Celery-beat retraining
     ML_ACCURACY_THRESHOLD: float = 0.80              # minimum accuracy to deploy a new model
@@ -1003,6 +1046,26 @@ class Settings(BaseSettings):
     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: str = ""
     OTEL_LOGS_ROLE: Literal["api", "worker", "worker-children", "beat"] = "api"
     # Prometheus metrics endpoint
+    # ── Opt-in hardening switches (all off by default: no behaviour changes
+    #    until an operator turns one on) ─────────────────────────────────────
+    # The longest a newly created API key may live, in days. 0 = no limit (a
+    # key may be created with no expiry). With a limit, a key created without
+    # ``expires_days`` gets the limit, and a larger request is refused.
+    API_KEY_MAX_LIFETIME_DAYS: int = Field(default=0, ge=0, le=3650)
+    # Refuse a new API key with an empty scope list (an empty list is full
+    # access with the owner's role). Keys that already exist keep working.
+    API_KEY_REQUIRE_SCOPES: bool = False
+    # Governance decisions (overriding a release verdict, approving a
+    # quarantine, publishing, deactivating or deleting a gate policy) need a
+    # signed-in person; an API key is refused. Off by default, because some
+    # teams drive these from CI.
+    GOVERNANCE_REQUIRES_INTERACTIVE_SESSION: bool = False
+    # The person who approves a quarantine must not be the one who proposed it.
+    QUARANTINE_APPROVER_MUST_DIFFER: bool = False
+    # Refuse URL knowledge sources while the domain allow-list is empty. By
+    # default an empty list admits every public host.
+    KNOWLEDGE_URL_ALLOWLIST_REQUIRED: bool = False
+
     METRICS_ENABLED: bool = True
     # Optional bearer token for GET /metrics. Empty (the default) leaves the
     # scrape open, as before: the shipped proxies do not route /metrics. When
@@ -1014,6 +1077,13 @@ class Settings(BaseSettings):
     # The API reference (/api-docs, /api-docs/redoc, /api-docs/openapi.json).
     # false turns all three routes off.
     API_DOCS_ENABLED: bool = True
+    # "strict" makes the process refuse to start on the configuration faults
+    # listed in app/core/security_posture.py (development mode, open API
+    # documentation in production, fail-open revocation, development sign-in
+    # shortcuts). "off" (the default) only reports them, in the start-up log
+    # and at GET /api/v1/settings/security-posture, so an upgrade never stops
+    # an install that started yesterday.
+    SECURITY_BASELINE: Literal["off", "strict"] = "off"
 
     # ── Logging ───────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"
@@ -1199,6 +1269,50 @@ class Settings(BaseSettings):
                 warnings.append("CRITICAL: DEV_AUTO_LOGIN_ENABLED is True in production — disable it")
             if self.SSO_ENABLED and self.SAML_BASE_URL == "http://localhost:8000":
                 warnings.append("WARNING: SAML_BASE_URL is set to localhost — update it for production")
+            # A weak datastore password. The placeholder check above knows the
+            # values of the example env files; it does not know "changeme" or
+            # "minioadmin", and the stores themselves accept any password. A
+            # WARNING: these stores are normally reachable from inside the
+            # deployment only, and an upgrade must not stop an install that
+            # has run with a short password until now.
+            for name, secret in (
+                ("POSTGRES_PASSWORD", self.POSTGRES_PASSWORD),
+                ("MINIO_SECRET_KEY", self.MINIO_SECRET_KEY),
+                ("REDIS_PASSWORD", self.REDIS_PASSWORD),
+                ("the password in DATABASE_URL", _uri_password(self.DATABASE_URL)),
+                ("the password in MONGO_URI", _uri_password(self.MONGO_URI)),
+                ("the password in REDIS_URL", _uri_password(self.REDIS_URL)),
+            ):
+                if secret and _is_weak_datastore_password(secret) and not _is_placeholder_secret(secret):
+                    warnings.append(
+                        f"WARNING: {name} is short or a well-known default — use a generated "
+                        f"value of at least {MIN_DATASTORE_PASSWORD_LENGTH} characters"
+                    )
+            # The site is published over plain HTTP. Sign-in, session tokens
+            # and API keys then cross the network unencrypted. A WARNING: an
+            # install behind a TLS-terminating proxy may name its internal
+            # http origin here, and a lab on a private network may mean it.
+            plain_http = sorted({
+                origin for origin in [self.PUBLIC_BASE_URL.strip(), *self.CORS_ORIGINS]
+                if _is_plain_http_beyond_this_machine(origin)
+            })
+            if plain_http:
+                warnings.append(
+                    "WARNING: the application is published over plain HTTP ("
+                    + ", ".join(plain_http)
+                    + ") — passwords, session tokens and API keys cross the network unencrypted; "
+                    "serve it over HTTPS and set PUBLIC_BASE_URL and CORS_ORIGINS to https://"
+                )
+            # /metrics is on the API port and answers anyone who can reach
+            # that port unless a token is set. The bundled front end never
+            # proxies it, but an ingress or a load balancer that forwards the
+            # whole port does. A WARNING: inside a cluster with enforced
+            # network policy the open endpoint is a choice an operator may make.
+            if self.METRICS_ENABLED and not (self.METRICS_TOKEN or self.METRICS_TOKEN_FILE):
+                warnings.append(
+                    "WARNING: /metrics is served without authentication — set METRICS_TOKEN or "
+                    "METRICS_TOKEN_FILE, or make sure the API port is reachable only by the scraper"
+                )
             # S4-audit S11: a wildcard CORS origin lets any site make
             # credentialed cross-origin calls to the API. CORS_ORIGINS never
             # defaults to '*' (it falls back to localhost), so this only fires

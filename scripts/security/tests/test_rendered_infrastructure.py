@@ -6,6 +6,7 @@ from datetime import date
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -29,6 +30,36 @@ def compose():
                                   "cap_drop": ["ALL"], "cap_add": ["CHOWN"],
                                   "volumes": [{"type": "volume", "source": "data", "target": "/data"}]},
     }}
+
+
+def gcp_compose():
+    digest = "0" * 64
+    backend = f"registry.invalid/policy-fixture/backend@sha256:{digest}"
+    document = {"services": {
+        "postgres": {"image": f"postgres:16-alpine@sha256:{digest}", "ports": [
+            {"target": 5432, "published": "5433", "host_ip": "127.0.0.1"}],
+            "volumes": [{"type": "volume", "source": "postgres_data", "target": "/var/lib/postgresql/data"}]},
+        "mongo": {"image": f"mongo:7@sha256:{digest}",
+                  "volumes": [{"type": "volume", "source": "mongo_data", "target": "/data/db"}]},
+        "redis": {"image": f"valkey/valkey:8.1-alpine@sha256:{digest}",
+                  "volumes": [{"type": "volume", "source": "redis_data", "target": "/data"}]},
+        "minio": {"image": f"ghcr.io/versity/versitygw:v1.8.0@sha256:{digest}",
+                  "volumes": [{"type": "volume", "source": "minio_data", "target": "/data"}]},
+        "frontend": {"image": f"registry.invalid/policy-fixture/frontend@sha256:{digest}",
+                     "ports": [{"target": 8080, "published": "80", "host_ip": "0.0.0.0"}]},
+        "mcp": {"image": f"registry.invalid/policy-fixture/mcp@sha256:{digest}"},
+    }}
+    for name in ("db-budget-check", "minio-setup", "db-migrate", "backend", "worker",
+                 "worker-children", "beat", "seed-init"):
+        document["services"][name] = {"image": backend}
+    for name in ("worker", "worker-children", "beat"):
+        document["services"][name]["profiles"] = ["async"]
+    document["services"]["seed-init"]["profiles"] = ["demo"]
+    for name, image in (("ollama", "ollama/ollama:0.40.10"), ("chromadb", "chromadb/chroma:1.5.9")):
+        document["services"][name] = {
+            "image": f"{image}@sha256:{digest}", "profiles": ["ai", "local-llm"],
+        }
+    return document
 
 
 def kubernetes():
@@ -271,6 +302,17 @@ def test_reference_renderer_uses_only_local_config_commands_and_synthetic_enviro
                 assert override == envfile.with_name("docker-compose.demo-images.yml")
                 image = f"registry.invalid/policy-fixture/cloudflared@sha256:{'0' * 64}"
                 assert yaml.safe_load(override.read_text()) == {"services": {"cloudflared": {"image": image}}}
+                return json.dumps(compose()).encode()
+            elif any(path.name == "docker-compose.gcp-vm.yml" for path in files):
+                assert files[:2] == [root / "docker-compose.release.yml", root / "docker-compose.gcp-vm.yml"]
+                if len(files) == 2:
+                    raise policy.PolicyInputError("the generated GCP image override is required")
+                override = files[-1]
+                assert override == envfile.with_name("docker-compose.images.yml")
+                services = yaml.safe_load(override.read_text())["services"]
+                assert set(services) == set(renderer.GCP_RELEASE_IMAGES)
+                assert all(re.search(r"@sha256:[0-9a-f]{64}$", item["image"]) for item in services.values())
+                return json.dumps(gcp_compose()).encode()
             else:
                 assert files == [root / "docker-compose.release.yml"]
             return json.dumps(compose()).encode()
@@ -278,10 +320,24 @@ def test_reference_renderer_uses_only_local_config_commands_and_synthetic_enviro
         return yaml.safe_dump_all(kubernetes()).encode()
     monkeypatch.setattr(renderer, "_run", run)
     report = renderer.run_matrix(
-        renderer.ROOT, profiles=["compose-demo", "compose-release", "kubernetes-prod"], source_sha="b" * 40,
+        renderer.ROOT, profiles=["compose-demo", "compose-gcp-vm", "compose-release", "kubernetes-prod"],
+        source_sha="b" * 40,
     )
-    assert report["passed"] and len(calls) == 3
+    assert report["passed"] and len(calls) == 5
     assert all(all(p["defensive_controls"].values()) for p in report["profiles"])
+    gcp = next(profile for profile in report["profiles"] if profile["profile"] == "compose-gcp-vm")
+    assert all(gcp["release_controls"].values())
+    assert gcp["release_controls"]["missing_image_override_rejected"] is True
+
+
+def test_gcp_release_controls_reject_mutable_or_built_images():
+    document = gcp_compose()
+    assert all(renderer.gcp_release_controls(json.dumps(document).encode()).values())
+    document["services"]["postgres"]["image"] = "postgres:16-alpine"
+    document["services"]["backend"]["build"] = {"context": "./backend"}
+    controls = renderer.gcp_release_controls(json.dumps(document).encode())
+    assert controls["immutable_release_images"] is False
+    assert controls["source_builds_absent"] is False
 
 
 def test_absent_renderer_never_turns_into_a_skipped_gate(monkeypatch):

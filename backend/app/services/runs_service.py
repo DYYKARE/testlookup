@@ -921,17 +921,31 @@ async def list_run_test_cases(
         live = await _live_buffer_test_cases(run_id, page, size, status, suite)
         if live is not None:
             return live
+        return items, total, pages
 
-    return items, total, pages
+    # Part of the run is stored and part is still buffered: the drainer
+    # projects one batch per commit, and a closed session's last batches wait
+    # for the persist task. The run's counters already include those tests, so
+    # a listing of the stored rows alone showed fewer tests than the run
+    # reports (release journey TL-SDK-002: a run of 2 listed 1). The buffered
+    # tests with no stored row follow the stored rows, so each stored page is
+    # the page it was before, and the total covers both.
+    unprojected = await _unprojected_live_rows(db, run_id, status, suite)
+    if not unprojected:
+        return items, total, pages
+    room = size - len(items)
+    if room > 0:
+        start = max(0, (page - 1) * size - total)
+        items = [*items, *unprojected[start:start + room]]
+    total += len(unprojected)
+    return items, total, -(-total // size)
 
 
-async def _live_buffer_test_cases(
+async def _live_buffer_rows(
     run_id: uuid.UUID,
-    page: int,
-    size: int,
     status: str | Sequence[str] | None = None,
     suite: str | None = None,
-) -> tuple[list[dict], int, int] | None:
+) -> list[dict] | None:
     """Return per-test rows synthesised from the Redis live buffer for an
     in-progress live-stream run, or ``None`` when there's no buffer.
 
@@ -1106,12 +1120,60 @@ async def _live_buffer_test_cases(
 
     # Stable ordering matches the DB path (status, then name).
     deduped.sort(key=lambda r: (str(r["status"]), r["test_name"]))
+    return deduped
 
+
+async def _live_buffer_test_cases(
+    run_id: uuid.UUID,
+    page: int,
+    size: int,
+    status: str | Sequence[str] | None = None,
+    suite: str | None = None,
+) -> tuple[list[dict], int, int] | None:
+    """One page of the live buffer's rows, or ``None`` when there is no buffer."""
+    deduped = await _live_buffer_rows(run_id, status, suite)
+    if deduped is None:
+        return None
     total = len(deduped)
     pages = -(-total // size) if size else 1
     start = (page - 1) * size
     page_items = deduped[start:start + size]
     return page_items, total, pages
+
+
+async def _unprojected_live_rows(
+    db: AsyncSession,
+    run_id: uuid.UUID,
+    status: str | Sequence[str] | None,
+    suite: str | None,
+) -> list[dict]:
+    """Buffered tests of a run that have no stored row yet.
+
+    A buffered event whose test is already stored is left out whatever the
+    filters say: it is either the same event waiting to be trimmed or a newer
+    execution of a stored test, and the stored row is the one listed until the
+    drainer updates it.
+    """
+    import hashlib
+
+    buffered = await _live_buffer_rows(run_id, status, suite)
+    if not buffered:
+        return []
+    by_fingerprint = {
+        hashlib.md5(f"{row['test_name']}:{row['class_name'] or ''}".encode()).hexdigest(): row
+        for row in buffered
+    }
+    fingerprints = list(by_fingerprint)
+    stored: set[str] = set()
+    for start in range(0, len(fingerprints), 1000):
+        result = await db.execute(
+            select(TestCase.test_fingerprint).where(
+                TestCase.test_run_id == run_id,
+                TestCase.test_fingerprint.in_(fingerprints[start:start + 1000]),
+            )
+        )
+        stored.update(result.scalars().all())
+    return [row for fingerprint, row in by_fingerprint.items() if fingerprint not in stored]
 
 
 async def get_test_steps_tree(

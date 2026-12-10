@@ -122,12 +122,16 @@ async def ensure_indexes() -> None:
             Collections.DECISION_REPORT_ATTEMPTS,
             [("test_run_id", 1), ("attempted_at", -1)],
             {},
-        ),        # Live event timeline — session_id + seq.
+        ),
+        # Live event timeline — session_id + seq.
         (Collections.LIVE_EXECUTION_EVENTS, [("session_id", 1), ("seq", 1)], {}),
-        # Retention purge (US-11.4): the webhook ingest path writes these
-        # docs keyed by run_id (routers/live.py), and the purge deletes by
-        # run_id — without this index every purge collection-scans.
-        (Collections.LIVE_EXECUTION_EVENTS, [("run_id", 1)], {}),
+        # Retention purge: both server-derived fields are required so one
+        # project's client run-id collision can never select another's audit.
+        (
+            Collections.LIVE_EXECUTION_EVENTS,
+            [("project_id", 1), ("session_id", 1)],
+            {"name": "live_events_project_session"},
+        ),
         # AIH-01: immutable run-level AI versions (run_summary + analysis_digest).
         # Version allocation is max+1 per (run, kind); the unique key turns a
         # lost race into a DuplicateKeyError the writer retries.

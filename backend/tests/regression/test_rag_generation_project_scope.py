@@ -24,7 +24,14 @@ from httpx import ASGITransport, AsyncClient
 
 pytest.importorskip("sqlalchemy")
 
-from app.models.postgres import GenerationBatch, GenerationCaseSource, ManagedTestCase, User, UserRole  # noqa: E402
+from app.models.postgres import (  # noqa: E402
+    GenerationBatch,
+    GenerationCaseSource,
+    ManagedTestCase,
+    RequirementCoverage,
+    User,
+    UserRole,
+)
 from app.models.schemas import RagGenerateRequest, RagRetrieveRequest  # noqa: E402
 from app.routers import rag_generation as rg  # noqa: E402
 from app.services import feature_flags  # noqa: E402
@@ -271,6 +278,11 @@ async def test_pause_refuses_new_grounded_work_and_preserves_admitted_draft(monk
         case_id, "draft", 1, batch.id,
     )
     assert batch.status == "complete"
+    # The admitted request's coverage claim names the same saved Draft (AI-S10).
+    (coverage,) = [row for row in committed if isinstance(row, RequirementCoverage)]
+    assert (coverage.requirement_id, coverage.coverage_status, coverage.covered_by_case_ids) == (
+        "CHECKOUT-1", "covered", [case_id],
+    )
     scope_check.assert_awaited_with(reader, author, str(project_id))
     writer.commit.assert_awaited_once()
     context.assert_awaited_once()
