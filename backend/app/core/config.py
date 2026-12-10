@@ -1269,6 +1269,16 @@ class Settings(BaseSettings):
                     + ") — passwords, session tokens and API keys cross the network unencrypted; "
                     "serve it over HTTPS and set PUBLIC_BASE_URL and CORS_ORIGINS to https://"
                 )
+            # /metrics is on the API port and answers anyone who can reach
+            # that port unless a token is set. The bundled front end never
+            # proxies it, but an ingress or a load balancer that forwards the
+            # whole port does. A WARNING: inside a cluster with enforced
+            # network policy the open endpoint is a choice an operator may make.
+            if self.METRICS_ENABLED and not (self.METRICS_TOKEN or self.METRICS_TOKEN_FILE):
+                warnings.append(
+                    "WARNING: /metrics is served without authentication — set METRICS_TOKEN or "
+                    "METRICS_TOKEN_FILE, or make sure the API port is reachable only by the scraper"
+                )
             # S4-audit S11: a wildcard CORS origin lets any site make
             # credentialed cross-origin calls to the API. CORS_ORIGINS never
             # defaults to '*' (it falls back to localhost), so this only fires

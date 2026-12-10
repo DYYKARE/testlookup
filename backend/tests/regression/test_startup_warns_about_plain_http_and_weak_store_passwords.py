@@ -80,3 +80,21 @@ def test_development_is_not_warned(monkeypatch) -> None:
     monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "http://testlookup.example.com")
     monkeypatch.setattr(settings, "POSTGRES_PASSWORD", "changeme")
     assert settings.validate_production_secrets() == []
+
+
+def test_an_open_metrics_endpoint_is_a_warning(production) -> None:  # noqa: F811
+    production.setattr(settings, "METRICS_TOKEN", "")
+    production.setattr(settings, "METRICS_TOKEN_FILE", "")
+    found = _about(settings.validate_production_secrets(), "/metrics")
+    assert len(found) == 1 and found[0].startswith("WARNING")
+    assert settings.critical_security_failures() == []
+
+
+def test_a_metrics_token_or_token_file_or_no_metrics_draws_no_warning(production) -> None:  # noqa: F811
+    assert _about(settings.validate_production_secrets(), "/metrics") == []
+    production.setattr(settings, "METRICS_TOKEN", "")
+    production.setattr(settings, "METRICS_TOKEN_FILE", "/run/secrets/metrics-token")
+    assert _about(settings.validate_production_secrets(), "/metrics") == []
+    production.setattr(settings, "METRICS_TOKEN_FILE", "")
+    production.setattr(settings, "METRICS_ENABLED", False)
+    assert _about(settings.validate_production_secrets(), "/metrics") == []
