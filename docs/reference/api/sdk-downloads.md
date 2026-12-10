@@ -10,7 +10,7 @@ List available client SDKs
 
 Return metadata for all available SDK downloads.
 
-Source: [backend/app/routers/sdk.py:137](../../../backend/app/routers/sdk.py#L137).
+Source: [backend/app/routers/sdk.py:185](../../../backend/app/routers/sdk.py#L185).
 
 Dependency chain: .
 
@@ -56,7 +56,7 @@ W17 DEV-02: the newest staged CLI wheel (name, version, download path), or
 ``available: false`` when this deployment was built without one (the guide
 then shows the from-a-clone install).
 
-Source: [backend/app/routers/sdk.py:180](../../../backend/app/routers/sdk.py#L180).
+Source: [backend/app/routers/sdk.py:228](../../../backend/app/routers/sdk.py#L228).
 
 Dependency chain: .
 
@@ -104,7 +104,7 @@ W17 DEV-02: one staged CLI wheel, by its exact file name (pip needs it).
 Only a name from the staged list is served: anything else -- another
 package, a path, ``..`` -- is a 404, never a file read.
 
-Source: [backend/app/routers/sdk.py:194](../../../backend/app/routers/sdk.py#L194).
+Source: [backend/app/routers/sdk.py:242](../../../backend/app/routers/sdk.py#L242).
 
 Dependency chain: .
 
@@ -180,7 +180,7 @@ Download the SDK for the specified language.
   otherwise falls back to a ZIP archive of the source directory
 - **go / js** — returns a ZIP archive of the SDK directory
 
-Source: [backend/app/routers/sdk.py:208](../../../backend/app/routers/sdk.py#L208).
+Source: [backend/app/routers/sdk.py:256](../../../backend/app/routers/sdk.py#L256).
 
 Dependency chain: .
 

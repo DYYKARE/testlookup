@@ -159,11 +159,11 @@ Behind a proxy, the client address used for these limits and written to audit ro
 
 All data passes through `privacy_service` before:
 - **Persistence**: `sanitize_for_persistence()` before any DB write
-- **Logging**: `sanitize_for_logging()` before structlog emission
+- **Logging**: `redact_log_field()` / `redact_log_message()` in the structlog chain (`core/logging_config.py`). A log message gets credentials and e-mail addresses redacted, not the phone, card, SSN and IP patterns, which would eat byte counts, build numbers and host addresses
 - **LLM prompts**: `sanitize_for_llm()` before any LLM call
 - **Reports**: `sanitize_for_report()` before PDF/HTML rendering
 
-Placeholder is always `[REDACTED]`. Max depth: 10 levels. A value is redacted by its key name when the name, however it is cased or separated (`clientSecret`, `client-secret`, `CLIENT_SECRET`), is a known secret or personal-data name or ends in a secret suffix such as `_token`, `_password`, `_secret` or `_api_key`; counters, flags and cursors that only contain such a word are kept. Text values also pass the pattern rules.
+A value redacted by its key name becomes `[REDACTED]`; text patterns use `[REDACTED_EMAIL]`, `[REDACTED_IP]`, `[REDACTED_PHONE]`, `[REDACTED_SSN]`, `[REDACTED_CC]`, `[REDACTED_JWT]` and `[REDACTED_AWS_KEY]`. Nested values are walked 10 levels deep (16 in stored evidence, 20 in project exports); anything deeper is replaced whole. A value is redacted by its key name when the name, however it is cased or separated (`clientSecret`, `client-secret`, `CLIENT_SECRET`), is a known secret or personal-data name or ends in a secret suffix such as `_token`, `_password`, `_secret` or `_api_key`; counters, flags and cursors that only contain such a word are kept. Text values also pass the pattern rules.
 
 **What is NOT redacted:**
 - Test names (considered non-PII)

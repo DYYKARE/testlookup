@@ -1102,8 +1102,19 @@ async def remove_project_member(
     revoked_keys = None
     if removed_user is None or str(getattr(removed_user.role, "value", removed_user.role)) != UserRole.ADMIN.value:
         revoked_keys = await user_lockout.stage_project_key_revocation(db, user_id, project_id)
+        # Their open failures and the suites they own in this project go back
+        # to unassigned, in the same transaction: an assignment is not a grant
+        # that outlives the membership.
+        from app.services.failed_test_assignment_service import release_work_of_removed_member
+
+        released = await release_work_of_removed_member(db, project_id, user_id)
+        logger.info("released_removed_member_work", project_id=str(project_id), user_id=str(user_id), **released)
     await db.commit()
     await user_lockout.finish_key_revocation(revoked_keys)
+    # Unassigning failures changes what the assignment reports count; after
+    # the commit, so a cached report is not rebuilt from the old rows.
+    from app.services.cache_service import bump_analytics_epoch
+    await bump_analytics_epoch(project_id)
 
     # P3-2: Invalidate membership cache for the removed user
     from app.core.deps import invalidate_membership_cache

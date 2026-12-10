@@ -184,6 +184,9 @@ Members below QA_LEAD see a webhook's target URL as `https://host/...`.
 - **Audit CSV export:** three columns are added after `created_at` (`actor_id`, `success`, `detail`), and an export over 50,000 events ends with a row whose first cell is `truncated`. A script that reads the file by column position for the first five columns is not affected; one that counts rows should read `X-Audit-Export-Total`.
 - **Agent memory:** on the first hourly run after the upgrade, entries already past their expiry date lose their search vector, and those more than 30 days past it lose their text, in every project. Each entry's date was fixed when it was written, so changing `AGENT_MEMORY_RETENTION_DAYS` now does not move it. Before, this happened only in projects with a retention policy turned on, and the text was never cleared.
 - **K3s and air-gapped OpenShift:** the frontend nginx ConfigMap changed (`Referrer-Policy`). Re-run the deploy script, or apply the overlay, so the frontend pods pick it up.
+- **Reassigning failures:** an account whose instance role is below QA lead can no longer reassign a failure, or triage one assigned to someone else, even as a project QA lead. Raise the person's instance role to QA lead if they should keep doing it. An API key with a scope list needs `project:admin` for both.
+- **Removing a project member** now also returns their open failures to unassigned and clears their suite ownership in that project. Assignments left by members removed before this release are not cleaned up; they can no longer be triaged by that person, and a QA lead can reassign them.
+- **Fixer command templates** need no change. A test whose name begins with `-` is refused instead of being run.
 
 ### API answers that changed
 

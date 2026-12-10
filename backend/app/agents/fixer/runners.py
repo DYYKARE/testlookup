@@ -139,14 +139,37 @@ def build_command_tokens(command_template: str, test_selector: str) -> list[str]
     out: list[str] = []
     for tok in tokens:
         if _SELECTOR_PLACEHOLDER in tok:
-            out.append(tok.replace(_SELECTOR_PLACEHOLDER, test_selector))
+            out.append(_selector_argument(tok.replace(_SELECTOR_PLACEHOLDER, test_selector), tok))
         else:
             out.append(tok)
     if _SELECTOR_PLACEHOLDER not in command_template:
         # Template didn't reference the selector — append it as one trailing
         # argument so the command still targets the specific test.
-        out.append(test_selector)
+        out.append(_selector_argument(test_selector, _SELECTOR_PLACEHOLDER))
     return out
+
+
+class UnsafeTestSelectorError(ValueError):
+    """The test selector would be read by the test runner as an option."""
+
+
+def _selector_argument(argument: str, template_token: str) -> str:
+    """``argument`` (a template token with the selector filled in), or a refusal.
+
+    The selector is the uploaded test's name. It cannot inject a command, but
+    as an argument of its own it can be an OPTION: a test named ``--version``
+    made ``pytest -x {test_selector}`` print a version and exit 0, which
+    counted as a validated fix. Refused when the selector is what makes the
+    argument start with ``-``, or when it is empty or carries a NUL; a template
+    that writes the dash itself (``-Dtest={test_selector}``) is the operator's.
+    """
+    if not argument.strip() or "\x00" in argument:
+        raise UnsafeTestSelectorError("the test selector is empty or contains a NUL character")
+    if argument.lstrip().startswith("-") and not template_token.lstrip().startswith("-"):
+        raise UnsafeTestSelectorError(
+            "the test selector starts with '-' and would be read as an option of the test command"
+        )
+    return argument
 
 
 def build_clone_argv(repo_url: str, ref: str, workspace: str, token: Optional[str]) -> list[str]:

@@ -27,8 +27,9 @@
 - **Account lockout** — *shipped 2026-08-05.* N consecutive failed password
   **or** second-factor attempts lock the account for a cooldown. State lives on
   `users` (`failed_login_attempts`, `locked_until`), not in the rate limiter:
-  `main.rate_limit_auth` keeps counters in worker memory and is a per-worker,
-  per-IP ceiling, which cannot express "this account has failed N times across
+  `main.rate_limit_auth` is a per-IP ceiling (its counters are in Redis in
+  production and staging, `RATE_LIMIT_SHARED_STORAGE`, and in worker memory
+  otherwise), which cannot express "this account has failed N times across
   the fleet". Postgres can, is already read on the login path, survives a
   restart, and — unlike a Redis-backed counter — has no fail-open/fail-closed
   dilemma to resolve. It cannot throttle attempts against usernames that do
@@ -595,15 +596,15 @@ Two consequences worth stating plainly:
   accepts unenforced revocation can set `AUTH_REVOCATION_FAIL_OPEN=true`
   and restart; it is environment-only (no in-app toggle), defaults to
   false, and logs an ERROR on every use.
-- **The write path is still best-effort.** `revoke_jti` /
-  `revoke_all_user_tokens` cannot record anything while Redis is down, so
-  a logout or password change issued *during* an outage is not persisted
-  and that token becomes usable again once Redis recovers. They log at
-  ERROR with a metric rather than raising, because `/auth/logout` and
-  `/auth/change-password` must still commit their Postgres work
-  (refresh-family revocation, which is durable). Refresh-token
-  revocation therefore remains the durable half of the mechanism; the
-  access-token half is bounded by `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`.
+- **The write path depends on the environment.** `revoke_jti` /
+  `revoke_all_user_tokens` write to PostgreSQL first and to Redis as a
+  cache. With `APP_ENV` `production` or `staging`, a failed PostgreSQL
+  write raises and the handler answers 503, so a sign-out or password
+  change is never reported as done when it was not recorded. In
+  `development` the failure is logged at ERROR and the call goes on, so a
+  revocation issued during an outage is lost. Refresh-token revocation is
+  in PostgreSQL in every environment; an access token is otherwise bounded
+  by `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` (30 by default).
 
 ## 8. Mapping these properties to control families
 
