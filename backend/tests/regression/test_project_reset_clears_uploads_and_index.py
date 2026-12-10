@@ -138,7 +138,7 @@ async def _reset_through_the_route(monkeypatch, result, delay):
     from app.routers import projects as route
     from app.worker import tasks
 
-    monkeypatch.setattr(route, "get_mongo_db", lambda: object())
+    monkeypatch.setattr(route, "get_mongo_db", object)
     monkeypatch.setattr(route, "reset_project", AsyncMock(return_value=result))
     monkeypatch.setattr(tasks.purge_reset_run_stores, "delay", delay)
     project_id = uuid.uuid4()
