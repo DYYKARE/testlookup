@@ -22,6 +22,49 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+    # Held versions. Dependabot edits each pinned line of the hashed locks on
+    # its own, so an update a pin elsewhere forbids arrives as a PR whose
+    # install step cannot resolve (2026-12: #561, #562, #563, #588). Each rule
+    # names the pin that caps it; delete the rule when that pin moves. Only
+    # version updates are held: `update-types` leaves security updates alone.
+    ignore:
+      # A FastAPI move is its own change: see the note above `fastapi==` in
+      # backend/requirements.txt. 0.137+ needs the route tests ported.
+      - dependency-name: "fastapi"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # python-multipart 0.0.34 changes what a request-hardening test pins:
+      # see the note above `python-multipart==` in backend/requirements.txt.
+      # Every release so far is a 0.0.x patch, so the rule holds them all.
+      - dependency-name: "python-multipart"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      # SQLAlchemy 2.1 is its own change too: see the note above
+      # `sqlalchemy[asyncio]==` in backend/requirements.txt.
+      - dependency-name: "sqlalchemy"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # aioboto3 15.5.0 (the newest) pins aiobotocore[boto3]==2.25.1, which
+      # needs botocore <1.40.62, multidict <7 and wrapt <2. boto3 follows
+      # botocore and s3transfer follows boto3.
+      - dependency-name: "aiobotocore"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "boto3"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "botocore"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "s3transfer"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "multidict"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "wrapt"
+        update-types: ["version-update:semver-major"]
+      # celery 5.7.0 pins python-dateutil==2.9.0.post0.
+      - dependency-name: "python-dateutil"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      # google-genai (langchain-google-genai 4.5.4) needs tenacity <9.2.
+      - dependency-name: "tenacity"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # requirements-ragas.txt: instructor 1.18.0 needs jiter <0.19.
+      - dependency-name: "jiter"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "pip"
     directory: "/mcp"
@@ -38,6 +81,18 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+    # cli/requirements-audit-archive.txt repeats pins of the backend lock
+    # (tests/regression/test_audit_archive_custody.py), so the backend holds
+    # above apply here too (2026-12: #547, #550).
+    ignore:
+      - dependency-name: "boto3"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "botocore"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "s3transfer"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "python-dateutil"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
 
   - package-ecosystem: "pip"
     directory: "/client"
@@ -90,6 +145,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+    # RestAssured 6 and later need Java 17; the SDK targets Java 11 and
+    # compiles its optional filter against 5.x (client/java/pom.xml; #535).
+    ignore:
+      - dependency-name: "io.rest-assured:rest-assured"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "gomod"
     directory: "/client/go"
@@ -131,6 +191,14 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+    # busybox is one version everywhere, and only the telemetry compose file
+    # is in Dependabot's reach: scripts/ops/lib.sh runs the same digest for
+    # backup and restore (tests/regression/test_backup_helper_image_is_pinned.py),
+    # and the Kubernetes init containers, the installer and the offline bundle
+    # name the same tag. Move them together, by hand (2026-12: #551).
+    ignore:
+      - dependency-name: "busybox"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
 
   # ── Workflows ─────────────────────────────────────────────────────────────
   - package-ecosystem: "docker"
