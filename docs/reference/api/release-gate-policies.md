@@ -10,7 +10,7 @@ List Policies
 
 List all release gate policies with optional filters.
 
-Source: [backend/app/routers/release_gate_policies.py:181](../../../backend/app/routers/release_gate_policies.py#L181).
+Source: [backend/app/routers/release_gate_policies.py:182](../../../backend/app/routers/release_gate_policies.py#L182).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -121,7 +121,7 @@ Create a new draft policy (ADMIN only).
 A project-bound API key may create drafts for its own project only, never
 for another project or the system default (re-audit N20).
 
-Source: [backend/app/routers/release_gate_policies.py:320](../../../backend/app/routers/release_gate_policies.py#L320).
+Source: [backend/app/routers/release_gate_policies.py:321](../../../backend/app/routers/release_gate_policies.py#L321).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -208,7 +208,7 @@ Get Effective Policy
 
 Get the resolved effective policy for a project (project → system → None).
 
-Source: [backend/app/routers/release_gate_policies.py:218](../../../backend/app/routers/release_gate_policies.py#L218).
+Source: [backend/app/routers/release_gate_policies.py:219](../../../backend/app/routers/release_gate_policies.py#L219).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -297,7 +297,7 @@ Get Policy History
 
 Get all policy versions for a project scope, ordered by version desc.
 
-Source: [backend/app/routers/release_gate_policies.py:266](../../../backend/app/routers/release_gate_policies.py#L266).
+Source: [backend/app/routers/release_gate_policies.py:267](../../../backend/app/routers/release_gate_policies.py#L267).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_project_access.<locals>._check`.
 
@@ -382,7 +382,7 @@ Simulate Policy
 
 Simulate a draft policy against a past run's decision data.
 
-Source: [backend/app/routers/release_gate_policies.py:603](../../../backend/app/routers/release_gate_policies.py#L603).
+Source: [backend/app/routers/release_gate_policies.py:604](../../../backend/app/routers/release_gate_policies.py#L604).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -470,7 +470,7 @@ Get System Policy History
 
 Get all system default policy versions, ordered by version desc.
 
-Source: [backend/app/routers/release_gate_policies.py:282](../../../backend/app/routers/release_gate_policies.py#L282).
+Source: [backend/app/routers/release_gate_policies.py:283](../../../backend/app/routers/release_gate_policies.py#L283).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -551,9 +551,9 @@ release decision points at is kept too (409). Records ``policy.updated``
 with ``changed: draft deleted`` in the same transaction, the way
 deactivate records its edit of the active flag.
 
-Source: [backend/app/routers/release_gate_policies.py:542](../../../backend/app/routers/release_gate_policies.py#L542).
+Source: [backend/app/routers/release_gate_policies.py:543](../../../backend/app/routers/release_gate_policies.py#L543).
 
-Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
+Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `governance_by_a_person`, `require_role.<locals>._check`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
@@ -633,7 +633,7 @@ Get Policy
 
 Get a single release gate policy by ID.
 
-Source: [backend/app/routers/release_gate_policies.py:296](../../../backend/app/routers/release_gate_policies.py#L296).
+Source: [backend/app/routers/release_gate_policies.py:297](../../../backend/app/routers/release_gate_policies.py#L297).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -720,7 +720,7 @@ Update Policy
 
 Update a draft policy (ADMIN only). Fails if already published.
 
-Source: [backend/app/routers/release_gate_policies.py:381](../../../backend/app/routers/release_gate_policies.py#L381).
+Source: [backend/app/routers/release_gate_policies.py:382](../../../backend/app/routers/release_gate_policies.py#L382).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -819,9 +819,9 @@ Deactivate Policy
 
 Deactivate a policy (falls back to system default or hardcoded).
 
-Source: [backend/app/routers/release_gate_policies.py:506](../../../backend/app/routers/release_gate_policies.py#L506).
+Source: [backend/app/routers/release_gate_policies.py:507](../../../backend/app/routers/release_gate_policies.py#L507).
 
-Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
+Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `governance_by_a_person`, `require_role.<locals>._check`.
 
 Declared Python handler arguments (includes exact role/guard options):
 
@@ -906,9 +906,9 @@ Publish Policy
 
 Publish a draft policy: deactivates any previous active policy for the same scope.
 
-Source: [backend/app/routers/release_gate_policies.py:429](../../../backend/app/routers/release_gate_policies.py#L429).
+Source: [backend/app/routers/release_gate_policies.py:430](../../../backend/app/routers/release_gate_policies.py#L430).
 
-Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
+Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `governance_by_a_person`, `require_role.<locals>._check`.
 
 Declared Python handler arguments (includes exact role/guard options):
 

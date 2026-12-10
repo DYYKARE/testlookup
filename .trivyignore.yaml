@@ -28,174 +28,126 @@ vulnerabilities:
   #     was already fixed in the 0.52.1 it replaced.
   #   util-linux CVE-2026-53612/53613/53614/76642/78408/78409/78410: Alpine 3.24 ships
   #     2.42.3-r1, and the frontend image (nginx 1.31.8-alpine3.24) runs apk upgrade.
-  # ── e2e-runner image: packages bundled INSIDE the Cypress 16.3.0 binary (its Electron app's
-  #    resources/app tree). 16.3.0 (2026-11-10) is the newest Cypress, so none of these fixes can be
-  #    installed. Every entry is scoped to that one directory: the same id anywhere else (another
-  #    image, a lockfile, a later Cypress) still fails the scan. scripts/test_ci_security.py ties the
-  #    path to the Cypress version e2e-runner/reporters/js/package-lock.json installs, so a Cypress
-  #    bump fails until these entries are re-reviewed or deleted.
+  # 2026-12-08: the 99 entries for packages bundled inside the Cypress 16.3.0 binary of the
+  #   e2e-runner image were removed with the move to Cypress 16.5.0. They were scoped to
+  #   opt/cypress/16.3.0/..., a directory the image no longer has, so none of them could still
+  #   apply. Anything Trivy reports inside the 16.5.0 binary is a new finding to triage against
+  #   that binary: fix it, or accept it here scoped to opt/cypress/16.5.0/Cypress/resources/app/**
+  #   with its own statement and expiry (scripts/test_ci_security.py ties the path to the Cypress
+  #   version e2e-runner/reporters/js/package-lock.json installs).
+  # ── e2e-runner image: packages bundled INSIDE the Cypress 16.5.0 binary (its Electron app's
+  #    resources/app tree), as the image scan reported them on 2026-12-08 (CI run 48145116669):
+  #    47 findings, 44 ids. None can be fixed from this repository. 42 of the ids were accepted for
+  #    the 16.3.0 binary before; the two not seen there are tar CVE-2026-140118 and CVE-2026-140119.
+  #    Every entry is scoped to that one directory: the same id anywhere else (another image, a
+  #    lockfile, a later Cypress) still fails the scan. scripts/test_ci_security.py ties the path to
+  #    the Cypress version e2e-runner/reporters/js/package-lock.json installs, so a Cypress bump
+  #    fails until these entries are re-reviewed or deleted.
   # @babel/plugin-transform-modules-systemjs
   - id: CVE-2026-44728
     statement: &cypress-bundle >-
-      MITIGATED. Not shipped, and not fixable yet: bundled inside the Cypress 16.3.0 binary, the
-      newest release, in the CI-only e2e-runner image. CI never publishes that image (build-images pushes backend,
-      frontend and MCP only), and it runs only as a release-verification job. There Cypress runs
-      one local spec of two arithmetic tests (e2e-runner/reporters/js/release.cy.js) headless in
-      Electron and visits no page. Dependabot watches e2e-runner/reporters/js; re-review on the
-      next Cypress release.
-    expired_at: 2026-12-11
-    paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]
+      MITIGATED. Not shipped, and not fixable from this repository: bundled inside the Cypress 16.5.0
+      binary in the CI-only e2e-runner image. CI never publishes that image (build-images pushes
+      backend, frontend and MCP only), and it runs only as a release-verification job. There Cypress
+      runs one local spec of two arithmetic tests (e2e-runner/reporters/js/release.cy.js) headless in
+      Electron and visits no page. Dependabot watches e2e-runner/reporters/js; re-review when a
+      Cypress release updates the bundled package, and at the latest by the expiry.
+    expired_at: 2027-01-07
+    paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]
   # @graphql-tools/utils
-  - {id: CVE-2026-104852, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-104852, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
   # @opentelemetry/propagator-jaeger
-  - {id: CVE-2026-59892, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # @xmldom/xmldom
-  - {id: CVE-2026-34601, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-41672, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-41673, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-41674, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-41675, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-83605, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-83607, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-83608, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-83613, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-83614, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-83615, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-83616, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-83619, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # adm-zip
-  - {id: CVE-2026-102282, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-39244, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-77301, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: GHSA-8238-w5pm-2374, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: GHSA-rcw4-f5rp-g42v, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-59892, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
   # ansi-regex
-  - {id: CVE-2021-3807, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # basic-ftp
-  - {id: CVE-2026-102990, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-41324, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-44240, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # body-parser
-  - {id: CVE-2026-111181, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # brace-expansion
-  - {id: CVE-2026-102276, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-102278, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-13149, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-14257, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-69152, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # braces
-  - {id: CVE-2024-4068, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # browserslist
-  - {id: CVE-2026-73088, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-73089, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  - {id: CVE-2021-3807, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
   # compression
-  - {id: CVE-2026-87776, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # decode-uri-component
-  - {id: CVE-2026-118664, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # deepmerge-ts
-  - {id: CVE-2026-40345, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-87776, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  # cross-spawn
+  - {id: CVE-2026-137197, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-137198, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-137199, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
   # engine.io
-  - {id: CVE-2026-102599, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # fast-uri
-  - {id: CVE-2026-13676, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-16221, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-18446, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-6321, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-6322, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-75975, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-76172, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-84292, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # follow-redirects
-  - {id: CVE-2026-111755, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-111756, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-116689, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # image-size
-  - {id: CVE-2025-71329, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2025-71330, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # ip-address
-  - {id: CVE-2026-69192, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # js-yaml
-  - {id: CVE-2026-59869, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: CVE-2026-84375, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  - {id: GHSA-5p4m-2wfm-xmqj, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # launch-editor
-  - {id: CVE-2026-112942, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # lodash
-  - {id: CVE-2026-4800, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # minimatch
-  - {id: CVE-2026-27904, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # path-to-regexp
-  - {id: CVE-2026-4867, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # picomatch
-  - {id: CVE-2026-33671, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # socket.io-parser
-  - {id: CVE-2026-69185, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
-  # tar-fs
-  - {id: CVE-2025-59343, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-102599, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-137200, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-144306, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  # http-proxy-middleware
+  - {id: CVE-2026-140102, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  # tar
+  - {id: CVE-2026-140118, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140119, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140229, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140230, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140231, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140234, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140235, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140236, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140238, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140239, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140240, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140241, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140242, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140244, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140245, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140246, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140247, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140248, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140249, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140250, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140251, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140252, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
   # webpack-dev-middleware
-  - {id: CVE-2026-76844, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-76844, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  # websocket-driver
+  - {id: CVE-2026-140000, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140001, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140002, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140003, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140004, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140005, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-144302, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-144303, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}
   # ws
-  - {id: CVE-2026-48779, statement: *cypress-bundle, expired_at: 2026-12-11,
-      paths: ["opt/cypress/16.3.0/Cypress/resources/app/**"]}
+  - {id: CVE-2026-140009, statement: *cypress-bundle, expired_at: 2027-01-07,
+      paths: ["opt/cypress/16.5.0/Cypress/resources/app/**"]}

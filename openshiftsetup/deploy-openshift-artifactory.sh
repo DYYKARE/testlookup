@@ -12,8 +12,8 @@
 #      platforms, into Artifactory without changing its digest; --skip-mirror
 #      still verifies every destination digest before deployment.
 #   3. Creates the project, an Artifactory image-pull secret, app secrets
-#      (with a generated Redis password; MongoDB authentication is opt-in,
-#      ENABLE_MONGO_AUTH), and grants two SCCs: anyuid to the one
+#      (with generated Redis and MongoDB credentials), and grants two SCCs:
+#      anyuid to the one
 #      ServiceAccount of the stock infra images (optional), nonroot-v2 to the
 #      application's accounts.
 #   4. Renders k8s/overlays/openshift-artifactory with the registry / tag /
@@ -118,9 +118,12 @@ ARTIFACTORY_EMAIL="${ARTIFACTORY_EMAIL:-noreply@example.com}"
 GRANT_ANYUID="${GRANT_ANYUID:-true}"
 GRANT_NONROOT="${GRANT_NONROOT:-true}"
 REVOKE_DEFAULT_ANYUID="${REVOKE_DEFAULT_ANYUID:-false}"
-# MongoDB authentication is opt-in: see ensure_mongo_credentials below and the
-# procedure in artifactory.env.example. Redis always gets a password.
-ENABLE_MONGO_AUTH="${ENABLE_MONGO_AUTH:-false}"
+# MongoDB authentication is mandatory. Keep the compatibility setting so an
+# older artifactory.env that explicitly disabled it fails closed with a useful
+# migration message instead of silently deploying an unauthenticated server.
+ENABLE_MONGO_AUTH="${ENABLE_MONGO_AUTH:-true}"
+[ "$ENABLE_MONGO_AUTH" = "true" ] \
+  || error 'ENABLE_MONGO_AUTH=false is no longer supported. Leave the existing MongoDB pod running and rerun with ENABLE_MONGO_AUTH=true so its root user is created before the authenticated rollout.'
 MONGO_AUTH_JUST_ENABLED=false
 STORAGE_CLASS="${STORAGE_CLASS:-}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin}"
@@ -232,11 +235,21 @@ save_credential() {
 
 # The bundled Redis (Valkey) requires a password. It is generated once and kept
 # in testlookup-secrets with the three URLs that carry it; the overlay points
-# Valkey (--requirepass) and every client at those keys. An install made before
-# the password existed gets it on its next deploy; later runs reuse it.
+# Valkey (--requirepass) and every client at those required keys. An install
+# made before the password existed gets it on its next deploy; later runs reuse
+# it. A partial credential set is rejected rather than falling back to the base
+# ConfigMap's unauthenticated URLs.
 ensure_redis_credentials() {
-  local password authority
-  if [ -n "$(secret_value REDIS_PASSWORD)" ]; then
+  local password redis_url broker_url result_backend authority
+  password="$(secret_value REDIS_PASSWORD)"
+  redis_url="$(secret_value REDIS_URL)"
+  broker_url="$(secret_value CELERY_BROKER_URL)"
+  result_backend="$(secret_value CELERY_RESULT_BACKEND)"
+  if [ -n "${password}${redis_url}${broker_url}${result_backend}" ]; then
+    [ -n "$password" ] && [ "$redis_url" = "redis://:${password}@testlookup-redis:6379/0" ] \
+      && [ "$broker_url" = "redis://:${password}@testlookup-redis:6379/0" ] \
+      && [ "$result_backend" = "redis://:${password}@testlookup-redis:6379/1" ] \
+      || error "Redis credentials in testlookup-secrets are incomplete or inconsistent; restore REDIS_PASSWORD, REDIS_URL, CELERY_BROKER_URL and CELERY_RESULT_BACKEND as one credential set."
     log "Redis password already in testlookup-secrets — keeping it."
     return 0
   fi
@@ -251,8 +264,7 @@ ensure_redis_credentials() {
   log "Redis password generated and added to testlookup-secrets (also in $CREDS_FILE)."
 }
 
-# MongoDB authentication: OFF unless ENABLE_MONGO_AUTH=true, and once it is on
-# it stays on (the credentials in the Secret are reused).
+# MongoDB authentication is mandatory and its credentials are reused.
 #
 # The mongo image turns authentication on as soon as it is given a root user,
 # but it creates that user only on an EMPTY data directory. So on an install
@@ -263,16 +275,20 @@ ensure_redis_credentials() {
 # the application out of MongoDB.
 # Sets MONGO_AUTH_JUST_ENABLED=true when this run switched it on.
 ensure_mongo_credentials() {
-  local user="testlookup_root" password authority reply
+  local user password uri expected_uri authority reply
   MONGO_AUTH_JUST_ENABLED=false
-  if [ -n "$(secret_value MONGO_ROOT_PASSWORD)" ]; then
+  user="$(secret_value MONGO_ROOT_USERNAME)"
+  password="$(secret_value MONGO_ROOT_PASSWORD)"
+  uri="$(secret_value MONGO_URI)"
+  if [ -n "${user}${password}${uri}" ]; then
+    [ -n "$user" ] && [ -n "$password" ] || error "MongoDB credentials in testlookup-secrets are incomplete; both MONGO_ROOT_USERNAME and MONGO_ROOT_PASSWORD are required."
+    expected_uri="mongodb://${user}:${password}@testlookup-mongo:27017/?authSource=admin"
+    [ "$uri" = "$expected_uri" ] \
+      || error "MONGO_URI in testlookup-secrets does not match the MongoDB root credentials; restore the complete authenticated credential set before deploying."
     log "MongoDB authentication is on — keeping its credentials."
     return 0
   fi
-  if [ "${ENABLE_MONGO_AUTH:-false}" != "true" ]; then
-    warn "MongoDB runs WITHOUT authentication (a NetworkPolicy is its only protection). Set ENABLE_MONGO_AUTH=\"true\" to switch it on — see openshiftsetup/artifactory.env.example."
-    return 0
-  fi
+  user="testlookup_root"
   password="$(generate_password)"
   if "$KCLI" -n "$NAMESPACE" get deployment testlookup-mongo >/dev/null 2>&1; then
     log "Creating the MongoDB root user in the running server before authentication is switched on..."
@@ -284,7 +300,7 @@ ensure_mongo_credentials() {
       *) error "MongoDB did not confirm the root user, so authentication was NOT switched on and nothing was changed. Check that the testlookup-mongo pod is Running, then run again." ;;
     esac
   elif "$KCLI" -n "$NAMESPACE" get pvc mongo-data >/dev/null 2>&1; then
-    error "ENABLE_MONGO_AUTH=true, but MongoDB has a data volume (mongo-data) and no running server to create the root user in. Deploy once with ENABLE_MONGO_AUTH=\"false\" so MongoDB is running, then run again with \"true\"."
+    error "MongoDB has an existing data volume but no running server in which to create the root user. Restore the previous MongoDB deployment behind its NetworkPolicy, then rerun this script; do not apply the new manifests without credentials."
   fi
   authority="${user}:${password}@testlookup-mongo:27017"
   merge_secret_keys testlookup-secrets \
@@ -611,17 +627,29 @@ else
   MINIO_ACCESS="testlookup_minio"
   MINIO_SECRET=$(openssl rand -base64 16 | tr -d '=/+' | head -c 24)
   WEBHOOK_SECRET=$(openssl rand -hex 32)
+  REDIS_PASSWORD=$(generate_password)
+  MONGO_ROOT_USERNAME="testlookup_root"
+  MONGO_ROOT_PASSWORD=$(generate_password)
   DATABASE_URL="postgresql+asyncpg://testlookup_user:${PG_PASSWORD}@testlookup-postgres:5432/testlookup"
-  MONGO_URI="mongodb://testlookup-mongo:27017"
+  REDIS_URL="redis://:${REDIS_PASSWORD}@testlookup-redis:6379/0"
+  CELERY_BROKER_URL="$REDIS_URL"
+  CELERY_RESULT_BACKEND="redis://:${REDIS_PASSWORD}@testlookup-redis:6379/1"
+  MONGO_URI="mongodb://${MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD}@testlookup-mongo:27017/?authSource=admin"
 
   create_secret testlookup-secrets Opaque \
     APP_SECRET_KEY "${APP_SECRET}" \
     JWT_SECRET_KEY "${JWT_SECRET}" \
     DATABASE_URL "${DATABASE_URL}" \
     POSTGRES_PASSWORD "${PG_PASSWORD}" \
+    REDIS_PASSWORD "${REDIS_PASSWORD}" \
+    REDIS_URL "${REDIS_URL}" \
+    CELERY_BROKER_URL "${CELERY_BROKER_URL}" \
+    CELERY_RESULT_BACKEND "${CELERY_RESULT_BACKEND}" \
+    MONGO_ROOT_USERNAME "${MONGO_ROOT_USERNAME}" \
+    MONGO_ROOT_PASSWORD "${MONGO_ROOT_PASSWORD}" \
+    MONGO_URI "${MONGO_URI}" \
     MINIO_ACCESS_KEY "${MINIO_ACCESS}" \
     MINIO_SECRET_KEY "${MINIO_SECRET}" \
-    MONGO_URI "${MONGO_URI}" \
     WEBHOOK_SECRET "${WEBHOOK_SECRET}"
   log "Secrets created."
   mkdir -p "$(dirname "$CREDS_FILE")"
@@ -633,15 +661,18 @@ else
 # TestLookup OpenShift credentials — generated $(date -u +"%Y-%m-%dT%H:%M:%SZ")
 # DO NOT COMMIT
 POSTGRES_PASSWORD=${PG_PASSWORD}
+REDIS_PASSWORD=${REDIS_PASSWORD}
+MONGO_ROOT_USERNAME=${MONGO_ROOT_USERNAME}
+MONGO_ROOT_PASSWORD=${MONGO_ROOT_PASSWORD}
 MINIO_ACCESS_KEY=${MINIO_ACCESS}
 MINIO_SECRET_KEY=${MINIO_SECRET}
 CREDS
   log "Credentials saved to $CREDS_FILE (owner-only, mode 600; ignored by git)."
 fi
 
-# MongoDB credentials (opt-in) are settled here, early: when the root user
-# cannot be created the script stops before anything else has changed. Pods
-# that restart between here and the apply keep working, because the user
+# MongoDB credentials are settled here, early: when a legacy root user cannot
+# be created the script stops before the authenticated manifests are applied.
+# Pods that restart between here and the apply keep working, because the user
 # already exists in the still open server. Not on --dry-run, which must change
 # nothing. (The Redis password is added in Step 9, right before the apply.)
 if [ "$DRY_RUN" = false ]; then
@@ -673,6 +704,7 @@ for f in "${SUBST_FILES[@]}"; do
   sed -i.tmp \
     -e "s|ARTIFACTORY_REGISTRY_PLACEHOLDER|${ARTIFACTORY_PULL_REGISTRY}|g" \
     -e "s|APP_TAG_PLACEHOLDER|${APP_TAG}|g" \
+    -e "s|MONGO_SOURCE_IMAGE_PLACEHOLDER|mongo:7|g" \
     -e "s|STORAGE_CLASS_PLACEHOLDER|${STORAGE_CLASS}|g" \
     -e "s|ROUTE_HOST_FRONTEND_PLACEHOLDER|${ROUTE_HOST_FRONTEND}|g" \
     -e "s|ROUTE_HOST_API_PLACEHOLDER|${ROUTE_HOST_API}|g" \
@@ -691,7 +723,7 @@ if [ "$VERIFIED_RELEASE" = true ]; then
   done
 fi
 
-if grep -rqE "ARTIFACTORY_REGISTRY_PLACEHOLDER|APP_TAG_PLACEHOLDER|STORAGE_CLASS_PLACEHOLDER|ROUTE_HOST_.*_PLACEHOLDER" "$OVERLAY_DIR"/*.yaml; then
+if grep -rqE "ARTIFACTORY_REGISTRY_PLACEHOLDER|APP_TAG_PLACEHOLDER|MONGO_SOURCE_IMAGE_PLACEHOLDER|STORAGE_CLASS_PLACEHOLDER|ROUTE_HOST_.*_PLACEHOLDER" "$OVERLAY_DIR"/*.yaml; then
   error "Unsubstituted placeholder remains in the overlay — aborting before apply."
 fi
 
@@ -747,11 +779,9 @@ if "$KCLI" -n "$NAMESPACE" get deployment testlookup-backend >/dev/null 2>&1; th
   KCLI="$KCLI" bash "$REPO_ROOT/scripts/run-k8s-migrations.sh" "$NAMESPACE" "$MIGRATION_IMAGE"
 fi
 KCLI="$KCLI" bash "$REPO_ROOT/scripts/prepare-live-fanout-cutover.sh" "$NAMESPACE"
-# The Redis password goes into the Secret right before the manifests that make
-# Valkey require it. Every pod also loads the Secret with envFrom, so a pod of
-# the OLD release that restarts after this line already sends the password; on
-# an upgrade the still password-less Valkey refuses that until the apply below
-# replaces it. Keeping the two steps adjacent keeps that window short.
+# Any missing legacy Redis credential set goes into the Secret right before the
+# manifests that require it. Every client reads the matching required URLs;
+# keeping the Secret update and apply adjacent bounds the upgrade interruption.
 ensure_redis_credentials
 if [ "$VERIFIED_RELEASE" = true ]; then
   printf '%s\n' "$RENDERED_OVERLAY" | "$KCLI" apply -f -

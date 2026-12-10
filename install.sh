@@ -28,7 +28,12 @@
 #   TL_LATEST_RELEASE_URL=<url>  where the latest release is looked up (a
 #                            mirror; default the GitHub API's releases/latest)
 #   TL_PROFILE=demo          add a compose profile       (demo = demo projects, the
-#                            documented default for an evaluation; or local-llm)
+#                            documented default for an evaluation; local-llm is
+#                            also supported; comma-separate multiple profiles)
+#   TL_GCP_VM=1              use the signed single-VM GCP override. This mode
+#                            requires a published vX.Y.Z release, always enables
+#                            the async worker profile, and refuses any merged
+#                            Compose image that is not pinned by sha256 digest.
 #   TL_NO_UP=1               download + gen .env only, don't `up`
 #   TL_RAW_BASE=<url>        where the files come from (a mirror; default
 #                            https://raw.githubusercontent.com/test-intelligence/testlookup)
@@ -50,6 +55,7 @@ LATEST_RELEASE_URL="${TL_LATEST_RELEASE_URL:-https://api.github.com/repos/test-i
 REF="${TL_REF:-}"
 DIR="${TL_DIR:-testlookup}"
 COMPOSE_FILE="docker-compose.release.yml"
+GCP_COMPOSE_FILE="docker-compose.gcp-vm.yml"
 IMAGE_MANIFEST="release-manifest.json"
 IMAGE_OVERRIDE_FILE="docker-compose.images.yml"
 DEMO_IMAGE_OVERRIDE_FILE="docker-compose.demo-images.yml"
@@ -76,7 +82,7 @@ FILES=(
 # than raw.githubusercontent.com. They are covered by the same signed
 # SHA256SUMS as FILES before either set is copied into the install directory.
 RELEASE_FILES=("$DEMO_IMAGE_OVERRIDE_FILE")
-ALL_FILES=("${FILES[@]}" "${RELEASE_FILES[@]}")
+ALL_FILES=()
 
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$1"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$1" >&2; }
@@ -172,6 +178,20 @@ manifest_scalar() {  # manifest_scalar <manifest> <field>
   ' "$1"
 }
 
+manifest_integer() {  # manifest_integer <manifest> <field>
+  awk -v key="\"$2\":" '
+    $1 == key {
+      count += 1
+      value = $2
+      sub(/,$/, "", value)
+    }
+    END {
+      if (count != 1 || value !~ /^[0-9]+$/) exit 1
+      print value
+    }
+  ' "$1"
+}
+
 manifest_image_ref() {  # manifest_image_ref <manifest> <component>
   awk -v component="\"$2\":" '
     $1 == component && $2 == "{" { component_count += 1; inside = 1; next }
@@ -193,7 +213,7 @@ manifest_image_ref() {  # manifest_image_ref <manifest> <component>
 verify_release_provenance() {  # verify_release_provenance <staging-dir>
   local stage="$1" manifest="$1/$IMAGE_MANIFEST"
   local bundle_name="testlookup-offline-${REF#v}.intoto.jsonl"
-  local bundle="$1/$bundle_name" manifest_version source_sha component ref ref_count expected digest
+  local bundle="$1/$bundle_name" manifest_schema manifest_version source_sha component ref ref_count expected digest
 
   fetch_release_asset "$IMAGE_MANIFEST" "$manifest" \
     || die "could not download the authenticated image manifest for $REF. Nothing was installed or run."
@@ -213,6 +233,12 @@ verify_release_provenance() {  # verify_release_provenance <staging-dir>
     --bundle "$bundle" >/dev/null \
     || die "the $REF image manifest does not have trusted TestLookup release provenance. Nothing was installed or run."
 
+  if [ "${TL_GCP_VM:-0}" = "1" ]; then
+    manifest_schema="$(manifest_integer "$manifest" schema_version)" \
+      || die "the authenticated image manifest has no single numeric schema version. Nothing was installed or run."
+    [ "$manifest_schema" = "2" ] \
+      || die "the authenticated image manifest is not schema version 2 with complete application and infrastructure digests. Nothing was installed or run."
+  fi
   manifest_version="$(manifest_scalar "$manifest" version)" \
     || die "the authenticated image manifest has no single version. Nothing was installed or run."
   [ "$manifest_version" = "$REF" ] \
@@ -338,6 +364,56 @@ verify_demo_image_override() {  # verify_demo_image_override <overlay> <source-r
     || die "the authenticated demo image override does not pin the reviewed cloudflared source by sha256 digest. Nothing was installed or run."
 }
 
+append_profile_args() {  # append_profile_args <comma-separated profiles>
+  local remaining="$1" profile
+  [[ "$remaining" =~ ^[a-z0-9][a-z0-9._-]*(,[a-z0-9][a-z0-9._-]*)*$ ]] \
+    || die "TL_PROFILE must contain comma-separated Compose profile names. Nothing was installed or run."
+  while [ -n "$remaining" ]; do
+    profile="${remaining%%,*}"
+    if [ "$remaining" = "$profile" ]; then
+      remaining=""
+    else
+      remaining="${remaining#*,}"
+    fi
+    PROFILE_ARGS="$PROFILE_ARGS --profile $profile"
+  done
+}
+
+verify_gcp_compose_merge() {  # verify_gcp_compose_merge <staging-dir>
+  local stage="$1" rendered images ref count=0
+  # Render every profile, not only the one selected for this invocation. That
+  # keeps optional demo and local-model services inside the same fail-closed
+  # production image boundary.
+  # shellcheck disable=SC2086
+  if $DC --env-file "$stage/.env" --project-directory "$stage" \
+      -f "$stage/$COMPOSE_FILE" -f "$stage/$GCP_COMPOSE_FILE" \
+      --profile "*" config >/dev/null 2>&1; then
+    die "the GCP release override remains runnable without its authenticated image override. Nothing was installed or run."
+  fi
+  # shellcheck disable=SC2086
+  rendered="$($DC --env-file "$stage/.env" --project-directory "$stage" \
+    -f "$stage/$COMPOSE_FILE" -f "$stage/$GCP_COMPOSE_FILE" \
+    -f "$stage/$IMAGE_OVERRIDE_FILE" --profile "*" config)" \
+    || die "the authenticated release Compose files do not render together. Nothing was installed or run."
+  if grep -q '^[[:space:]]*build:' <<< "$rendered"; then
+    die "the merged release configuration contains a source build. Nothing was installed or run."
+  fi
+  # shellcheck disable=SC2086
+  images="$($DC --env-file "$stage/.env" --project-directory "$stage" \
+    -f "$stage/$COMPOSE_FILE" -f "$stage/$GCP_COMPOSE_FILE" \
+    -f "$stage/$IMAGE_OVERRIDE_FILE" --profile "*" config --images)" \
+    || die "the authenticated release Compose files do not render together. Nothing was installed or run."
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    count=$((count + 1))
+    [[ "$ref" =~ @sha256:[0-9a-f]{64}$ ]] \
+      || die "the merged release configuration selects a mutable or invalid image reference ($ref). Nothing was installed or run."
+  done <<< "$images"
+  [ "$count" -gt 0 ] \
+    || die "the merged release configuration contains no runtime image references. Nothing was installed or run."
+  say "Checked the staged GCP merge and every profile for immutable image digests"
+}
+
 main() {
   # ── Preflight ──────────────────────────────────────────────────────────────
   command -v docker >/dev/null 2>&1 || die "docker is required but not found. Install Docker Desktop / Engine first: https://docs.docker.com/get-docker/"
@@ -386,6 +462,17 @@ main() {
       || die "TESTLOOKUP_VERSION ($TESTLOOKUP_VERSION) must match the release files in TL_REF ($REF). Nothing was installed or run."
     require_gh_verification_capabilities
   fi
+  case "${TL_GCP_VM:-0}" in
+    0 | 1) ;;
+    *) die "TL_GCP_VM must be 0 or 1. Nothing was installed or run." ;;
+  esac
+  if [ "${TL_GCP_VM:-0}" = "1" ] && ! is_release_tag "$REF"; then
+    die "TL_GCP_VM requires an authenticated vX.Y.Z release; untagged source and mutable image refs are not supported. Nothing was installed or run."
+  fi
+  if [ "${TL_GCP_VM:-0}" = "1" ]; then
+    FILES+=("$GCP_COMPOSE_FILE")
+  fi
+  ALL_FILES=("${FILES[@]}" "${RELEASE_FILES[@]}")
 
   # ── Download the release artifacts ─────────────────────────────────────────
   say "Installing TestLookup into ./$DIR (ref: $REF, images: $IMAGE_VERSION)"
@@ -411,6 +498,18 @@ main() {
       "$STAGE/$DEMO_IMAGE_OVERRIDE_FILE" \
       "$STAGE/deploy/demo/cloudflared-image.txt"
     write_release_image_override "$STAGE/$IMAGE_OVERRIDE_FILE"
+    if [ "${TL_GCP_VM:-0}" = "1" ]; then
+      if [ -f .env ]; then
+        cp .env "$STAGE/.env" \
+          || die "could not stage the existing .env for GCP Compose validation. Nothing was installed or run."
+      else
+        (cd "$STAGE" && bash scripts/gen-dev-env.sh --release) \
+          || die "could not generate a staged .env for GCP Compose validation. Nothing was installed or run."
+      fi
+      chmod 600 "$STAGE/.env" \
+        || die "could not protect the staged .env used for GCP Compose validation. Nothing was installed or run."
+      verify_gcp_compose_merge "$STAGE"
+    fi
   else
     warn "no checksum is available for an untagged ref ($REF): the downloaded files are not verified. Install a release with TL_REF=vX.Y.Z to check them against its SHA256SUMS."
   fi
@@ -436,6 +535,9 @@ main() {
   # ── Generate .env (random local secrets) ───────────────────────────────────
   if [ -f .env ]; then
     say "Reusing existing .env"
+  elif [ "${TL_GCP_VM:-0}" = "1" ]; then
+    say "Installing the staged .env with random secrets"
+    cp "$STAGE/.env" .env || die "could not install the staged .env"
   else
     say "Generating .env with random secrets"
     bash scripts/gen-dev-env.sh --release || die "could not generate .env"
@@ -446,16 +548,24 @@ main() {
 
   # ── Bring the stack up ─────────────────────────────────────────────────────
   PROFILE_ARGS=""
-  [ -n "${TL_PROFILE:-}" ] && PROFILE_ARGS="--profile ${TL_PROFILE}"
   COMPOSE_ARGS="-f $COMPOSE_FILE"
+  if [ "${TL_GCP_VM:-0}" = "1" ]; then
+    PROFILE_ARGS="--profile async"
+    [ -z "${TL_PROFILE:-}" ] || append_profile_args "$TL_PROFILE"
+    COMPOSE_ARGS="$COMPOSE_ARGS -f $GCP_COMPOSE_FILE"
+  else
+    [ -n "${TL_PROFILE:-}" ] && PROFILE_ARGS="--profile ${TL_PROFILE}"
+  fi
   [ -n "$IMAGE_OVERRIDE" ] && COMPOSE_ARGS="$COMPOSE_ARGS -f $IMAGE_OVERRIDE"
+  UP_ARGS="-d"
+  [ "${TL_GCP_VM:-0}" != "1" ] || UP_ARGS="$UP_ARGS --no-build"
 
   if [ "${TL_NO_UP:-0}" = "1" ]; then
     say "TL_NO_UP set — skipping 'up'. Start it yourself with:"
     if [ -n "$IMAGE_OVERRIDE" ]; then
-      echo "    cd $DIR && $DC $COMPOSE_ARGS $PROFILE_ARGS up -d"
+      echo "    cd $DIR && $DC $COMPOSE_ARGS $PROFILE_ARGS up $UP_ARGS"
     else
-      echo "    cd $DIR && TESTLOOKUP_VERSION=$IMAGE_VERSION $DC $COMPOSE_ARGS $PROFILE_ARGS up -d"
+      echo "    cd $DIR && TESTLOOKUP_VERSION=$IMAGE_VERSION $DC $COMPOSE_ARGS $PROFILE_ARGS up $UP_ARGS"
     fi
     exit 0
   fi
@@ -473,9 +583,9 @@ main() {
   say "Pulling images and starting the stack (first boot pulls a few GB)…"
   # shellcheck disable=SC2086
   if [ -n "$IMAGE_OVERRIDE" ]; then
-    $DC $COMPOSE_ARGS $PROFILE_ARGS up -d
+    $DC $COMPOSE_ARGS $PROFILE_ARGS up $UP_ARGS
   else
-    TESTLOOKUP_VERSION="$IMAGE_VERSION" $DC $COMPOSE_ARGS $PROFILE_ARGS up -d
+    TESTLOOKUP_VERSION="$IMAGE_VERSION" $DC $COMPOSE_ARGS $PROFILE_ARGS up $UP_ARGS
   fi
 
   cat <<EOF

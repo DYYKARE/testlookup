@@ -3,22 +3,28 @@
  * the AI Comparison Report, asks the TARGET run for a compare against the LEFT run, and is told whether the two runs
  * share a project; the report lists the v2 `ai_changes` under "AI analysis changes" when it has any.
  */
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import RunComparePage from './RunComparePage'
-import type { RunCompareResponse } from '@/services/runCompareService'
+import { runCompareService, type RunCompareResponse } from '@/services/runCompareService'
 
-const state = vi.hoisted(() => ({ compare: undefined as unknown, sectionProps: [] as unknown[], canTriggerLlm: true }))
+const state = vi.hoisted(() => ({
+  compare: undefined as unknown,
+  sectionProps: [] as unknown[],
+  canGenerateReport: true,
+  refreshCompare: vi.fn(),
+}))
 
 vi.mock('@/hooks/useRunCompare', () => ({
-  useRunCompare: () => ({ compare: state.compare, isLoading: false, isError: false, error: undefined }),
-  useLatestSuiteCompare: () => ({ compare: undefined, isLoading: false, isError: false, error: undefined }),
+  useRunCompare: () => ({ compare: state.compare, isLoading: false, isError: false, error: undefined, refreshCompare: state.refreshCompare }),
+  useLatestSuiteCompare: () => ({ compare: undefined, isLoading: false, isError: false, error: undefined, refreshCompare: state.refreshCompare }),
   extractCompareErrorMessage: () => 'Could not load compare',
 }))
-// D-0003: the "no report yet" note depends on whether the reader may trigger AI.
-vi.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({ canTriggerLlm: state.canTriggerLlm }) }))
+vi.mock('@/hooks/useMyPermissions', () => ({
+  useMyPermissions: () => ({ can: (permission: string) => permission === 'analysis.trigger' && state.canGenerateReport }),
+}))
 vi.mock('@/hooks/useRuns', () => ({ useRuns: () => ({ data: { items: [] }, isLoading: false }) }))
 // FAIL-06: the run pickers' reads (the deep link's two labels, the suite summary).
 vi.mock('@/hooks/useRunSearch', () => ({
@@ -69,7 +75,10 @@ function compare(overrides: Partial<RunCompareResponse> = {}): RunCompareRespons
 beforeEach(() => {
   state.compare = compare()
   state.sectionProps = []
-  state.canTriggerLlm = true
+  state.canGenerateReport = true
+  state.refreshCompare.mockReset()
+  state.refreshCompare.mockResolvedValue(undefined)
+  vi.restoreAllMocks()
 })
 
 const renderPage = () =>
@@ -113,27 +122,39 @@ describe('RunComparePage — AI analysis (W03)', () => {
 
 describe('RunComparePage — no AI report for a Viewer (D-0003)', () => {
   it('tells a Viewer or Tester that no report exists yet, instead of a report', () => {
-    state.canTriggerLlm = false
+    state.canGenerateReport = false
     state.compare = compare({ ai_report: null })
     const { container } = renderPage()
     const note = container.querySelector('[data-ai-report-not-generated]') as HTMLElement
     expect(note).not.toBeNull()
     expect(note.textContent).toContain('No comparison report exists for these runs yet')
-    expect(note.textContent).toContain('QA engineer or above')
+    expect(note.textContent).toContain('analysis permission in this project')
+    expect(screen.queryByRole('button', { name: 'Generate comparison report' })).toBeNull()
     expect(screen.queryByText('Comparison Report')).toBeNull()
   })
 
   it('shows a Viewer an existing report and no note', () => {
-    state.canTriggerLlm = false
+    state.canGenerateReport = false
     const { container } = renderPage()
     expect(screen.getByText('Comparison Report')).toBeInTheDocument()
     expect(container.querySelector('[data-ai-report-not-generated]')).toBeNull()
   })
 
-  it('shows no note to a QA engineer, whose request generates the report', () => {
+  it('does not request generation on open and requires an explicit action', async () => {
     state.compare = compare({ ai_report: null })
-    const { container } = renderPage()
-    expect(container.querySelector('[data-ai-report-not-generated]')).toBeNull()
+    const generated = compare({ ai_report: {
+      status: 'queued', executive_summary: '', markdown_report: '', risk_level: 'LOW',
+      key_differences: [], new_risks: [], resolved_risks: [], duration_concerns: [], recommended_actions: [],
+      confidence: 0, confidence_reason: '', fallback_used: false,
+    } })
+    const request = vi.spyOn(runCompareService, 'generateReport').mockResolvedValue(generated)
+
+    renderPage()
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Generate comparison report' }))
+
+    await waitFor(() => expect(request).toHaveBeenCalledWith('left-run', 'right-run', 'Auth'))
+    expect(state.refreshCompare).toHaveBeenCalledOnce()
   })
 })
 

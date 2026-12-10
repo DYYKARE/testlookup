@@ -175,10 +175,14 @@ log "Restoring MinIO object storage..."
 MINIO_VOLUME="$(volume_for minio /data)"
 [ -n "$MINIO_VOLUME" ] || die "could not resolve the MinIO data volume"
 compose stop minio >/dev/null
-docker run --rm \
+# Pinned by digest, no network, and only the capabilities needed to replace
+# files and keep their owners (see backup.sh).
+docker run --rm --network none --cap-drop ALL \
+    --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+    --security-opt no-new-privileges \
     -v "$MINIO_VOLUME":/data \
     -v "$(host_path "$STAGING")":/backup:ro \
-    busybox sh -c 'rm -rf /data/* /data/..?* /data/.[!.]* 2>/dev/null; tar xzf /backup/minio_data.tar.gz -C /data'
+    "$VOLUME_HELPER_IMAGE" sh -c 'rm -rf /data/* /data/..?* /data/.[!.]* 2>/dev/null; tar xzf /backup/minio_data.tar.gz -C /data'
 compose up -d minio >/dev/null
 
 # ── Redis (excluded from backup by design — flush stale state) ──

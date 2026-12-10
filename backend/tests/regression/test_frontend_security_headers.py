@@ -26,7 +26,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 
-REQUIRED = ("frame-ancestors", "X-Frame-Options", "X-Content-Type-Options")
+REQUIRED = ("frame-ancestors", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy")
 
 
 def _template_conf() -> str:
@@ -146,3 +146,42 @@ def test_meta_csp_keeps_the_directives_that_do_work_there():
     directives = _meta_csp_directives()
     for kept in ("default-src", "script-src", "object-src", "base-uri", "form-action"):
         assert kept in directives, f"meta CSP lost {kept!r}"
+
+
+# ── http-equiv values a browser ignores; scheme-only sources ─────────────────
+
+#: The only ``http-equiv`` values with any effect in a browser (HTML, "pragma
+#: directives"). Anything else in a meta tag protects nothing.
+HONOURED_HTTP_EQUIV = {"content-type", "default-style", "refresh", "x-ua-compatible", "content-security-policy"}
+
+
+def test_index_html_sets_no_header_a_browser_ignores():
+    """``X-Content-Type-Options`` and ``Permissions-Policy`` sat in meta tags, where
+    browsers ignore them; ``Permissions-Policy`` was sent nowhere else. The same
+    defect class as ``frame-ancestors`` in the meta CSP, above."""
+    index_html = (REPO / "frontend" / "index.html").read_text(encoding="utf-8")
+    without_comments = re.sub(r"<!--.*?-->", "", index_html, flags=re.S)
+    used = {value.lower() for value in re.findall(r'<meta\s+http-equiv="([^"]+)"', without_comments)}
+    assert used <= HONOURED_HTTP_EQUIV, f"index.html sets http-equiv values browsers ignore: {used - HONOURED_HTTP_EQUIV}"
+
+
+@pytest.mark.parametrize("directive", ["connect-src", "img-src", "script-src", "default-src", "font-src", "style-src"])
+def test_meta_csp_has_no_source_that_matches_every_host(directive):
+    """A scheme with no host (``ws:``, ``https:``) or ``*`` matches every host.
+
+    ``connect-src 'self' ws: wss:`` let script on the page open a WebSocket to any
+    host, the one zero-click way out the policy still left. ``data:`` and
+    ``blob:`` name no network host and stay allowed where they are used.
+    """
+    directives = {part.split()[0]: part.split()[1:] for part in _meta_csp_directives().split(";") if part.strip()}
+    sources = directives.get(directive, [])
+    open_sources = [
+        source for source in sources
+        if source == "*" or (source.endswith(":") and source not in ("data:", "blob:")) or "*" in source
+    ]
+    assert open_sources == [], f"{directive} allows every host through {open_sources}"
+
+
+def test_meta_csp_connects_to_this_origin_only():
+    directives = {part.split()[0]: part.split()[1:] for part in _meta_csp_directives().split(";") if part.strip()}
+    assert directives.get("connect-src") == ["'self'"], directives.get("connect-src")

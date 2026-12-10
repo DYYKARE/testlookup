@@ -18,6 +18,7 @@ import httpx
 
 import client as api  # type: ignore[import]
 import release_resolver  # type: ignore[import]
+import untrusted  # type: ignore[import]
 from tools.metrics import (  # type: ignore[import]
     DEFAULT_WINDOW_DAYS,
     PENDING_TEXT,
@@ -90,10 +91,10 @@ async def _release_gate(release_id: str) -> str:
     if reasons:
         heading = "### ❌ Blocking reasons" if verdict == "NO_GO" else "### Reasons"
         lines += ["", heading]
-        lines += [f"- {r}" for r in reasons]
+        lines += [f"- {untrusted.inline(r, limit=400)}" for r in reasons]
     elif verdict == "GO":
         lines += ["", "No blocking reasons were recorded."]
-    return "\n".join(lines)
+    return "\n".join(untrusted.with_notice(lines))
 
 
 def register(mcp) -> None:  # noqa: ANN001
@@ -218,12 +219,12 @@ def register(mcp) -> None:  # noqa: ANN001
         lines: list[str] = []
         for r in no_go:
             lines += [
-                f"## 🔴 Active release {r['name']}: **NO_GO**, {_blockers_text(r['blocking_total'])}",
+                f"## 🔴 Active release {untrusted.short(r['name'])}: **NO_GO**, {_blockers_text(r['blocking_total'])}",
                 "*The release's stored gate decision"
                 + (f", decided {r['decided_at']}" if r.get("decided_at") else "")
                 + ".*",
             ]
-            lines += [f"- {reason}" for reason in r["reasons"]]
+            lines += [f"- {untrusted.inline(reason, limit=400)}" for reason in r["reasons"]]
             lines.append("")
         if no_go:
             lines.append(f"### {_project_heading(data, days)}")
@@ -270,10 +271,10 @@ def register(mcp) -> None:  # noqa: ANN001
             lines += ["", "### Active releases"]
             for r in others:
                 if r["verdict"] is None:
-                    lines.append(f"- {r['name']}: gate not evaluated yet")
+                    lines.append(f"- {untrusted.short(r['name'])}: gate not evaluated yet")
                 else:
                     lines.append(
-                        f"- {r['name']}: {_GATE_ICON.get(r['verdict'], '⚪')} **{r['verdict']}**"
+                        f"- {untrusted.short(r['name'])}: {_GATE_ICON.get(r['verdict'], '⚪')} **{r['verdict']}**"
                         + (f", {_blockers_text(r['blocking_total'])}" if r["blocking_total"] else "")
                     )
             if active_error:
@@ -281,7 +282,7 @@ def register(mcp) -> None:  # noqa: ANN001
 
         lines += ["", "### Recommendation"]
         if no_go:
-            names = ", ".join(r["name"] for r in no_go)
+            names = ", ".join(untrusted.short(r["name"]) for r in no_go)
             lines.append(
                 f"🔴 **No-Go** — the stored gate of {names} says NO_GO. Resolve its blockers, "
                 "then record a fresh verdict with `get_release_gate(evaluate=True)`."
@@ -303,7 +304,7 @@ def register(mcp) -> None:  # noqa: ANN001
                 "Run `get_top_failing_tests` and `get_defects` for details."
             )
 
-        return "\n".join(lines)
+        return "\n".join(untrusted.with_notice(lines))
 
 
 def _blockers_text(count: int) -> str:

@@ -20477,6 +20477,17 @@
           "ROLE_MAPPED",
           "ACCOUNT_LINKED",
           "SSO_LOGOUT",
+          "LOGIN_SUCCESS",
+          "PASSWORD_CHANGED",
+          "PASSWORD_RESET_REDEEMED",
+          "USER_CREATED",
+          "USER_REGISTERED",
+          "USER_INVITED",
+          "INVITATION_REVOKED",
+          "INVITATION_ACCEPTED",
+          "LOGOUT",
+          "LOGOUT_ALL",
+          "API_KEY_CREATED",
           "MFA_ENROLL_STARTED",
           "MFA_ENABLED",
           "MFA_DISABLED",
@@ -27863,6 +27874,18 @@
               }
             ],
             "title": "Enrollment Token"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
           }
         },
         "title": "MfaEnrollStartRequest",
@@ -38835,6 +38858,36 @@
           "auto_disable_applied"
         ],
         "title": "ReviewerQualityRunRead",
+        "type": "object"
+      },
+      "RevokeSessionsRequest": {
+        "description": "Whether the person's API keys go as well as their sessions.",
+        "properties": {
+          "include_api_keys": {
+            "default": false,
+            "title": "Include Api Keys",
+            "type": "boolean"
+          }
+        },
+        "title": "RevokeSessionsRequest",
+        "type": "object"
+      },
+      "RevokeSessionsResponse": {
+        "properties": {
+          "api_keys_revoked": {
+            "title": "Api Keys Revoked",
+            "type": "integer"
+          },
+          "sessions_ended": {
+            "title": "Sessions Ended",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions_ended",
+          "api_keys_revoked"
+        ],
+        "title": "RevokeSessionsResponse",
         "type": "object"
       },
       "RoleActions": {
@@ -65780,7 +65833,7 @@
     },
     "/api/v1/auth/mfa/enroll/start": {
       "post": {
-        "description": "Generate a TOTP seed and provisioning URI. Does **not** enable MFA.\n\nThe seed is stored immediately so ``/enroll/confirm`` has something to\nverify against, but ``users.mfa_enabled`` stays false until a code proves\nthe authenticator actually holds it. An abandoned enrollment therefore\nchanges nothing about how the account authenticates.",
+        "description": "Generate a TOTP seed and provisioning URI. Does **not** enable MFA.\n\nThe seed is stored immediately so ``/enroll/confirm`` has something to\nverify against, but ``users.mfa_enabled`` stays false until a code proves\nthe authenticator actually holds it. An abandoned enrollment therefore\nchanges nothing about how the account authenticates.\n\nA signed-in caller must also send the account password; the forced path\n(``enrollment_token``) follows a password check and needs none.",
         "operationId": "start_enrollment_api_v1_auth_mfa_enroll_start_post",
         "requestBody": {
           "content": {
@@ -66171,7 +66224,7 @@
     },
     "/api/v1/auth/users": {
       "get": {
-        "description": "Return active users for assignee dropdowns (bounded).\n\nOnly the people the caller works with: users who share a project with\nthem, and themselves. An admin sees everyone.",
+        "description": "Return active users for assignee dropdowns (bounded).\n\nOnly the people the caller works with: users in projects the credential\ncan access, and themselves. An unrestricted admin sees everyone; a\nproject-bound API key sees only members of its bound project.",
         "operationId": "list_users_api_v1_auth_users_get",
         "parameters": [
           {
@@ -76499,7 +76552,7 @@
     },
     "/api/v1/project-data-downloads/{data_job_id}": {
       "get": {
-        "description": "Stream the export the ticket opens, exactly as the Bearer download does, plus ``Referrer-Policy:\nno-referrer``. Every refusal is the 404 ``LINK_GONE`` text; a storage fault before the first byte is a 502\ntext. Writes NO SQL.",
+        "description": "Stream the export the ticket opens, exactly as the Bearer download does, plus ``Referrer-Policy:\nno-referrer``. Every refusal is the 404 ``LINK_GONE`` text; a storage fault before the first byte is a 502\ntext. Writes one audit row (the account the ticket was issued to) before the first byte.",
         "operationId": "download_project_export_by_ticket_api_v1_project_data_downloads__data_job_id__get",
         "parameters": [
           {
@@ -76617,7 +76670,7 @@
     },
     "/api/v1/project-data-jobs/{data_job_id}/download": {
       "get": {
-        "description": "Stream a succeeded, unexpired export (``Content-Length`` = the stored size). 409 not an export / not\nready / failed, 410 expired, 502 when storage cannot give the first byte. Writes NOTHING.",
+        "description": "Stream a succeeded, unexpired export (``Content-Length`` = the stored size). 409 not an export / not\nready / failed, 410 expired, 502 when storage cannot give the first byte. Writes one audit row (who\ntook the archive) before the first byte; the job itself is not changed.",
         "operationId": "download_project_export_api_v1_project_data_jobs__data_job_id__download_get",
         "parameters": [
           {
@@ -93250,13 +93303,13 @@
             }
           },
           {
-            "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+            "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
             "in": "query",
             "name": "include_ai_report",
             "required": false,
             "schema": {
               "default": true,
-              "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+              "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
               "title": "Include Ai Report",
               "type": "boolean"
             }
@@ -93445,13 +93498,13 @@
             }
           },
           {
-            "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+            "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
             "in": "query",
             "name": "include_ai_report",
             "required": false,
             "schema": {
               "default": true,
-              "description": "Attach the cached AI comparison report; on a miss, generate one (QA_ENGINEER and above only, otherwise ai_report is null)",
+              "description": "Attach an existing cached or queued AI comparison report; on a cache miss, ai_report is null. This GET never starts generation.",
               "title": "Include Ai Report",
               "type": "boolean"
             }
@@ -93501,6 +93554,99 @@
           }
         ],
         "summary": "Compare Latest Suite Runs",
+        "tags": [
+          "Run Compare"
+        ]
+      }
+    },
+    "/api/v1/runs/compare/report": {
+      "post": {
+        "description": "Explicitly generate or retrieve the AI comparison report for two runs.\n\nA signed-in user needs effective ``analysis.trigger`` permission in the\ntarget project. A scoped API key additionally needs ``project:write`` (or\n``project:admin``); legacy empty-scope keys keep their full-access behavior.\nExisting cached or queued reports are returned without starting duplicate\nwork.",
+        "operationId": "generate_run_compare_report_api_v1_runs_compare_report_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "left",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Left",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "right",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Right",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional suite scope; matched case-insensitively",
+            "in": "query",
+            "name": "suite_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional suite scope; matched case-insensitively",
+              "title": "Suite Name"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCompareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Generate Run Compare Report",
         "tags": [
           "Run Compare"
         ]
@@ -101063,6 +101209,63 @@
         "summary": "Get Secret Providers",
         "tags": [
           "Secret providers"
+        ]
+      }
+    },
+    "/api/v1/settings/security-posture": {
+      "get": {
+        "description": "The graded security-configuration report (ADMIN). Names settings, never their values.",
+        "operationId": "read_security_posture_api_v1_settings_security_posture_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Security Posture Api V1 Settings Security Posture Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Read Security Posture",
+        "tags": [
+          "Settings"
         ]
       }
     },
@@ -111000,6 +111203,88 @@
           }
         ],
         "summary": "Issue Password Reset Link",
+        "tags": [
+          "User Management"
+        ]
+      }
+    },
+    "/api/v1/users/{user_id}/revoke-sessions": {
+      "post": {
+        "description": "Sign a person out on every device without deactivating them. Requires ADMIN.\n\nEvery access token issued so far stops working and every refresh token is\ndeleted. With ``include_api_keys`` their active API keys are switched off\ntoo (they mint new ones). The account stays active. 503 when the token\ncutoff cannot be written: nothing is revoked then.",
+        "operationId": "revoke_user_sessions_api_v1_users__user_id__revoke_sessions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RevokeSessionsRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeSessionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Revoke User Sessions",
         "tags": [
           "User Management"
         ]

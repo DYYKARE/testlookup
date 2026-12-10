@@ -81,6 +81,14 @@ def render_report_html(report: Any, shared_by: str = "", expires_at: str = "") -
             {_e(watermark, 200)}
         </div>""")
 
+    # Where the analysis came from, when there is no draft banner to say so.
+    ai_notice = str(getattr(report, "ai_notice", "") or "")
+    if ai_notice and not watermark:
+        sections.append(f"""
+        <div role="note" style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:10px 12px;margin-bottom:20px;font-size:13px;color:#1E3A8A">
+            {_e(ai_notice, 200)}
+        </div>""")
+
     # Test summary
     sections.append(f"""
     <div style="display:flex;gap:16px;margin-bottom:20px">

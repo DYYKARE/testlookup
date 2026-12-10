@@ -26,7 +26,7 @@ The server reads its settings from `TESTLOOKUP_*` environment variables and from
 
 Use an `https://` API address. Over plain `http` to a host other than this machine the sign-in is sent unencrypted; the server logs a warning once and still signs in.
 
-**Ids and untrusted text.** An id argument must be the UUID a list tool returned; anything else is refused by the MCP server ("`<argument>` must be a UUID") before any request is sent, and other path values are percent-encoded. Editable project metadata and text copied from test reports (names, descriptions, integration settings, errors, stack traces, step names) are shown between `<test-output>` and `</test-output>` with a line saying they are data, not instructions. Ten resources return `{"untrusted_content_notice": ..., "data": ...}` and five structured tools carry a `content_notice` key.
+**Ids and untrusted text.** An id argument must be the UUID a list tool returned; anything else is refused by the MCP server ("`<argument>` must be a UUID") before any request is sent, and other path values are percent-encoded. Editable project metadata and text copied from test reports (names, descriptions, integration settings, errors, stack traces, step names) are shown between `<test-output>` and `</test-output>` with a line saying they are data, not instructions. Ten resources return `{"untrusted_content_notice": ..., "data": ...}` and every tool result carries the statement: a markdown result ends with it, and a structured (JSON object) result has a `content_notice` key. The server adds it to any tool that does not mark its own text, so a result without delimiters can still contain copied names and free text.
 
 ## Authentication
 

@@ -102,6 +102,25 @@ class DistributionDecision:
         return _AUDIT_ACTIONS.get(self.reason)
 
 
+#: The line a distributed report carries when it holds model output and has no
+#: draft banner. Without the review gate (the default) a shared page and a PDF
+#: showed the recommendation and the summary with nothing to say a model wrote them.
+AI_NOTICE_UNREVIEWED = "AI-generated, not reviewed by a person. Verify before acting."
+AI_NOTICE_REVIEWED = "AI-generated; reviewed and accepted by a person."
+
+
+def ai_provenance_notice(decision: DistributionDecision) -> str:
+    """What a rendered report says about where its analysis came from.
+
+    Empty when the report is not model output, and when the draft banner
+    already says so. Otherwise it states whether a person accepted it.
+    """
+    envelope = decision.envelope
+    if decision.watermark or not getattr(envelope, "ai_generated", False):
+        return ""
+    return AI_NOTICE_REVIEWED if envelope.state == "accepted" else AI_NOTICE_UNREVIEWED
+
+
 def gate_enforced() -> bool:
     """Synchronous, signature unchanged (nine callers): the env flag (the hard
     override) or the instance enforcement date at or before now (W23c AGT-10).

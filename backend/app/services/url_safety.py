@@ -109,13 +109,44 @@ class UnsafeTargetError(OSError):
     """A destination could not be proved safe at the socket boundary."""
 
 
+#: IPv6 ranges whose low 32 bits ARE an IPv4 address a gateway or the stack will connect to. CPython reports the
+#: NAT64 well-known prefix as global whatever it embeds, so ``64:ff9b::a9fe:a9fe`` (169.254.169.254 behind a
+#: NAT64 gateway) and ``::127.0.0.1`` read as public unless the embedded address is judged too. The prefix
+#: itself is not refused: on an IPv6-only network with DNS64 every public IPv4 host resolves into it.
+_IPV4_EMBEDDING_NETWORKS = (
+    ipaddress.ip_network("64:ff9b::/96"),    # NAT64 well-known prefix (RFC 6052)
+    ipaddress.ip_network("64:ff9b:1::/48"),  # NAT64 local-use prefix (RFC 8215), IPv4 in the low 32 bits
+    ipaddress.ip_network("::/96"),           # IPv4-compatible IPv6 (deprecated, RFC 4291)
+)
+#: Tunnelling ranges that also carry an IPv4 address, in a position or encoding not worth decoding. They are
+#: not global, so the public policy already refuses them; an integration allowed to reach private hosts has
+#: no business in them either (a 6to4 address can name 169.254.169.254).
+_IPV6_TUNNEL_NETWORKS = (
+    ipaddress.ip_network("2002::/16"),  # 6to4
+    ipaddress.ip_network("2001::/32"),  # Teredo
+)
+
+
+def _embedded_ipv4(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address carries (IPv4-mapped, NAT64 well-known, IPv4-compatible), or None."""
+    if not isinstance(address, ipaddress.IPv6Address):
+        return None
+    if address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    if any(address in network for network in _IPV4_EMBEDDING_NETWORKS):
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return None
+
+
 def _public_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
     try:
         address = ipaddress.ip_address(raw)
     except ValueError as exc:
         raise UnsafeTargetError(f"DNS returned an invalid address ({raw})") from exc
-    mapped = getattr(address, "ipv4_mapped", None)
-    if not address.is_global or (mapped is not None and not mapped.is_global):
+    embedded = _embedded_ipv4(address)
+    if not address.is_global or (embedded is not None and not embedded.is_global):
         raise UnsafeTargetError(f"target resolves to a non-public address ({raw})")
     return address
 
@@ -161,8 +192,10 @@ def _integration_ip(
         address = ipaddress.ip_address(raw.split("%", 1)[0])
     except ValueError as exc:
         raise UnsafeTargetError(f"DNS returned an invalid address ({raw})") from exc
-    mapped = getattr(address, "ipv4_mapped", None)
-    candidates = (address,) if mapped is None else (address, mapped)
+    embedded = _embedded_ipv4(address)
+    candidates = (address,) if embedded is None else (address, embedded)
+    if isinstance(address, ipaddress.IPv6Address) and any(address in network for network in _IPV6_TUNNEL_NETWORKS):
+        raise UnsafeTargetError(f"target resolves to a blocked address ({raw})")
     if any(
         candidate.is_loopback
         or candidate.is_link_local

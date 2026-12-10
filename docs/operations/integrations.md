@@ -81,7 +81,7 @@ Messages are posted to Slack **incoming webhooks** as Block Kit messages.
 - **Deployment-wide channel:** `SLACK_ENABLED=true` and `SLACK_WEBHOOK_URL`, or the Slack card at `/settings/integrations` / `/settings/notifications`. An incoming webhook posts to the channel it was created for. `SLACK_DEFAULT_CHANNEL` is accepted for compatibility and not used: the UI's Default Channel field is gone, and the API accepts `slack_default_channel` on save and ignores it (the read still returns it, marked deprecated). `SLACK_BOT_TOKEN` is optional and only used by the integration health probe (Slack `auth.test`) when no webhook URL is set; nothing is sent with it.
 - **Per team:** Settings, Team channels (`/settings/team-channels`, QA_LEAD) maps an ownership team to an `email`, `slack` or `teams` target, so a failure owned by that team goes to its channel.
 - **Per user:** each user can set a personal Slack or Teams webhook under Settings, My notifications; left blank, the shared channel is used.
-- An on-premises Slack-compatible server (for example Mattermost) on a private address must be named in `WEBHOOK_PRIVATE_ALLOWED_HOSTS`; webhooks otherwise refuse private addresses.
+- An on-premises Slack-compatible server (for example Mattermost) on a private address must be named in `WEBHOOK_PRIVATE_ALLOWED_HOSTS`; webhooks otherwise refuse private addresses. In offline mode the same list decides which private or loopback hosts a webhook set by a user or a team may reach; the deployment's own webhook (`SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, or the Slack and Teams cards) needs no entry.
 - Offline mode: the deployment-wide webhook may reach only hosts listed in `OFFLINE_NOTIFICATION_ALLOWED_HOSTS` (for example `hooks.slack.com`); team and personal webhooks never use that list and must be on-box.
 
 ## Microsoft Teams
@@ -121,6 +121,28 @@ TestLookup can pull pod events from a cluster to correlate failures with restart
 
 - The OpenShift card at `/settings/integrations` (Enabled, API URL, Default Namespace, Service Account Token) or `OCP_ENABLED=true`, `OCP_API_URL` (for example `https://api.cluster.example.com:6443`), `OCP_SA_TOKEN`, `OCP_DEFAULT_NAMESPACE`. The saved value wins per key, as for Splunk.
 - The token needs read access (`get`, `list`) to `events` and `pods` in the namespaces your tests run in; a namespaced Role and RoleBinding for a dedicated service account is enough.
+  The bundled manifests grant TestLookup's own service account nothing; create the account in the namespace your tests run in and save its token on the card:
+
+  ```yaml
+  apiVersion: v1
+  kind: ServiceAccount
+  metadata: {name: testlookup-events-reader, namespace: qa-testing}
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata: {name: testlookup-events-reader, namespace: qa-testing}
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "events"]
+      verbs: ["get", "list"]
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata: {name: testlookup-events-reader, namespace: qa-testing}
+  subjects:
+    - {kind: ServiceAccount, name: testlookup-events-reader, namespace: qa-testing}
+  roleRef: {kind: Role, apiGroup: rbac.authorization.k8s.io, name: testlookup-events-reader}
+  ```
 - **The namespace** of a run is the run's own, else the project's **OCP Namespace**, else the saved Default Namespace, else `OCP_DEFAULT_NAMESPACE`. A sentinel upload that names a pod but no namespace stores the resolved namespace on the run when it is ingested; the pod's metadata is then fetched by a worker task (`enrich_run_ocp_metadata`, `ingestion` queue) after the ingest has committed, never inside the ingest's transaction. A namespace that is not a DNS label or a pod name that is not a DNS subdomain is refused without a request.
 - The server-side look-up of the pod's events runs before the model is asked, as for Splunk (the Re-analyse path, when the failure names a pod).
 - **Offline mode refuses every OpenShift call**, on-box clusters included. Outbound TLS to the cluster API follows [Corporate CA and TLS interception](#corporate-ca-and-tls-interception).
@@ -299,6 +321,8 @@ Every outbound HTTP client that TestLookup's own code builds (the shared and pub
 3. Else the system trust store.
 
 Mount the bundle (Compose volume, Kubernetes Secret or ConfigMap) and set `HTTP_CA_BUNDLE` to its path.
+
+SMTP connections (notifications, digests, reports, the test email and the health probe) read the same two settings. For SMTP the bundle is added to the platform's trust store, so a public relay keeps working when the bundle holds only your own CA.
 
 Hosted LLM provider SDKs build their own HTTP clients and do not read `HTTP_CA_BUNDLE`. The httpx-based ones (OpenAI, and OpenRouter through the OpenAI client, Anthropic) honour `SSL_CERT_FILE`, which the production backend image sets to the system bundle `/etc/ssl/certs/ca-certificates.crt`. To trust a corporate CA there as well, either rebuild the backend image with the certificate in `backend/certs/` and `--build-arg INSTALL_EXTRA_CA=1` (the build adds it to the system bundle), or mount a combined bundle and point `SSL_CERT_FILE` at it.
 

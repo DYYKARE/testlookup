@@ -1,9 +1,27 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import { extraConnectSources, withConnectSources } from './src/lib/cspConnectSources'
+
+// index.html ships `connect-src 'self'`. A build pointed at another origin
+// (VITE_API_BASE_URL / VITE_WS_URL) gets exactly those origins added to the
+// policy here; the same-origin build is left byte for byte as written.
+function cspConnectSources(): Plugin {
+  let sources: string[] = []
+  return {
+    name: 'testlookup-csp-connect-sources',
+    configResolved(config) {
+      const env = loadEnv(config.mode, config.envDir || config.root, 'VITE_')
+      sources = extraConnectSources(env)
+    },
+    transformIndexHtml(html) {
+      return withConnectSources(html, sources)
+    },
+  }
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), cspConnectSources()],
   resolve: {
     alias: { '@': path.resolve(__dirname, 'src') },
   },

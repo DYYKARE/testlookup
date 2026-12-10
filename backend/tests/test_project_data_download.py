@@ -295,8 +295,9 @@ async def test_the_ticket_answers_whom_the_download_answers(
     before = len(factory.statements)
     async with _client(factory, getattr(world, who)) as client:
         minted = await client.post(_ticket_path(job_id))
+        minting_writes = _writes(factory.statements[before:])
         download = await client.get(f"/api/v1/project-data-jobs/{job_id}/download")
-    assert _writes(factory.statements[before:]) == [], "the ticket POST wrote SQL"
+    assert minting_writes == [], "the ticket POST wrote SQL"
     assert minted.status_code == download.status_code == expected, minted.text
     if expected == 404:
         assert minted.json() == download.json() == NOT_FOUND
@@ -420,7 +421,8 @@ async def test_the_ticket_download_streams_what_the_bearer_download_streams(
     async with _client(factory, world.lead) as client:
         bearer_answer = await client.get(f"/api/v1/project-data-jobs/{job.id}/download")
 
-    assert redeem_writes == [], "the ticket GET wrote SQL"
+    # The ticket GET writes one thing: the audit row of the download it served.
+    assert len(redeem_writes) == 1 and "settings_audit_log" in redeem_writes[0], redeem_writes
     assert answer.status_code == bearer_answer.status_code == 200, answer.text
     assert answer.content == bearer_answer.content == storage.objects[job.storage_key]
     assert {h: answer.headers[h] for h in _SAME_HEADERS} == {h: bearer_answer.headers[h] for h in _SAME_HEADERS}
@@ -588,3 +590,28 @@ async def test_the_mounted_app_answers_a_header_less_navigation_with_the_404_tex
     _assert_link_gone(answer)
     assert len(redis.getdels) == 1
     assert minted.status_code == 401, "the ticket POST needs a credential"
+
+
+async def test_both_downloads_leave_an_audit_row_naming_the_account(
+    factory: Any, world: Any, storage: FakeStorage, redis: FakeRedis,
+) -> None:
+    """A copy of an export that left is recorded, by session and by ticket; the ticket's row
+    names the account the ticket was issued to, though the request itself carries no sign-in."""
+    from sqlalchemy import select
+
+    from app.models.postgres import SettingsAuditLog
+
+    rows = await _jobs_of_every_kind(factory, world, storage)
+    url = await _mint(factory, world.lead, rows.ready.id)
+    async with _client(factory) as anonymous:
+        assert (await anonymous.get(url)).status_code == 200
+    async with _client(factory, world.admin) as client:
+        assert (await client.get(f"/api/v1/project-data-jobs/{rows.ready.id}/download")).status_code == 200
+
+    async with factory() as db:
+        audit = list((await db.execute(select(SettingsAuditLog))).scalars())
+    assert sorted((r.actor_id, r.changed_fields[-1]) for r in audit) == sorted(
+        [(world.lead.id, "via=ticket"), (world.admin.id, "via=session")]
+    )
+    assert {r.setting_key for r in audit} == {f"project_export:{rows.ready.id}"}
+    assert {r.action for r in audit} == {"export_downloaded"}

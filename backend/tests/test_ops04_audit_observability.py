@@ -129,7 +129,7 @@ async def test_audit_csv_quotes_rows_and_neutralizes_formulas(monkeypatch):
     rows = list(csv.reader(io.StringIO(payload, newline="")))
 
     assert len(rows) == 2, "embedded newline escaped into a second audit row"
-    assert len(rows[1]) == 5, "embedded commas changed the audit CSV schema"
+    assert len(rows[1]) == 8, "embedded commas changed the audit CSV schema"
     assert rows[1][2] == "'" + actor_name
 
 

@@ -51,8 +51,14 @@ def verify(
     ),
     require_signature: bool = typer.Option(
         False, "--require-signature",
-        help="Fail (exit 1) when the pack carries no signature: offline the CLI cannot "
-             "know a pack WAS signed. Needs --public-key.",
+        help="Fail (exit 1) when the pack carries no signature. This is already the rule "
+             "whenever --public-key is given; the option is kept for scripts that pass it.",
+    ),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned",
+        help="With --public-key, accept a pack that carries no signature (one generated "
+             "before packs were signed). Without it such a pack fails: a signed pack with "
+             "its signature removed looks exactly the same.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print the verification as JSON."),
 ) -> None:
@@ -117,9 +123,22 @@ def verify(
             f"TAMPERED: the pack is signed by key {result['signing_key_id']}, "
             f"but --public-key is {given_key_id}"
         )
-    elif signature == "unsigned" and require_signature and code == EXIT_VERIFIED:
+    elif signature == "unsigned" and code == EXIT_VERIFIED and (
+        require_signature or (public_key is not None and not allow_unsigned)
+    ):
+        # Giving a key says "this pack should be signed by it". A pack whose
+        # signature.json was removed (and whose manifest was rebuilt to match)
+        # is indistinguishable from one that never had a signature, so it
+        # cannot pass on the files alone.
         code = EXIT_TAMPERED
-        lines.append(f"FAILED: {ok}/{total} files match, but the pack is unsigned (--require-signature)")
+        if require_signature:
+            lines.append(f"FAILED: {ok}/{total} files match, but the pack is unsigned (--require-signature)")
+        else:
+            lines.append(
+                f"FAILED: {ok}/{total} files match, but the pack carries no signature to check "
+                f"against --public-key {given_key_id}. If it was generated before packs were "
+                "signed, pass --allow-unsigned."
+            )
 
     if code == EXIT_VERIFIED:
         if signature == "valid":

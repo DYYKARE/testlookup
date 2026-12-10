@@ -303,6 +303,17 @@ OG_MAPS = {
 }
 
 
+#: Referrer-Policy is added only to an answer that has none: nginx appends to
+#: what the backend sent, and a browser obeys the LAST policy it reads, so the
+#: backend's "no-referrer" on a share link became strict-origin-when-cross-origin.
+REFERRER_MAP = {
+    ("$upstream_http_referrer_policy", "$tl_referrer_policy"): [
+        ("", ["strict-origin-when-cross-origin"]),
+        ("default", [""]),
+    ],
+}
+
+
 def _maps(tree: list) -> dict[tuple[str, ...], list[tuple[str, list[str]]]]:
     """``{(source, $variable): [(key, [value])]}`` for every ``map`` block at
     the top level or directly inside ``http {}`` (where nginx allows one)."""
@@ -320,7 +331,7 @@ def _maps(tree: list) -> dict[tuple[str, ...], list[tuple[str, list[str]]]]:
 @pytest.mark.parametrize("name", sorted(CONFIGS))
 def test_index_html_fills_the_og_origin(name: str) -> None:
     tree = parse(CONFIGS[name])
-    assert _maps(tree) == OG_MAPS, f"{name}: the og maps differ from the pinned two"
+    assert _maps(tree) == {**OG_MAPS, **REFERRER_MAP}, f"{name}: the maps differ from the pinned three"
     for server in _servers(tree):
         assert not [n for n, _, _ in server if n.startswith("sub_filter")], (
             f"{name}: a server-level sub_filter would rewrite every text/html response"
@@ -474,3 +485,10 @@ def test_every_backend_prefix_the_ingress_routes_is_proxied_by_the_front_end() -
         }
         missing = sorted(paths - proxied)
         assert not missing, f"the Ingress routes {missing} to the backend; the front end does not"
+
+
+@pytest.mark.parametrize("name", sorted(CONFIGS))
+def test_referrer_policy_is_added_only_when_the_backend_sent_none(name: str) -> None:
+    """Every ``add_header Referrer-Policy`` goes through the map, never a literal."""
+    values = re.findall(r"add_header\s+Referrer-Policy\s+(\S+)", _strip_comments(CONFIGS[name]))
+    assert values and set(values) == {"$tl_referrer_policy"}, (name, values)

@@ -108,6 +108,12 @@ NO_PRIMARY_LINK = "unattributed_link"
 #: release.
 BLOCKING_STATUSES = frozenset({TestStatus.FAILED.value, TestStatus.BROKEN.value})
 
+#: Statuses that say nothing about whether the code works: the test did not run
+#: (SKIPPED) or the report's status was not one the server knows (UNKNOWN). In the
+#: per-test "latest result" they never replace a blocking status; only a result
+#: that carries evidence does.
+NON_EVIDENCE_STATUSES = frozenset({TestStatus.SKIPPED.value, TestStatus.UNKNOWN.value})
+
 #: Minimum distinct tests carrying evidence before a verdict is meaningful.
 #:
 #: Shares the PRINCIPLE of ``flaky_score_service.MIN_OBSERVATIONS`` — below a
@@ -347,11 +353,11 @@ async def build_rollup(
                         else []
                     ),
                 )
-                # Deterministic order from the database as well as in Python.
-                # The sort below is the authority, but leaving the query
-                # unordered means the LIMIT beneath truncates an arbitrary
-                # subset rather than the oldest.
-                .order_by(TestRun.start_time.asc(), TestRun.id.asc())
+                # Newest first, so a release over the cap keeps its most
+                # recent runs. Oldest first kept the first MAX_RUNS and dropped
+                # exactly the runs a verdict is about. The sort below puts the
+                # kept runs back in the order the rollup reads them.
+                .order_by(TestRun.start_time.desc(), TestRun.id.desc())
                 .limit(MAX_RUNS + 1)
             )
         )
@@ -442,6 +448,7 @@ async def build_rollup(
                 TestCase.tags,
             )
             .where(TestCase.test_run_id.in_([r.id for r in runs]))
+            .order_by(TestCase.id.asc())
             .limit(MAX_CASES + 1)
         )
     ).all()
@@ -467,7 +474,15 @@ async def build_rollup(
         key = _identity(case)
         if key is None:
             continue
-        rollup.latest_by_test[key] = _normalise(case.status)
+        status = _normalise(case.status)
+        if status in NON_EVIDENCE_STATUSES and rollup.latest_by_test.get(key) in BLOCKING_STATUSES:
+            # A failure stands until the test RUNS again. A later SKIPPED row, or a
+            # status the server does not recognise, exercised nothing: letting it
+            # replace FAILED would clear the gate by not running the failing test
+            # (or by re-reporting it with a made-up status). The earlier row keeps
+            # both its status and its quarantine mark.
+            continue
+        rollup.latest_by_test[key] = status
         # Latest wins for the quarantine mark too: a test released from
         # quarantine counts again from its first untagged result.
         if _is_quarantined(case.tags):
@@ -535,6 +550,14 @@ def decide(
     ]
     if blocking:
         return "NO_GO", blocking
+    if rollup.truncated:
+        # A blocker found in part of a release is still a blocker, so NO_GO
+        # above stands. GO does not: the rows past the cap were never read.
+        return "NOT_EVALUATED", [
+            f"this {scope} has more runs or results than the rollup reads "
+            f"({MAX_RUNS} runs, {MAX_CASES} results); the verdict would cover "
+            "only part of it"
+        ]
     if rollup.incomplete_runs:
         return "NOT_EVALUATED", [
             f"run {run_id} rejected {rejected} test result(s); release evidence is incomplete"

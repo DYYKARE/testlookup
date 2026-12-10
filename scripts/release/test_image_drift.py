@@ -180,11 +180,21 @@ def test_airgap_override_must_still_repoint_the_external_mongo(repo: Path):
     registry the operator mirrored it into — never to docker.io."""
     _sub(
         repo / "docker-compose.airgap.yml",
-        "  mongo:\n    image: ${TESTLOOKUP_REGISTRY:?TESTLOOKUP_REGISTRY must be set}/mongo:7\n",
+        "  mongo:\n    image: ${TESTLOOKUP_MONGO_IMAGE:?TESTLOOKUP_MONGO_IMAGE must be a private repository@sha256 ref (see user-guide/air-gapped-install.md)}\n",
         "",
     )
     errors = _joined(check(repo))
     assert "mongo:7" in errors and "docker.io" in errors
+
+
+def test_openshift_mongo_must_keep_the_digest_rendering_placeholder(repo: Path):
+    _sub(
+        repo / "k8s/overlays/openshift-artifactory/infra-mongo.yaml",
+        "image: MONGO_SOURCE_IMAGE_PLACEHOLDER",
+        "image: mongo:7",
+    )
+    errors = _joined(check(repo))
+    assert "MONGO_SOURCE_IMAGE_PLACEHOLDER" in errors
 
 
 def test_openshift_overlay_missing_a_remap_fails(repo: Path):
@@ -293,6 +303,19 @@ def test_untagged_image_in_compose_fails(repo: Path):
     _sub(repo / "docker-compose.dev-lite.yml", "image: mongo:7", "image: mongo")
     errors = _joined(check_latest_tags(repo))
     assert "unpinned image" in errors
+
+
+def test_compose_image_reset_is_a_directive_not_a_reference(repo: Path):
+    overlay = repo / "docker-compose.gcp-vm.yml"
+    overlay.write_text(
+        'services:\n'
+        '  backend:\n    image: !reset null # cleared by the overlay\n'
+        '  mcp:\n    image: "!reset null"\n',
+        encoding="utf-8",
+    )
+    errors = check_latest_tags(repo)
+    assert len(errors) == 1
+    assert "docker-compose.gcp-vm.yml:5: unpinned image" in errors[0]
 
 
 def test_interpolated_release_tag_is_not_flagged(repo: Path):

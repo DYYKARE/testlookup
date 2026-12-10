@@ -11,13 +11,13 @@ The rules:
   workload that reads the Redis URLs of the base ConfigMap gets them from the
   Secret instead (an ``env`` entry wins over ``envFrom``). The base ConfigMap
   keeps its URLs: the cloud overlays depend on them.
-* The deploy script generates the Redis password once, adds it to a Secret
-  that an older install already has, and reuses it on every later run.
-* MongoDB reads its root user from the Secret when the Secret has one. The
-  script adds one only when the operator sets ``ENABLE_MONGO_AUTH=true``, and
-  then creates the user in the running server BEFORE authentication is switched
-  on (the image creates it only on an empty data directory). It refuses when it
-  cannot do that safely.
+* All datastore and client Secret references are required; empty values also
+  stop the datastore before it listens.
+* The deploy script creates both credential sets on a fresh install, upgrades
+  an older Secret once, and rejects partial credential sets.
+* For an existing MongoDB volume, the script creates the user in the running
+  server BEFORE authentication is switched on (the image creates it only on an
+  empty data directory). It refuses when it cannot do that safely.
 
 Rendered with kustomize and run against a stand-in for ``oc``; no cluster.
 """
@@ -89,17 +89,16 @@ def _valkey_command() -> str:
 
 def test_valkey_takes_its_password_from_the_secret():
     redis = _container("testlookup-redis")
-    assert '${REDIS_PASSWORD:+--requirepass "$REDIS_PASSWORD"}' in _valkey_command()
-    # optional: this overlay is also what the offline bundle renders, and an
-    # install whose hand-made Secret has no REDIS_PASSWORD yet must keep
-    # starting. The deploy script always writes the key.
-    assert _from_secret(_env(redis).get("REDIS_PASSWORD")) == (SECRET, "REDIS_PASSWORD", True)
+    command = _valkey_command()
+    assert '--requirepass "$REDIS_PASSWORD"' in command
+    assert '[ -n "$REDIS_PASSWORD" ]' in command and "exit 1" in command
+    assert _from_secret(_env(redis).get("REDIS_PASSWORD")) == (SECRET, "REDIS_PASSWORD", False)
 
 
 def test_valkey_keeps_its_durability_settings():
     """Positive case: the flags that make the broker durable are all still there."""
     line = _valkey_command()
-    assert line.startswith("exec valkey-server "), line
+    assert "exec valkey-server " in line, line
     for flag in ("--appendonly yes", "--appendfsync everysec", "--maxmemory 512mb",
                  "--maxmemory-policy volatile-lru"):
         assert flag in line, flag
@@ -110,11 +109,12 @@ def test_valkey_probes_sign_in_and_require_the_pong():
     NOAUTH error reply. The probes sign in and look for PONG; REDISCLI_AUTH
     keeps ``oc exec ... valkey-cli`` working without a flag."""
     redis = _container("testlookup-redis")
-    assert _from_secret(_env(redis).get("REDISCLI_AUTH")) == (SECRET, "REDIS_PASSWORD", True)
+    assert _from_secret(_env(redis).get("REDISCLI_AUTH")) == (SECRET, "REDIS_PASSWORD", False)
     for probe in ("readinessProbe", "livenessProbe"):
         command = redis[probe]["exec"]["command"]
         assert command[:2] == ["sh", "-c"], command
-        assert 'valkey-cli -a "$REDIS_PASSWORD"' in command[2] and "grep -q PONG" in command[2], command
+        assert "valkey-cli --no-auth-warning ping" in command[2] and "grep -q PONG" in command[2], command
+        assert "if [" not in command[2], "the probe still has an unauthenticated branch"
 
 
 def test_every_redis_client_reads_its_urls_from_the_secret():
@@ -122,12 +122,9 @@ def test_every_redis_client_reads_its_urls_from_the_secret():
                if any((source.get("configMapRef") or {}).get("name") == "testlookup-config"
                       for source in pod["containers"][0].get("envFrom") or [])}
     assert len(clients) == REDIS_CLIENTS, sorted(clients)
-    # optional for the same reason as Valkey's own key: without the key the
-    # ConfigMap's password-less URL applies, which is right for a Valkey that
-    # has no password either.
     wrong = [f"{name}:{key}" for name, container in clients.items() for key in REDIS_URL_KEYS
-             if _from_secret(_env(container).get(key)) != (SECRET, key, True)]
-    assert not wrong, f"these still read the password-less URL of the ConfigMap: {wrong}"
+             if _from_secret(_env(container).get(key)) != (SECRET, key, False)]
+    assert not wrong, f"these can still fall back to the password-less ConfigMap URL: {wrong}"
 
 
 def test_the_base_configmap_keeps_its_urls_and_holds_no_password():
@@ -141,12 +138,16 @@ def test_the_base_configmap_keeps_its_urls_and_holds_no_password():
 
 # ── MongoDB: the manifests ─────────────────────────────────────────────────
 
-def test_mongo_takes_its_root_user_from_the_secret_when_there_is_one():
+def test_mongo_requires_a_nonempty_root_user_from_the_secret():
     env = _env(_container("testlookup-mongo"))
-    # optional: an install that has not switched authentication on has no such
-    # keys, and its MongoDB must start exactly as before.
-    assert _from_secret(env.get("MONGO_INITDB_ROOT_USERNAME")) == (SECRET, "MONGO_ROOT_USERNAME", True)
-    assert _from_secret(env.get("MONGO_INITDB_ROOT_PASSWORD")) == (SECRET, "MONGO_ROOT_PASSWORD", True)
+    assert _from_secret(env.get("MONGO_INITDB_ROOT_USERNAME")) == (SECRET, "MONGO_ROOT_USERNAME", False)
+    assert _from_secret(env.get("MONGO_INITDB_ROOT_PASSWORD")) == (SECRET, "MONGO_ROOT_PASSWORD", False)
+    pod = _deployments()["testlookup-mongo"]
+    validator = next(c for c in pod["initContainers"] if c["name"] == "validate-mongo-credentials")
+    validator_env = _env(validator)
+    assert _from_secret(validator_env.get("MONGO_INITDB_ROOT_USERNAME")) == (SECRET, "MONGO_ROOT_USERNAME", False)
+    assert _from_secret(validator_env.get("MONGO_INITDB_ROOT_PASSWORD")) == (SECRET, "MONGO_ROOT_PASSWORD", False)
+    assert "test -n" in " ".join(validator["command"]), validator["command"]
 
 
 def test_no_manifest_carries_a_password_value():
@@ -172,18 +173,21 @@ chmod +x "$FAKE_DIR/bin/valkey-server"
 ( cd "$FAKE_DIR/bin"; export PATH="$PWD:$PATH" ARGS_FILE="$FAKE_DIR/with-password.txt" REDIS_PASSWORD=stubredispassword
   sh -c "$VALKEY_COMMAND" )
 ( cd "$FAKE_DIR/bin"; unset REDIS_PASSWORD; export PATH="$PWD:$PATH" ARGS_FILE="$FAKE_DIR/without-password.txt"
-  sh -c "$VALKEY_COMMAND" )
+  if sh -c "$VALKEY_COMMAND"; then echo ACCEPTED; else echo REFUSED; fi > "$FAKE_DIR/without-password.out" )
 
-ENABLE_MONGO_AUTH=false
-scenario upgrade                      # an install made before Redis had a password
+scenario redis-upgrade                # an install made before Redis had a password
 mkdir -p "$FAKE_DIR/secret"; printf 'c3R1Yg==' > "$FAKE_DIR/secret/POSTGRES_PASSWORD"
-touch "$FAKE_DIR/has-mongo" "$FAKE_DIR/has-mongo-pvc"
-ensure_redis_credentials; ensure_mongo_credentials
-ensure_redis_credentials; ensure_mongo_credentials      # the next deploy
-echo "upgrade: MONGO_AUTH_JUST_ENABLED=$MONGO_AUTH_JUST_ENABLED"
+ensure_redis_credentials; ensure_redis_credentials      # the next deploy
 
-ENABLE_MONGO_AUTH=true
-scenario mongo-running                # opt-in on an install with data
+scenario redis-partial
+mkdir -p "$FAKE_DIR/secret"; printf 'c3R1Yg==' > "$FAKE_DIR/secret/REDIS_PASSWORD"
+( ensure_redis_credentials ) && echo "redis-partial: ACCEPTED" || echo "redis-partial: REFUSED"
+
+scenario mongo-partial
+mkdir -p "$FAKE_DIR/secret"; printf 'c3R1Yg==' > "$FAKE_DIR/secret/MONGO_ROOT_PASSWORD"
+( ensure_mongo_credentials ) && echo "mongo-partial: ACCEPTED" || echo "mongo-partial: REFUSED"
+
+scenario mongo-running                # mandatory upgrade of an install with data
 mkdir -p "$FAKE_DIR/secret"; touch "$FAKE_DIR/has-mongo" "$FAKE_DIR/has-mongo-pvc"
 export FAKE_EXEC_REPLY=TESTLOOKUP_ROOT_USER_READY
 ensure_mongo_credentials
@@ -231,18 +235,15 @@ def test_valkey_requires_the_password_it_is_given(run):
     assert arguments[:2] == ["--appendonly", "yes"]
 
 
-def test_valkey_still_starts_for_an_install_whose_secret_has_no_password_yet(run):
-    """Positive case for the offline bundle: its hand-made Secret gets the key
-    when the operator follows the upgrade note; until then Valkey runs as before."""
+def test_valkey_refuses_to_start_without_a_password(run):
     work, _ = run
-    arguments = read(work / "valkey" / "without-password.txt").split()
-    assert arguments and "--requirepass" not in arguments, arguments
-    assert arguments == read(work / "valkey" / "with-password.txt").split()[:-2]
+    assert read(work / "valkey" / "without-password.out").strip() == "REFUSED"
+    assert not read(work / "valkey" / "without-password.txt"), "Valkey was invoked without a password"
 
 
 def test_an_older_install_gets_a_redis_password_once(run):
     work, _ = run
-    upgrade = work / "upgrade"
+    upgrade = work / "redis-upgrade"
     patches = _patches(upgrade)
     assert len(patches) == 1, "the second run changed the Secret again (the password must be reused)"
     patch = patches[0]
@@ -255,14 +256,14 @@ def test_an_older_install_gets_a_redis_password_once(run):
     assert password not in read(upgrade / "argv.log"), "the Redis password is on a command line"
 
 
-def test_mongo_is_left_alone_until_the_operator_opts_in(run):
+@pytest.mark.parametrize("scenario", ["redis-partial", "mongo-partial"])
+def test_partial_credential_sets_are_rejected(run, scenario):
     work, stdout = run
-    assert not [key for patch in _patches(work / "upgrade") for key in patch if "MONGO" in key]
-    assert " exec " not in read(work / "upgrade" / "argv.log")
-    assert "upgrade: MONGO_AUTH_JUST_ENABLED=false" in stdout
+    assert f"{scenario}: REFUSED" in stdout
+    assert "patch secret" not in read(work / scenario / "argv.log")
 
 
-def test_opting_in_creates_the_user_before_the_secret_turns_authentication_on(run):
+def test_upgrade_creates_the_user_before_the_secret_turns_authentication_on(run):
     work, stdout = run
     scenario = work / "mongo-running"
     calls = read(scenario / "argv.log").splitlines()
@@ -325,8 +326,28 @@ def test_a_dry_run_changes_no_credentials():
     assert 'if [ "$DRY_RUN" = false ]; then' in main[mongo - 80:mongo]
 
 
-def test_mongo_authentication_is_off_unless_asked_for():
+def test_mongo_authentication_is_mandatory_by_default():
     script = SCRIPT.read_text(encoding="utf-8")
-    assert 'ENABLE_MONGO_AUTH="${ENABLE_MONGO_AUTH:-false}"' in script
+    assert 'ENABLE_MONGO_AUTH="${ENABLE_MONGO_AUTH:-true}"' in script
+    assert "ENABLE_MONGO_AUTH=false is no longer supported" in script
     example = (ROOT / "openshiftsetup" / "artifactory.env.example").read_text(encoding="utf-8")
-    assert 'ENABLE_MONGO_AUTH="false"' in example
+    assert 'ENABLE_MONGO_AUTH="true"' in example
+
+
+def test_fresh_install_secret_contains_authenticated_datastore_settings():
+    script = SCRIPT.read_text(encoding="utf-8")
+    call = script[script.index("create_secret testlookup-secrets Opaque"):][:1400]
+    for key in ("MONGO_ROOT_USERNAME", "MONGO_ROOT_PASSWORD", "MONGO_URI", "REDIS_PASSWORD",
+                "REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+        assert f" {key} " in call, f"fresh Secret is missing {key}"
+    assert 'MONGO_URI="mongodb://${MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD}@' in script
+    assert 'MONGO_URI="mongodb://testlookup-mongo:27017"' not in script
+
+
+def test_manual_airgap_install_creates_credentials_and_documents_cutover():
+    guide = (ROOT / "user-guide" / "air-gapped-install.md").read_text(encoding="utf-8")
+    for key in ("MONGO_ROOT_USERNAME", "MONGO_ROOT_PASSWORD", "REDIS_PASSWORD", "REDIS_URL",
+                "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+        assert f"--from-literal={key}=" in guide
+    assert "@testlookup-mongo:27017/?authSource=admin" in guide
+    assert "TESTLOOKUP_ROOT_USER_READY" in guide and "--patch-file" in guide

@@ -313,3 +313,118 @@ async def test_an_unknown_jti_is_refused(client, sessions):
 
     _assert_refused(await _refresh(client, unknown))
     assert len(await _records(sessions, user)) == 1
+
+
+async def test_a_signed_out_token_presented_again_leaves_the_users_other_sessions_alone(
+    client, sessions
+):
+    """Whoever still holds a token that was signed out must not be able to end the
+    user's other sessions with it: it is refused and nothing else changes."""
+    user = await _user(sessions, "rot-erin")
+    signed_out = await _login(client, user)
+    other_device = await _login(client, user)
+    record = await _record(sessions, signed_out)
+    async with sessions() as db:
+        await db.execute(
+            update(RefreshTokenRecord)
+            .where(RefreshTokenRecord.id == record.id)
+            .values(revoked_at=datetime.now(timezone.utc))
+        )
+        await db.commit()
+
+    for _ in range(3):
+        _assert_refused(await _refresh(client, signed_out))
+
+    resp = await _refresh(client, other_device)
+    assert resp.status_code == 200, resp.text
+
+
+def _session_start(token: str) -> int:
+    return decode_token(token, expected_type="refresh")["sst"]
+
+
+async def test_the_session_start_survives_every_rotation(client, sessions):
+    user = await _user(sessions, "rot-frank")
+    first = await _login(client, user)
+    started = _session_start(first)
+    assert abs(started - datetime.now(timezone.utc).timestamp()) < 60
+
+    token = first
+    for _ in range(3):
+        token = (await _refresh(client, token)).json()["refresh_token"]
+
+    assert _session_start(token) == started
+
+
+async def _token_of_a_session_begun(sessions, user: User, ago: timedelta) -> str:
+    token, jti, expires_at = create_refresh_token(
+        str(user.id), session_started_at=datetime.now(timezone.utc) - ago
+    )
+    async with sessions() as db:
+        db.add(
+            RefreshTokenRecord(
+                user_id=user.id, jti_hash=hash_token(jti), expires_at=expires_at
+            )
+        )
+        await db.commit()
+    return token
+
+
+async def test_without_the_setting_an_old_session_still_refreshes(client, sessions):
+    from app.core.config import settings
+
+    assert settings.SESSION_ABSOLUTE_LIFETIME_HOURS == 0
+    user = await _user(sessions, "rot-gina")
+    old = await _token_of_a_session_begun(sessions, user, timedelta(days=200))
+
+    resp = await _refresh(client, old)
+
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_session_past_the_configured_lifetime_is_refused_and_nothing_rotates(
+    client, sessions, monkeypatch
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "SESSION_ABSOLUTE_LIFETIME_HOURS", 12)
+    user = await _user(sessions, "rot-hari")
+    old = await _token_of_a_session_begun(sessions, user, timedelta(hours=13))
+    young = await _token_of_a_session_begun(sessions, user, timedelta(hours=11))
+
+    refused = await _refresh(client, old)
+    allowed = await _refresh(client, young)
+
+    assert refused.status_code == 401, refused.text
+    assert "maximum length" in refused.json()["detail"]
+    assert (await _record(sessions, old)).rotated_to_id is None
+    assert allowed.status_code == 200, allowed.text
+    # The rotation carried the start on, so refreshing does not extend the session.
+    assert _session_start(allowed.json()["refresh_token"]) == _session_start(young)
+
+
+async def test_refreshing_cannot_carry_a_session_past_the_lifetime(
+    client, sessions, monkeypatch
+):
+    from app.core.config import settings
+
+    user = await _user(sessions, "rot-ines")
+    token = await _token_of_a_session_begun(sessions, user, timedelta(hours=30))
+    # Refreshed many times while no limit applied...
+    for _ in range(3):
+        token = (await _refresh(client, token)).json()["refresh_token"]
+
+    monkeypatch.setattr(settings, "SESSION_ABSOLUTE_LIFETIME_HOURS", 24)
+
+    assert (await _refresh(client, token)).status_code == 401
+
+
+async def test_a_token_without_a_usable_start_counts_from_now_not_as_unlimited():
+    from app.core.security import session_started_at
+
+    now = datetime.now(timezone.utc)
+    for claims in ({}, {"sst": "yesterday"}, {"sst": True}, {"sst": 10**30}):
+        assert session_started_at(claims, now=now) == now
+    # A start in the future is clamped, so it cannot buy a longer session.
+    ahead = int((now + timedelta(days=30)).timestamp())
+    assert session_started_at({"sst": ahead}, now=now) == now
