@@ -38,11 +38,18 @@ The flakiness history in a suggestion's **Evidence** names a pattern (flaky, con
 
 On a failed or broken test result, a QA engineer or higher can open the **Triage evidence** tab and choose **Review evidence**. This reads the current execution and exact-match classification history from the test's project. It works without an AI provider. It also works from the test result panel opened inside a run.
 
-Review the separate **Current result** and **Retained sources** sections. A human correction shows its recorded category, date and source result. Prior analysis entries show retained analysis versions from earlier executions. They omit generated explanations and separate a new analysis from a replay of a human correction. Source links recheck project access when opened. Use **Refresh evidence** after a correction or a retention change to read the current history.
+Review the separate **Current result** and **Retained sources** sections. **Current result** shows the build, the status and, when the result has one, the recorded classification with who set it: **human**, **analysis**, or **source unknown** when the result does not record it. **Retained sources** lists at most four entries: the newest human correction of this test in the project, then up to three prior analyses from earlier runs, newest first. Each entry shows its category, its date and a link to the result it came from. Entries carry no generated explanation and no correction comment. An analysis that replayed a human correction is not listed as a prior analysis, and an entry without a known category is left out. Source links recheck project access when opened. Use **Refresh evidence** after a correction or a retention change to read the current history.
 
-If the sources disagree, the panel shows the disagreement for review. If history is missing or temporarily unavailable, use the current result. Choosing **Review evidence** leaves the existing analysis, correction and release workflows unchanged.
+One line above the sections says what the history holds:
 
-If **Refresh evidence** fails because the service is unavailable, the evidence already on screen stays, with the time it was loaded. If the refresh is refused because you no longer have access to the test, or the test is gone, the panel removes it.
+- **Review the retained sources before acting.** The retained sources and the current classification, when there is one, name the same category.
+- **Recorded classifications differ. Review the sources before drawing a conclusion.** The sources differ from each other, or from the current classification.
+- **No retained classification history is available for this test.** No correction and no prior analysis was found. Use the current result.
+- **Classification history is temporarily unavailable. The current result is shown below.** The history could not be read. Use the current result and choose **Refresh evidence** later.
+
+Choosing **Review evidence** leaves the existing analysis, correction and release workflows unchanged.
+
+If the first read fails, the panel says **Unable to load triage evidence. Review the current test result or try again.** and the button reads **Refresh evidence**. If a later **Refresh evidence** fails because the service is unavailable, the evidence already on screen stays, with the time it was loaded. If the refresh is refused because you no longer have access to the test, or the test is gone, the panel removes it.
 
 ## Separating what you are looking at
 

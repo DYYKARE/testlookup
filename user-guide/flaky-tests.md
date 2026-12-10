@@ -116,5 +116,5 @@ The GitHub integration's check run follows the same rule: a run whose failures a
 
 - **Weekly**: clear **Flaky tests → Proposed** — approve the genuinely flaky, reject the rest. An un-reviewed queue silently expires after 7 days.
 - **Per quarantine**: treat **Quarantined** as a to-fix list with an owner, not a parking lot. The test page's **Cross-run step flakiness** usually points at the exact wait, retry or assertion to fix. Rows marked **stale** have outlived their SLA.
-- **On release**: check a few green runs in the test's history before releasing it — releasing a still-flaky test puts the noise straight back into the gate. **Ready to promote** marks tests that have passed often enough.
+- **On release**: check a few green runs in the test's history before releasing it — releasing a still-flaky test puts the noise straight back into the gate. **Ready to promote** marks tests that have passed often enough. To see whether an approval or a release was recorded between two runs, load **Advisory test evidence** on **Runs → Compare** (in-app guide: `/docs/runs#advisory-test-evidence`); it lists recorded actions, not what the runner enforced.
 - **Fix the step, not the test**, and remember quarantine is for flaky tests only. A red test that is not flaky needs a fix, a defect, or a reasoned gate override — see [Gate policies and CI gating](release-gates.md).

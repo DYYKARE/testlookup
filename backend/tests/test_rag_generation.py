@@ -240,7 +240,8 @@ class TestRagStatus:
     def test_feature_flag_field(self):
         from app.models.schemas import RagStatusResponse
         status = RagStatusResponse(enabled=True)
-        assert status.feature_flag == "KNOWLEDGE_RAG_ENABLED"
+        # The flag's key, as the status service reports it (not the env var that seeds it).
+        assert status.feature_flag == "knowledge_rag"
         assert status.total_sources == 0
 
 

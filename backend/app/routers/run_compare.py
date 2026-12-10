@@ -38,16 +38,38 @@ logger = structlog.get_logger("routers.run_compare")
 _AI_REPORT_TIMEOUT_SECONDS = 60
 
 
-@router.get("/compare/advisory", response_model=RunAdvisoryResponse)
+@router.get(
+    "/compare/advisory",
+    response_model=RunAdvisoryResponse,
+    summary="Read advisory evidence for two runs: skips, missing results, retries and recorded lifecycle changes",
+)
 async def compare_run_advisory(
     response: Response,
-    right: uuid.UUID,
-    left: Optional[uuid.UUID] = None,
-    suite_name: Optional[str] = Query(None, max_length=500),
+    right: uuid.UUID = Query(..., description="Target run: the later of the two runs."),
+    left: Optional[uuid.UUID] = Query(
+        None,
+        description="Baseline run. When omitted, the answer is `insufficient` with reason `baseline_required`.",
+    ),
+    suite_name: Optional[str] = Query(
+        None, max_length=500, description="Optional suite scope; matched case-insensitively.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Read exact-identity execution and recorded lifecycle evidence for two runs."""
+    """Compare the stored results of a baseline run and a target run.
+
+    Tests are matched by exact fingerprint within each suite. Quarantine
+    approvals, quarantine releases and confirmed catalog retirements recorded
+    after the baseline finished and up to the target's finish are added. The
+    caller needs access to the project of each run (403 otherwise); an unknown
+    run id is 404. Nothing is written and no model is called. The response is
+    sent with `Cache-Control: private, no-store`.
+
+    `state` is `ready` (signals found), `no_signals` or `insufficient`.
+    `insufficient` carries one `reason` and no signals or denominators. Each run
+    may hold at most 5,000 results. At most 50 signals are returned;
+    `total_signals` is the full count.
+    """
     response.headers["Cache-Control"] = "private, no-store"
     runs: dict[uuid.UUID, TestRun] = {}
     for run_id in dict.fromkeys((left, right)):

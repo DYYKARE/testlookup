@@ -51,6 +51,13 @@ How a maintainer cuts a release. Users upgrading an install want
    (`require-verified-sha.yml`), scans the exact image digests with Trivy,
    keeps SBOM evidence for 90 days, and tags the digests `:vX.Y.Z`. An existing
    tag pointing at different digests fails the run instead of being moved.
+   The same run starts **Release functional verification**
+   (`.github/workflows/release-e2e.yml`, regression tier): the release journeys
+   and a previous-build upgrade and rollback rehearsal on a disposable Podman
+   stack. Promotion waits for it and for the scan, and requires a `GO` decision
+   for the same manifest bytes. The decision is in that job's summary and in
+   the `release-functional-evidence` artifact
+   ([release checks](e2e-runner/README.md)).
    The digests carry the signed build provenance CI attached when it built them;
    check each image (`backend`, `frontend`, `mcp`) with
 
@@ -142,6 +149,6 @@ assembled release. Branch protection should require the lightweight check on
 - [ ] `VERSION` matches the tag
 - [ ] `CITATION.cff` has the same `version` and the release's `date-released`
 - [ ] `THIRD_PARTY_NOTICES.md` regenerated (`--check` passes)
-- [ ] "Promote verified release" succeeded; `:vX.Y.Z` exists for backend, frontend and mcp
-- [ ] Offline bundle built, the cloudflared digest reviewed, and all eight assets attached to the draft (including the demo overlay/capability, `install.sh`, `release-manifest.json` and provenance)
+- [ ] "Promote verified release" succeeded, including a `GO` from its functional verification; `:vX.Y.Z` exists for backend, frontend and mcp
+- [ ] Offline bundle built, the cloudflared digest reviewed, and all ten assets attached to the draft (the bundle and its `.sha256`, `install.sh`, `SHA256SUMS`, `release-manifest.json`, the demo overlay and capability marker, the GCP override and capability marker, and the `.intoto.jsonl` provenance)
 - [ ] GitHub release published

@@ -3389,6 +3389,7 @@ The older per-domain sections omitted these tables. Their full field definitions
 | `classification_hints` | `ClassificationHint` | [Fields and constraints](../docs/reference/data-dictionary.md#classification_hints) |
 | `project_data_jobs` | `ProjectDataJob` | [Fields and constraints](../docs/reference/data-dictionary.md#project_data_jobs) |
 | `subject_rights_jobs` | `SubjectRightsJob` | [Fields and constraints](../docs/reference/data-dictionary.md#subject_rights_jobs) |
+| `upload_dispatch_receipts` | `UploadDispatchReceipt` | [Fields and constraints](../docs/reference/data-dictionary.md#upload_dispatch_receipts) |
 
 ## Cross-run insights and expected run cadences (migrations 0243 / 0244, W23a)
 

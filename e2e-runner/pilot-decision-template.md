@@ -38,7 +38,7 @@ the named project and workflows. [Pilot evidence packet instructions](README.md#
 | --- | --- | --- |
 | Release and upgrade | Pending | Link the exact-candidate release verdict, first-attempt results, build and role controls, and the verified upgrade and rollback proof. Record observed failures, flakes, skips, blocks and any permitted exception. |
 | Pilot workflow coverage | Pending | Link the applicable triage, Jenkins submission and readback, advisory release and grounded Draft journeys. Record positive controls, refusal checks and persisted readback. |
-| Disable and recovery | Pending | Link the operator receipt and observations on the exact profile. Include refused new work, recovered pending items, authorized readback, and manual and legacy compatibility. |
+| Disable and recovery | Pending | Link the operator receipt and observations on the exact profile. Include refused new work, recovered pending items, authorized readback, and manual and legacy compatibility. Record the packet's `disable_recovery.receipt_pending_at_revocation`: `true` means the accepted receipt was read as `pending` before and after the key was revoked, `false` means it had already settled. |
 | Sealed boundary, if applicable | Pending | Link the operator receipt and the API and worker observations for allowed storage, denied provider contact and sanitized degradation. |
 | Measured model, if enabled | Pending | Link the evaluator's complete measured report and identify the selected arm on the exact profile. Record approved thresholds, held-out and guardrail counts, serious errors, failures, reviewer effort, supported hardware, latency and cost. |
 | Residual risk | Pending | Link unresolved findings and record the expected impact, response and owner for each. |

@@ -8,9 +8,9 @@ The [generated data dictionary](../reference/data-dictionary.md) lists all 139 S
 
 | Store | Data | Durability/consistency implications |
 |---|---|---|
-| PostgreSQL | Projects, members, runs, executions, canonical/authored tests, analyses, release/review/policy/agent ledgers, audit and outboxes | Relational transactions, FK/unique constraints and guarded transitions; deployed schema comes from Alembic |
+| PostgreSQL | Projects, members, runs, executions, canonical/authored tests, analyses, release/review/policy/agent ledgers, upload receipts, audit and outboxes | Relational transactions, FK/unique constraints and guarded transitions; deployed schema comes from Alembic |
 | MongoDB | Allure/TestNG/raw payload collections, API payloads, execution logs, AI payloads, pod events, run summaries, decision snapshots/reports/attempts, live events | Flexible documents and independently maintained indexes; no transaction with PostgreSQL |
-| Redis | Celery broker/result state, live source/fan-out streams, session buffers, upload status, caches, quotas and debounce | TTL and eviction policies matter; an expired upload status is not deletion of a PostgreSQL run |
+| Redis | Celery broker/result state, live source/fan-out streams, session buffers, legacy upload status (tasks queued by an older API), caches, quotas and debounce | TTL and eviction policies matter; an expired upload status is not deletion of a PostgreSQL run |
 | MinIO/S3/local provider | Queued report bodies, attachments/evidence, exports, knowledge/training files | Metadata/payload writes can fail separately; storage provider and retention must be configured coherently |
 | ChromaDB | Retrieval/search embeddings and derived indexes | Optional/derived data; embedding model/version affects compatibility and offline packaging |
 

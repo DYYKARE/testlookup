@@ -1226,7 +1226,7 @@ class TestEvalSchemas:
         assert status.total_sources == 0
         assert status.total_batches == 0
         assert status.total_chunks == 0
-        assert status.feature_flag == "KNOWLEDGE_RAG_ENABLED"
+        assert status.feature_flag == "knowledge_rag"
 
     def test_generation_batch_response_optional_fields(self):
         from app.models.schemas import GenerationBatchResponse

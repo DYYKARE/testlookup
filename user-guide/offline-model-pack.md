@@ -194,6 +194,8 @@ Run these checks in an isolated disposable deployment. Record the candidate and 
 
 Stage all required assets before starting the sealed test. Check that the clean start, the supported actions, and the upgrade run with downloads disabled and preserve the selected offline and review settings. A passing application fixture checks its designated boundary. Record network observations from the sealed deployment for the candidate decision.
 
+For a pilot candidate, record these results in the operator's offline boundary record (`evidence_kind: "operator_offline_boundary"`). Its three outcomes, `allowed_storage_succeeded`, `denied_provider_contact_absent` and `sanitized_degraded_outcome_observed`, are each `true` only after that result was observed on this profile. The record format and the checker that reads it are in [Prepare the pilot evidence packet](../e2e-runner/README.md#prepare-the-pilot-evidence-packet).
+
 ## Automating it
 
 Deployment scripts pull the default models (`qwen2.5:7b-instruct` and `nomic-embed-text:v1.5`) when the host has egress — `k3ssetup/deploy-k3s.sh` (skippable with `--skip-models`) and `openshiftsetup/deploy-openshift-artifactory.sh` when `PULL_OLLAMA_MODELS=true` (list in `OLLAMA_MODELS`), which warns `Could not pull <model> (air-gapped Ollama?)` and carries on. **That warning is the signal to run this procedure.** The deploy is not broken; it simply couldn't fetch weights, and the install will run on rules until a pack is restored.

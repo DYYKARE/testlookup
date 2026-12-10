@@ -76,7 +76,7 @@ With one project selected and the box empty, **Suggested** offers up to three gr
 
 ## Similar failures
 
-A failed or broken test result has a fourth tab, **Similar failures**, beside **History**, **Steps** and **Details**. It lists up to five failed or broken results of the same project whose failure reads most like this one, from the semantic index, each a link to that result with its suite, status, relevance and when it last ran. It asks the index only when you open the tab. When the index cannot help, the tab says so: *No similar failures in this project's semantic index.*, *Similar failures need the semantic index: no ChromaDB server answers here.* or *The semantic index answered with an error. Try again later.* A passed or skipped result has no such tab.
+A failed or broken test result has a **Similar failures** tab on its full page. It lists up to five failed or broken results of the same project whose failure reads most like this one, from the semantic index, each a link to that result with its suite, status, relevance and when it last ran. It asks the index only when you open the tab. When the index cannot help, the tab says so: *No similar failures in this project's semantic index.*, *Similar failures need the semantic index: no ChromaDB server answers here.* or *The semantic index answered with an error. Try again later.* A passed or skipped result has no such tab.
 
 ## Index status
 

@@ -30,7 +30,7 @@ Task recipes. Each names the role it needs and what success looks like.
 
 **Role:** `QA_ENGINEER` or higher
 
-1. Open the failed test and read the evidence behind the category.
+1. Open the failed test and read the evidence behind the category. On the **Triage evidence** tab, **Review evidence** shows earlier corrections and analyses of the same test without starting a new analysis.
 2. If the evidence does not support it, **Correct** → pick the right category → **Record correction**. If it does, **Confirm**.
 3. Your correction is stored alongside the original, and applied the next time the same test is analysed.
 

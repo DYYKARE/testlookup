@@ -127,7 +127,7 @@ Create Release
 
 
 
-Source: [backend/app/routers/releases.py:512](../../../backend/app/routers/releases.py#L512).
+Source: [backend/app/routers/releases.py:550](../../../backend/app/routers/releases.py#L550).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -595,7 +595,7 @@ release's phases, criteria, gate policy and run attribution are never
 touched, because those are TestLookup's and neither GitHub nor Jira knows
 anything about them.
 
-Source: [backend/app/routers/releases.py:548](../../../backend/app/routers/releases.py#L548).
+Source: [backend/app/routers/releases.py:586](../../../backend/app/routers/releases.py#L586).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -690,7 +690,7 @@ Delete Release
 
 
 
-Source: [backend/app/routers/releases.py:767](../../../backend/app/routers/releases.py#L767).
+Source: [backend/app/routers/releases.py:805](../../../backend/app/routers/releases.py#L805).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -850,7 +850,7 @@ Update Release
 
 
 
-Source: [backend/app/routers/releases.py:653](../../../backend/app/routers/releases.py#L653).
+Source: [backend/app/routers/releases.py:691](../../../backend/app/routers/releases.py#L691).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -966,7 +966,7 @@ uuid4, so without it half of all orderings present two active rows to a
 partial unique index. Writing ``is_active`` here instead would route around
 that.
 
-Source: [backend/app/routers/releases.py:1049](../../../backend/app/routers/releases.py#L1049).
+Source: [backend/app/routers/releases.py:1087](../../../backend/app/routers/releases.py#L1087).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -1167,7 +1167,7 @@ A delta against a release nothing ran in is arithmetically fine and
 completely meaningless, and once it is a number on a scorecard nobody
 re-derives whether it was meaningful.
 
-Source: [backend/app/routers/releases.py:493](../../../backend/app/routers/releases.py#L493).
+Source: [backend/app/routers/releases.py:531](../../../backend/app/routers/releases.py#L531).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`.
 
@@ -1262,7 +1262,7 @@ demote of the previous verdict and the insert of the new one land as one
 unit of work — a failure cannot leave a release with two current verdicts or
 none.
 
-Source: [backend/app/routers/releases.py:805](../../../backend/app/routers/releases.py#L805).
+Source: [backend/app/routers/releases.py:843](../../../backend/app/routers/releases.py#L843).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -1356,9 +1356,18 @@ Contract limit: at least one response has an unstructured schema. Read the linke
 
 ## GET `/api/v1/releases/{release_id}/gate/evidence`
 
-Get Release Advisory Evidence
+Read advisory evidence for a release's stored gate decision
 
-Read advisory evidence for the specified release and build scope.
+Compare the release's stored gate decision with the runs it names, for one build.
+
+Read-only: it does not evaluate the gate and records no decision. Any member of
+the release's project may call it. 404: the release does not exist. 409:
+`project_id` is not the release's project.
+
+`status` is `never_evaluated` (no stored decision; `decision` is null), `insufficient`
+(the stored verdict is NOT_EVALUATED, or the decision names no usable run set),
+`review_required` (`issues` lists what does not match) or `observed_match`. Each entry of
+`suites` has a `status` of `observed`, `missing`, `unknown`, `skipped_or_quarantined` or `unmeasured`.
 
 Source: [backend/app/routers/releases.py:458](../../../backend/app/routers/releases.py#L458).
 
@@ -1367,7 +1376,7 @@ Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_curren
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-response: Response, release_id: uuid.UUID, project_id: uuid.UUID, commit: Annotated[str, Query(pattern='^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$')], environment: Annotated[str, Query(min_length=1, max_length=100, pattern='\\S')], suites: Annotated[list[Annotated[str, Field(min_length=1, max_length=500, pattern='\\S')]], Query(alias='suite', min_length=1, max_length=100)], max_age_hours: Annotated[int, Query(ge=1, le=8760)], db: AsyncSession=Depends(get_db), _: User=Depends(require_release_access())
+response: Response, release_id: uuid.UUID, project_id: Annotated[uuid.UUID, Query(description='The project that owns the release. Another project answers 409.')], commit: Annotated[str, Query(pattern='^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$', description="The build's full Git commit hash: 40 or 64 hexadecimal characters. Case is ignored.")], environment: Annotated[str, Query(min_length=1, max_length=100, pattern='\\S', description='The execution environment the runs recorded. Compared exactly, case included.')], suites: Annotated[list[Annotated[str, Field(min_length=1, max_length=500, pattern='\\S')]], Query(alias='suite', min_length=1, max_length=100, description='A suite the build is expected to have run. Repeat it for each suite (1 to 100).')], max_age_hours: Annotated[int, Query(ge=1, le=8760, description='How old the decision and its runs may be, in hours (1 to 8760).')], db: AsyncSession=Depends(get_db), _: User=Depends(require_release_access())
 ```
 
 Direct handler error branches (dependency/service errors can add others):
@@ -1396,30 +1405,36 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
       }
     },
     {
+      "description": "The project that owns the release. Another project answers 409.",
       "in": "query",
       "name": "project_id",
       "required": true,
       "schema": {
+        "description": "The project that owns the release. Another project answers 409.",
         "format": "uuid",
         "title": "Project Id",
         "type": "string"
       }
     },
     {
+      "description": "The build's full Git commit hash: 40 or 64 hexadecimal characters. Case is ignored.",
       "in": "query",
       "name": "commit",
       "required": true,
       "schema": {
+        "description": "The build's full Git commit hash: 40 or 64 hexadecimal characters. Case is ignored.",
         "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
         "title": "Commit",
         "type": "string"
       }
     },
     {
+      "description": "The execution environment the runs recorded. Compared exactly, case included.",
       "in": "query",
       "name": "environment",
       "required": true,
       "schema": {
+        "description": "The execution environment the runs recorded. Compared exactly, case included.",
         "maxLength": 100,
         "minLength": 1,
         "pattern": "\\S",
@@ -1428,10 +1443,12 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
       }
     },
     {
+      "description": "A suite the build is expected to have run. Repeat it for each suite (1 to 100).",
       "in": "query",
       "name": "suite",
       "required": true,
       "schema": {
+        "description": "A suite the build is expected to have run. Repeat it for each suite (1 to 100).",
         "items": {
           "maxLength": 500,
           "minLength": 1,
@@ -1445,10 +1462,12 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
       }
     },
     {
+      "description": "How old the decision and its runs may be, in hours (1 to 8760).",
       "in": "query",
       "name": "max_age_hours",
       "required": true,
       "schema": {
+        "description": "How old the decision and its runs may be, in hours (1 to 8760).",
         "maximum": 8760,
         "minimum": 1,
         "title": "Max Age Hours",
@@ -1483,7 +1502,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
           }
         }
       },
-      "description": "Successful Response"
+      "description": "schema_version, release_id, project_id, expected, decision, observation_source, issues, matching_run_ids, suites and status"
     },
     "422": {
       "content": {
@@ -1510,7 +1529,7 @@ Mark Release Outcome
 
 Append a human incident or rollback outcome for later G5 evaluation.
 
-Source: [backend/app/routers/releases.py:736](../../../backend/app/routers/releases.py#L736).
+Source: [backend/app/routers/releases.py:774](../../../backend/app/routers/releases.py#L774).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -1606,7 +1625,7 @@ Add Phase
 
 
 
-Source: [backend/app/routers/releases.py:843](../../../backend/app/routers/releases.py#L843).
+Source: [backend/app/routers/releases.py:881](../../../backend/app/routers/releases.py#L881).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -1706,7 +1725,7 @@ Create a release's first schedule in one request (REL-07's Create; also a manual
 ``POST /phases``); every name unique in the batch; ``source`` /
 ``model_name`` are recorded in the activity row and the metric only.
 
-Source: [backend/app/routers/releases.py:983](../../../backend/app/routers/releases.py#L983).
+Source: [backend/app/routers/releases.py:1021](../../../backend/app/routers/releases.py#L1021).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -1801,7 +1820,7 @@ BEFORE anything else reads it: an unknown, malformed (Pydantic's 422) or
 FOREIGN source is the same 404 text, so the route is no oracle for another
 project's release ids. ``require_release_access`` scopes the path id.
 
-Source: [backend/app/routers/releases.py:865](../../../backend/app/routers/releases.py#L865).
+Source: [backend/app/routers/releases.py:903](../../../backend/app/routers/releases.py#L903).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -1910,7 +1929,7 @@ a release manager to do the wrong one half the time. ``NO_PHASES`` is a
 fourth state and not a pass: phases are optional, so having none is not a
 failure, but nothing was gated either.
 
-Source: [backend/app/routers/releases.py:1150](../../../backend/app/routers/releases.py#L1150).
+Source: [backend/app/routers/releases.py:1188](../../../backend/app/routers/releases.py#L1188).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`.
 
@@ -2002,7 +2021,7 @@ The heading parser always runs; the model is asked only in ``llm`` /
 back BEFORE the config read and the model call, so no connection is held
 while the model runs. The PRD is never stored or logged.
 
-Source: [backend/app/routers/releases.py:946](../../../backend/app/routers/releases.py#L946).
+Source: [backend/app/routers/releases.py:984](../../../backend/app/routers/releases.py#L984).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -2097,7 +2116,7 @@ Delete Phase
 
 
 
-Source: [backend/app/routers/releases.py:1202](../../../backend/app/routers/releases.py#L1202).
+Source: [backend/app/routers/releases.py:1240](../../../backend/app/routers/releases.py#L1240).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -2179,7 +2198,7 @@ Update Phase
 
 
 
-Source: [backend/app/routers/releases.py:1027](../../../backend/app/routers/releases.py#L1027).
+Source: [backend/app/routers/releases.py:1065](../../../backend/app/routers/releases.py#L1065).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -2288,7 +2307,7 @@ Evaluate ONE phase and, by default, record the verdict.
 that table, so writing to it is a deliberate act rather than a side effect
 of looking — which is also why the read endpoint above never records.
 
-Source: [backend/app/routers/releases.py:1178](../../../backend/app/routers/releases.py#L1178).
+Source: [backend/app/routers/releases.py:1216](../../../backend/app/routers/releases.py#L1216).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -2395,7 +2414,7 @@ Link Test Run
 
 
 
-Source: [backend/app/routers/releases.py:1216](../../../backend/app/routers/releases.py#L1216).
+Source: [backend/app/routers/releases.py:1254](../../../backend/app/routers/releases.py#L1254).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`.
 
@@ -2492,7 +2511,7 @@ Unlink Test Run
 
 
 
-Source: [backend/app/routers/releases.py:1239](../../../backend/app/routers/releases.py#L1239).
+Source: [backend/app/routers/releases.py:1277](../../../backend/app/routers/releases.py#L1277).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_release_access.<locals>._check`, `require_role.<locals>._check`, `require_run_access.<locals>._check`.
 

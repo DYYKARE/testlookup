@@ -7,7 +7,7 @@
 1. Start the development stack or sign in to an existing installation. Complete password change/MFA when required; login HTTP 200 may still be an MFA challenge.
 2. Create/select a project and ensure the caller is a member. Set suite/environment/ownership/release conventions before importing production history.
 3. Upload a report with project and build information, or configure a scoped CI client. Supply CI run URL/repository/provider where available to distinguish jobs that reuse build numbers.
-4. Retain the accepted `run_id` and `task_id`. For files, poll the upload task through parsing and ingestion; then inspect the persisted run. A 202 response alone is not proof of parsing success.
+4. Retain the accepted `run_id` and `task_id`. Poll the upload task (file or JSON batch) through parsing and ingestion; then inspect the persisted run. A 202 response alone is not proof of parsing success.
 5. Open Run Intelligence/Agents to follow analysis, inspect failures and evidence, and identify skipped/degraded stages. Review a report when it enters the review queue.
 6. Compare with an appropriate earlier run; check release association, policy, missing evidence and current review state before exporting or interpreting a release verdict.
 
@@ -42,7 +42,7 @@ Use a service account or API key with the required project scope; persist it in 
 
 ## Failure triage
 
-The engineer opens an assigned failure, reads the raw/sanitized evidence and history, examines AI classification and confidence, and makes a human correction or creates a defect. A QA lead can manage quarantine and ownership. Classification feedback supplies a learning signal; the existence of feedback does not prove a new model is trained or promoted. Connectors can be unavailable or policy-disabled, so “defect identified” and “external issue created” are separate outcomes.
+The engineer opens an assigned failure, reads the raw/sanitized evidence and history, examines AI classification and confidence, and makes a human correction or creates a defect. A QA engineer or higher can first read the stored evidence for a failed or broken test (the **Triage evidence** tab, `GET /api/v1/analyze/{test_case_id}/triage-evidence`): the current result, the newest human correction and up to three prior analyses of the same test in the project. That read starts no analysis and calls no model. A QA lead can manage quarantine and ownership. Classification feedback supplies a learning signal; the existence of feedback does not prove a new model is trained or promoted. Connectors can be unavailable or policy-disabled, so “defect identified” and “external issue created” are separate outcomes.
 
 ## Release decision
 

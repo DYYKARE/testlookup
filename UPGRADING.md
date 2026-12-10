@@ -47,6 +47,12 @@ uploads until all ingestion workers and the API report the candidate revision.
 Keep PostgreSQL connections in direct or session mode and allocate at least two
 connections per ingestion worker child. [Upload dispatch and recovery](docs/operations/upload-dispatch-recovery.md).
 
+### Uploads, reads after a create, and live run lists
+
+- **Uploads.** `POST /api/v1/ingest` and `POST /api/v1/ingest/file` take an optional `Idempotency-Key` header; the same key with different content answers 409. When the queue write cannot be confirmed they answer 503 with `Location`, `X-Upload-Task-ID` and `X-Upload-Run-ID`: poll that task, or repeat the identical keyed request, and do not upload again. A client that treats every 503 as "nothing happened" can create a duplicate run.
+- **Reads after a create.** A request's database changes are committed before its response starts, so a read made straight after a create no longer answers 404. A commit that fails answers 500 where the request used to report success.
+- **Live run test list.** `GET /api/v1/runs/{run_id}/tests` on a run that is still streaming also lists the tests still in the live buffer, after the stored ones, and `total` counts both.
+
 ### Check `.env` if you installed the release images by hand
 
 The by-hand steps in `docker-compose.release.yml`, the offline bundle's "Next

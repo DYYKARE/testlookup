@@ -8,7 +8,7 @@ Start with the [README](../README.md) for what TestLookup is, and [GETTING_START
 |---|---|
 | Learn the product | The in-app guide at `/docs` on your instance (source: `frontend/src/content/guide/`), [product overview](product/overview.md), [user journeys](product/workflows.md), [behavior and states](product/behavior.md) |
 | Get results in | [Getting results in](../user-guide/getting-results-in.md), [ingestion pipeline](pipelines/ingestion.md) |
-| Triage failures and flaky tests | [Triaging failures](../user-guide/triaging-failures.md), [flaky tests](../user-guide/flaky-tests.md), [working with runs](../user-guide/working-with-runs.md) |
+| Triage failures and flaky tests | [Triaging failures](../user-guide/triaging-failures.md), [flaky tests](../user-guide/flaky-tests.md), [working with runs](../user-guide/working-with-runs.md), [advisory run evidence](architecture/advisory-run-evidence.md) |
 | Decide releases | [Release gates](../user-guide/release-gates.md), [reporting pipeline](pipelines/reporting.md) |
 | Use AI features | [AI features](../user-guide/ai-features.md), [AI pipeline](pipelines/ai.md) |
 | Automate from CI, scripts or AI assistants | [CLI, SDKs and MCP](../user-guide/cli-sdk-mcp.md), [API guide](api/README.md), [all endpoints](reference/api-index.md) |

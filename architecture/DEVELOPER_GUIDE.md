@@ -236,6 +236,7 @@ mutation + audit row + counter). This keeps atomic units explicit at the request
 edge.
 
 - **Never call `await db.rollback()` on an injected request session** inside a service — it aborts the caller's transaction and produces a downstream 500 with no traceback.
+- **A `get_db` request is committed before its response starts.** `CommitBeforeResponseMiddleware` (`backend/app/middleware/commit_before_response.py`, registered first in `main.py` so it is the innermost middleware) commits every session `get_db` handed to the request when the first response message passes, before it is sent. A client that reads straight after a create therefore finds the row, and a commit that fails answers 500 where the client used to get a success for a write that was lost. A session that already needs a rollback is skipped. Writes made after the response has started (a streamed body, a background task) are committed by `get_db` at teardown, as before.
 - A new service that commits on an injected session fails `test_architectural_transaction_boundaries.py`. Legitimate exceptions are **allowlisted with a reason** in that test (Celery-task-owned sessions, orchestration layers like `ingestion_pipeline`, and dedicated write-session services). The sum of allowlist caps is itself capped — raising it needs sign-off.
 
 ### Authorization & the IDOR rule
@@ -426,7 +427,7 @@ A field guide — most production incidents here are one of these:
 The 0.1.1 round fixed 22 defects found by an exploratory tester working through the UI as five roles (D-0001 to D-0023). Each line below is a rule one of those fixes enforces. The tests named keep it true. Break one, and its test fails.
 
 **Paid AI**
-- **Role.** A paid model call on a cache miss needs a role allowed to trigger AI (QA engineer or above). A viewer gets the cached result or nothing, and nothing is queued. `backend/tests/regression/test_run_compare_viewer_does_not_generate.py` (D-0003).
+- **Role.** A read never starts a paid model call. `GET /api/v1/runs/compare` and `/compare/latest` attach a saved or queued report and return `ai_report: null` on a cache miss, for every role, and nothing is queued. Generating one is the explicit command `POST /api/v1/runs/compare/report`: it needs `analysis.trigger` in the target project (QA engineer or above, release manager, developer), and a scoped API key also needs `project:write` or `project:admin`. `backend/tests/regression/test_run_compare_viewer_does_not_generate.py` (D-0003).
 - **Skip AI.** A run uploaded with `run_ai=false` never starts the automatic Investigator, including through "newly failing" transitions. The flag travels in the `transition_notifications` outbox payload. `backend/tests/regression/test_skip_ai_does_not_auto_investigate.py`, `backend/tests/test_transition_payload_binds.py` (D-0006).
 - **Prompt changes.** The chat model is told that the app links the builds and tests it names, so it never disclaims links or sends the reader to search. A prompt change ships with its manifest and eval attestation. `backend/tests/test_chat_agent_stream.py`, `backend/tests/test_prompt_registry.py` (D-0010).
 

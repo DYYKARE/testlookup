@@ -6321,14 +6321,28 @@ class UploadStatusResponse(BaseModel):
     """
     task_id: str
     run_id: Optional[str] = None
-    state: str
+    state: str = Field(
+        description="pending, parsing, ingesting, succeeded or failed. succeeded and failed are final."
+    )
     progress: Optional[dict] = None
     result: Optional[dict] = None
     error: Optional[dict] = None
-    payload_state: Optional[Literal["reserved", "ready", "deleted"]] = None
-    accepted_at: Optional[datetime] = None
-    payload_ready_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    payload_state: Optional[Literal["reserved", "ready", "deleted"]] = Field(
+        None,
+        description=(
+            "The queued copy of the upload: reserved (not stored yet), ready (stored) or deleted "
+            "(removed after processing ended)."
+        ),
+    )
+    accepted_at: Optional[datetime] = Field(
+        None, description="When the receipt was recorded; this can be before the upload's bytes were stored."
+    )
+    payload_ready_at: Optional[datetime] = Field(
+        None, description="When the queued copy was confirmed stored."
+    )
+    completed_at: Optional[datetime] = Field(
+        None, description="When the upload reached succeeded or failed."
+    )
 
 
 class LiveSessionState(BaseModel):
@@ -9580,11 +9594,17 @@ class KnowledgeSourceFreshnessResponse(BaseModel):
 
 
 class RagRetrieveRequest(BaseModel):
-    project_id: uuid.UUID
-    query_text: str = Field(..., min_length=1, max_length=5000)
-    source_ids: Optional[List[uuid.UUID]] = None
-    top_k: int = Field(10, ge=1, le=50)
-    min_score: float = Field(0.0, ge=0.0, le=1.0)
+    project_id: uuid.UUID = Field(..., description="Project whose knowledge sources are searched.")
+    query_text: str = Field(..., min_length=1, max_length=5000, description="Text to find evidence for.")
+    source_ids: Optional[List[uuid.UUID]] = Field(
+        None,
+        description=(
+            "Knowledge sources of this project to search. Every id must be a source of the project "
+            "that is not archived, or the request is refused with 404. Omit to search all of them."
+        ),
+    )
+    top_k: int = Field(10, ge=1, le=50, description="Most excerpts to return.")
+    min_score: float = Field(0.0, ge=0.0, le=1.0, description="Lowest relevance score an excerpt may have.")
 
 
 class RetrievedChunkSchema(BaseModel):
@@ -9607,11 +9627,24 @@ class RagRetrieveResponse(BaseModel):
 
 
 class RagGenerateRequest(BaseModel):
-    project_id: uuid.UUID
-    prompt_text: str = Field("", max_length=10000)
-    source_ids: List[uuid.UUID] = Field(default_factory=list)
-    persist: bool = False
-    generation_config: Optional[dict] = None
+    project_id: uuid.UUID = Field(..., description="Project the Drafts are created in.")
+    prompt_text: str = Field(
+        "", max_length=10000, description="What to generate. May be empty when sources are selected."
+    )
+    source_ids: List[uuid.UUID] = Field(
+        default_factory=list,
+        description=(
+            "Knowledge sources of this project to ground on. Every id must be a source of the project "
+            "that is not archived, or the request is refused with 404. Empty generates from the prompt "
+            "alone, with no citations."
+        ),
+    )
+    persist: bool = Field(
+        False, description="Save the generated cases as Drafts. False returns a preview and saves no case."
+    )
+    generation_config: Optional[dict] = Field(
+        None, description="Optional preferences: `test_type`, `priority`, `count` and `top_k`."
+    )
 
 
 class CitationSchema(BaseModel):
@@ -9626,13 +9659,25 @@ class CitationSchema(BaseModel):
 
 
 class RagGenerateResponse(BaseModel):
-    batch_id: uuid.UUID
-    generation_mode: str
-    test_cases: List[dict]
-    citations: List[CitationSchema]
-    coverage_summary: Optional[str] = None
-    gaps_noted: List[str] = Field(default_factory=list)
-    created_ids: List[str] = Field(default_factory=list)
+    batch_id: uuid.UUID = Field(..., description="The generation batch recorded for this request.")
+    generation_mode: str = Field(
+        ..., description="`grounded` when sources were selected; `raw` when only a prompt was sent."
+    )
+    test_cases: List[dict] = Field(..., description="The generated cases, in the order the model returned them.")
+    citations: List[CitationSchema] = Field(
+        ...,
+        description=(
+            "Evidence the model named for a case and that was retrieved for this request, at most five "
+            "per case. `case_index` is the case's position in `test_cases`."
+        ),
+    )
+    coverage_summary: Optional[str] = Field(
+        None, description="How many retrieved requirements a generated case cites. Null without retrieved evidence."
+    )
+    gaps_noted: List[str] = Field(default_factory=list, description="Requirements no generated case cites.")
+    created_ids: List[str] = Field(
+        default_factory=list, description="Ids of the Drafts that were saved. Empty when `persist` is false."
+    )
 
 
 # ── RAG Coverage (RAG-9) ──────────────────────────────────────────────────────
@@ -9719,7 +9764,7 @@ class StaleCaseDismissRequest(BaseModel):
 
 class RagStatusResponse(BaseModel):
     enabled: bool
-    feature_flag: str = "KNOWLEDGE_RAG_ENABLED"
+    feature_flag: str = "knowledge_rag"
     total_sources: int = 0
     total_batches: int = 0
     total_chunks: int = 0

@@ -92,8 +92,17 @@ opens in-namespace datastores to the backend, workers and beat; `reference K3s i
   bundles that release's promoted image digests instead of building.
 - **`release.yml`** — on a `vX.Y.Z` tag that matches `VERSION` and is
   reachable from `main`: requires a verified CI run for that commit, scans the
-  exact image digests with Trivy and keeps SBOM evidence, then promotes the
-  verified digests to the `vX.Y.Z` tag without rebuilding.
+  exact image digests with Trivy and keeps SBOM evidence, runs
+  `release-e2e.yml` on the same commit, then promotes the verified digests to
+  the `vX.Y.Z` tag without rebuilding. Promotion needs the scan and a `GO`
+  functional decision for the same manifest bytes.
+- **`release-e2e.yml`** — Release functional verification: the release
+  journeys in `e2e-runner/catalogue.yaml` and a previous-build upgrade and
+  rollback rehearsal on a disposable Podman stack started from the verified
+  image manifest. Dispatch inputs: `source_sha`, `tier` (`smoke`,
+  `regression`, `full`), `repeat` (`1` to `3` independent campaigns) and
+  `verify_signals`. `release-e2e-nightly.yml` runs it daily at the `full`
+  tier. See [release checks](../e2e-runner/README.md).
 - **`require-verified-sha.yml`** — the reusable gate `release.yml` calls:
   exactly one successful `ci.yml` push run on `main` for the commit, with its
   digest manifest. No workflow deploys to a cloud; a CI deploy built on this

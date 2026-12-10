@@ -20,7 +20,7 @@ Args:
     left: UUID of the baseline ("before") run.
     right: UUID of the target ("after") run.
 
-Source: [backend/app/routers/run_compare.py:73](../../../backend/app/routers/run_compare.py#L73).
+Source: [backend/app/routers/run_compare.py:95](../../../backend/app/routers/run_compare.py#L95).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -137,9 +137,21 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 
 ## GET `/api/v1/runs/compare/advisory`
 
-Compare Run Advisory
+Read advisory evidence for two runs: skips, missing results, retries and recorded lifecycle changes
 
-Read exact-identity execution and recorded lifecycle evidence for two runs.
+Compare the stored results of a baseline run and a target run.
+
+Tests are matched by exact fingerprint within each suite. Quarantine
+approvals, quarantine releases and confirmed catalog retirements recorded
+after the baseline finished and up to the target's finish are added. The
+caller needs access to the project of each run (403 otherwise); an unknown
+run id is 404. Nothing is written and no model is called. The response is
+sent with `Cache-Control: private, no-store`.
+
+`state` is `ready` (signals found), `no_signals` or `insufficient`.
+`insufficient` carries one `reason` and no signals or denominators. Each run
+may hold at most 5,000 results. At most 50 signals are returned;
+`total_signals` is the full count.
 
 Source: [backend/app/routers/run_compare.py:41](../../../backend/app/routers/run_compare.py#L41).
 
@@ -148,7 +160,7 @@ Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_curren
 Declared Python handler arguments (includes exact role/guard options):
 
 ```python
-response: Response, right: uuid.UUID, left: Optional[uuid.UUID]=None, suite_name: Optional[str]=Query(None, max_length=500), db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
+response: Response, right: uuid.UUID=Query(..., description='Target run: the later of the two runs.'), left: Optional[uuid.UUID]=Query(None, description='Baseline run. When omitted, the answer is `insufficient` with reason `baseline_required`.'), suite_name: Optional[str]=Query(None, max_length=500, description='Optional suite scope; matched case-insensitively.'), db: AsyncSession=Depends(get_db), current_user: User=Depends(get_current_active_user)
 ```
 
 Direct handler error branches (dependency/service errors can add others):
@@ -166,16 +178,19 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
   "operationId": "compare_run_advisory_api_v1_runs_compare_advisory_get",
   "parameters": [
     {
+      "description": "Target run: the later of the two runs.",
       "in": "query",
       "name": "right",
       "required": true,
       "schema": {
+        "description": "Target run: the later of the two runs.",
         "format": "uuid",
         "title": "Right",
         "type": "string"
       }
     },
     {
+      "description": "Baseline run. When omitted, the answer is `insufficient` with reason `baseline_required`.",
       "in": "query",
       "name": "left",
       "required": false,
@@ -189,10 +204,12 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
             "type": "null"
           }
         ],
+        "description": "Baseline run. When omitted, the answer is `insufficient` with reason `baseline_required`.",
         "title": "Left"
       }
     },
     {
+      "description": "Optional suite scope; matched case-insensitively.",
       "in": "query",
       "name": "suite_name",
       "required": false,
@@ -206,6 +223,7 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
             "type": "null"
           }
         ],
+        "description": "Optional suite scope; matched case-insensitively.",
         "title": "Suite Name"
       }
     },
@@ -263,7 +281,7 @@ Compare Latest Suite Runs
 Compare the latest completed run for a suite against the previous latest
 completed run for the same suite and branch.
 
-Source: [backend/app/routers/run_compare.py:120](../../../backend/app/routers/run_compare.py#L120).
+Source: [backend/app/routers/run_compare.py:142](../../../backend/app/routers/run_compare.py#L142).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`.
 
@@ -389,7 +407,7 @@ target project. A scoped API key additionally needs ``project:write`` (or
 Existing cached or queued reports are returned without starting duplicate
 work.
 
-Source: [backend/app/routers/run_compare.py:193](../../../backend/app/routers/run_compare.py#L193).
+Source: [backend/app/routers/run_compare.py:215](../../../backend/app/routers/run_compare.py#L215).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 

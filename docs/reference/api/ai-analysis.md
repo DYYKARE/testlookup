@@ -12,7 +12,7 @@ Trigger the LangChain ReAct agent to investigate a failed test case.
 Returns a structured root-cause analysis with confidence scoring, role-aware
 recommended actions, and a 'confidence_why' breakdown showing the evidence basis.
 
-Source: [backend/app/routers/analyze.py:286](../../../backend/app/routers/analyze.py#L286).
+Source: [backend/app/routers/analyze.py:298](../../../backend/app/routers/analyze.py#L298).
 
 Dependency chain: `OAuth2PasswordBearer`, `get_current_active_user`, `get_current_user_or_api_key`, `get_db`, `require_role.<locals>._check`.
 
@@ -177,9 +177,18 @@ References such as `#/components/schemas/...` resolve in [schemas](../schemas.md
 
 ## GET `/api/v1/analyze/{test_case_id}/triage-evidence`
 
-Review retained evidence for a failed test without running analysis
+Read stored triage evidence for a failed or broken test (no analysis run)
 
-Keep triage evidence scoped to the same role and project as analysis.
+Return what is already stored about a failed or broken test: its current
+result and classification, the newest human correction and up to three
+prior analyses of the same test (same fingerprint) in the same project.
+Read-only: it starts no analysis and calls no model.
+
+Needs QA_ENGINEER or higher and membership of the test's project (403
+otherwise). Returns 404 for an unknown test and 422 for a test that is
+not FAILED or BROKEN. When the history cannot be read the response is
+still 200, with `history_status` `unavailable` and no sources. The
+response is sent with `Cache-Control: private, no-store`.
 
 Source: [backend/app/routers/analyze.py:264](../../../backend/app/routers/analyze.py#L264).
 

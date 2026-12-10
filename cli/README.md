@@ -140,7 +140,7 @@ Every group has `--help`, for example `testlookup upload file --help`.
 | `upload` | `file <path>`, `dir <directory>` | Upload one report file, or every `.xml`, `.json` and `.trx` file in a directory (see [Uploading results](#uploading-results)) |
 | `ci-verdict` | (top-level command) | Quarantine-aware CI gate: exit 0 when every failure in a run is quarantined (see [Gating CI with ci-verdict](#gating-ci-with-ci-verdict)) |
 | `compliance-pack` | `verify <zip>`, `list <release>`, `generate <release>`, `download <release> -o <zip>` | Verify a downloaded compliance pack offline: every file against its manifest and the Ed25519 signature (`--public-key`, `--manifest-sha256`, `--require-signature`, `--json`; see [Verifying a compliance pack](#verifying-a-compliance-pack)); list, build (QA lead) and download a release's packs (`--pack` for one id; default the newest) |
-| `release` | `gate <release>`, `list` | The release's gate verdict as a CI exit code (`--evaluate`, `--fail-on`, `--fail-open`, `--json`; see [Gating a release](#gating-a-release)); releases with their standing verdict |
+| `release` | `gate <release>`, `evidence <release>`, `list` | The release's gate verdict as a CI exit code (`--evaluate`, `--fail-on`, `--fail-open`, `--json`; see [Gating a release](#gating-a-release)); advisory evidence for one build as JSON (see [Advisory release evidence](#advisory-release-evidence)); releases with their standing verdict |
 | `quarantine` | `list`, `approve <id>`, `reject <id>`, `release <id>` | The Flaky › Quarantine queue; approve (`--reason`, `--days`), reject, release early (`--reason`) — QA lead |
 | `defects` | `jira preview`, `jira create` | Preview or file a failure signature (`--fingerprint` or `--cluster`) as a Jira issue (`--target webhook` emits the outbound event instead) |
 | `investigations` | `start <run-id>`, `list`, `show <id>` | Deep investigations: start one for a run, a project's list, one investigation's cause and confidence |
@@ -543,6 +543,29 @@ release-gate:
   script:
     - testlookup release gate "2026.10" --project "Checkout Service" --fail-on NO_GO
 ```
+
+## Advisory release evidence
+
+`testlookup release evidence <release>` compares the release's stored gate decision with the runs that decision names, for one build. It only reads: it never evaluates the gate and adds nothing to the gate history.
+
+```bash
+testlookup release evidence "2026.12" --project "Checkout" \
+  --commit 1234567890abcdef1234567890abcdef12345678 --environment ci \
+  --suite checkout --suite payment --max-age-hours 24
+```
+
+`<release>` is an id, a name or a version. These options are all required: `--project` / `-p` (the project that owns the release, by id or exact name), `--commit` (the build's full Git commit hash, 40 or 64 hex characters), `--environment` (the execution environment the upload sent; compared exactly, case included), `--suite` (a suite the build is expected to have run; repeat it, 1 to 100 names) and `--max-age-hours` (how old the decision and its runs may be, 1 to 8760). `--profile` is optional.
+
+It always prints JSON (`schema_version` 1) and exits `0` when the read succeeded, whatever the `status`, so read `status` in the pipeline. Errors use the exit codes in [Output and exit codes](#output-and-exit-codes).
+
+| `status` | Meaning |
+|---|---|
+| `never_evaluated` | The release has no stored gate decision; `decision` is `null` |
+| `insufficient` | The stored verdict is `NOT_EVALUATED`, or the decision names no usable set of runs |
+| `review_required` | A decision exists and `issues` lists what does not match, for example `commit_mismatch`, `environment_mismatch`, `stale_run`, `stale_decision`, `required_suites_unproven` |
+| `observed_match` | The runs the decision names match the commit and environment, are inside the age limit, and every expected suite has measured results |
+
+`suites` gives each expected suite a `status` (`observed`, `missing`, `unknown`, `skipped_or_quarantined` or `unmeasured`) with its counts, and `matching_run_ids` lists the runs that matched. To block a pipeline on the verdict itself, use `release gate`.
 
 ## Output and exit codes
 
