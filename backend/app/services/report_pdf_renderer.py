@@ -100,6 +100,11 @@ def render_report_pdf(report: Any) -> bytes:
         )
         story.append(Paragraph(f"<b>{_safe(watermark, 200)}</b>", draft_style))
 
+    # Where the analysis came from, when there is no draft banner to say so.
+    ai_notice = str(getattr(report, "ai_notice", "") or "")
+    if ai_notice and not watermark:
+        story.append(Paragraph(_safe(ai_notice, 200), small_style))
+
     # ── Header ──────────────────────────────────────────────────────────
     story.append(Paragraph("TestLookup — Release Report", title_style))
     meta_text = (

@@ -85,6 +85,7 @@ async def view_shared_report(
     # reads it, with no login. An unreviewed AI report is refused here once the
     # gate is enforced, unless the project allows drafts (watermarked, audited).
     from app.services.report_distribution_policy import (
+        ai_provenance_notice,
         decide_run_distribution,
         record_distribution,
         refusal_detail,
@@ -107,6 +108,7 @@ async def view_shared_report(
             )
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
     report.draft_watermark = decision.watermark or ""
+    report.ai_notice = ai_provenance_notice(decision)
 
     html_content = await run_in_threadpool(
         render_report_html,
@@ -151,6 +153,7 @@ async def download_shared_report_pdf(
     # reads it, with no login. An unreviewed AI report is refused here once the
     # gate is enforced, unless the project allows drafts (watermarked, audited).
     from app.services.report_distribution_policy import (
+        ai_provenance_notice,
         decide_run_distribution,
         record_distribution,
         refusal_detail,
@@ -166,6 +169,7 @@ async def download_shared_report_pdf(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(decision))
     report.draft_watermark = decision.watermark or ""
+    report.ai_notice = ai_provenance_notice(decision)
 
     pdf_bytes = await run_in_threadpool(render_report_pdf, report)
 
