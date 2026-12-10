@@ -38,9 +38,22 @@ def tree(tmp_path: Path) -> Path:
     (root / "target" / "sdk.jar").write_bytes(b"\0" * 10)
     outside = tmp_path / "outside-secret.txt"
     outside.write_text("not part of the SDK\n")
-    os.symlink(outside, root / "src" / "linked.txt")
-    os.symlink(tmp_path, root / "linked-dir")
+    _link(outside, root / "src" / "linked.txt")
+    _link(tmp_path, root / "linked-dir")
     return root
+
+
+def _link(target: Path, link: Path) -> None:
+    """Create a symlink where the account may.
+
+    An ordinary Windows account lacks the privilege (WinError 1314). The rest of
+    the tree still applies there; CI, on Linux, always has the two links.
+    """
+    try:
+        os.symlink(target, link)
+    except OSError:
+        if os.name != "nt":
+            raise
 
 
 def _names(data: bytes) -> list[str]:
